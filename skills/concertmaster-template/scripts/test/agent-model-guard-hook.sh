@@ -47,9 +47,30 @@ want deny  "plugin-prefixed reviewer repeats"      claudecode-bootstrap:engineer
 want allow "reviewer on sonnet is never tracked"   code-reviewer sonnet "Review PR #60 at abc1234"
 # TTL: an old no-sha entry has expired, an old sha entry has not
 now="$(date +%s)"
-printf '%s\t%s\t%s\n' "$((now - 50000))" "lane#80" "code-reviewer" "$((now - 50000))" "lane#81@aaa1111" "code-reviewer" >> "$CM_HOME/opus-reviews.tsv"
+printf '%s\t%s\t%s\t%s\n' "$((now - 50000))" "?#80" "" "code-reviewer" "$((now - 50000))" "?#81" "aaa1111" "code-reviewer" >> "$CM_HOME/opus-reviews.tsv"
 want allow "no-sha entry older than 12 h expired"  code-reviewer opus "Review PR #80"
 want deny  "sha entry 14 h old still holds"        code-reviewer opus "Review PR #81 head aaa1111"
+# review findings: a reviewer with no model counts, rewording cannot dodge the limit, one-digit PRs, uppercase shas
+want allow "reviewer with no model, first"         code-reviewer "" "Review PR #90 at 1a2b3c4"
+want deny  "reviewer with no model, again"         code-reviewer "" "Review PR #90 at 1a2b3c4 again"
+want allow "no-sha review of PR 91 first"          code-reviewer opus "Review PR #91"
+want deny  "same PR now with a sha (reworded)"     code-reviewer opus "Review PR #91 head abc1234"
+want allow "PR 92 with sha first"                  code-reviewer opus "Review PR #92 head abc1234"
+want deny  "PR 92 with no sha (reworded)"          code-reviewer opus "Review PR #92 again"
+want allow "PR 92 with a different sha"            code-reviewer opus "Review PR #92 head def5678"
+want allow "single-digit PR first"                 code-reviewer opus "Review PR #7 at abc1234"
+want deny  "single-digit PR again"                 code-reviewer opus "Review PR #7 at abc1234"
+want allow "uppercase sha first"                   code-reviewer opus "Review pull/93 head ABC1234F"
+want deny  "uppercase sha again"                   code-reviewer opus "Review pull/93 head abc1234f"
+want allow "base sha before head sha: head wins"   code-reviewer opus "Review PR #94, base 1111aaa, head 2222bbb"
+want allow "other head of PR 94 is a new review"   code-reviewer opus "Review PR #94 head 3333ccc"
+want deny  "head 2222bbb of PR 94 again"           code-reviewer opus "Review PR #94 head 2222bbb"
+# parallel spawn of one fresh review: exactly one wins (atomic lock)
+rm -f "$CM_HOME/opus-reviews.tsv"
+for i in 1 2 3 4 5; do ( run code-reviewer opus "Review PR #95 head 4444ddd" > "$TMP/par$i" ) & done; wait
+denied=0; for i in 1 2 3 4 5; do [ -s "$TMP/par$i" ] && denied=$((denied + 1)); done
+[ "$denied" = 4 ] && echo "ok   parallel: 1 allowed, 4 denied" || { echo "FAIL parallel: $denied denied, wanted 4"; fail=1; }
+[ "$(wc -l < "$CM_HOME/opus-reviews.tsv" | tr -d " ")" = 1 ] && echo "ok   ledger has one row" || { echo "FAIL ledger rows"; fail=1; }
 # escapes and scope
 [ -z "$(CM_ALLOW_OPUS_REVIEW_AGAIN=1 run code-reviewer opus 'Review PR #60 at abc1234')" ] && echo "ok   allow: CM_ALLOW_OPUS_REVIEW_AGAIN=1" || { echo "FAIL review-again escape"; fail=1; }
 [ -z "$(CM_ALLOW_OPUS_AGENT=1 run general-purpose opus 'survey')" ] && echo "ok   allow: CM_ALLOW_OPUS_AGENT=1" || { echo "FAIL opus-agent escape"; fail=1; }
