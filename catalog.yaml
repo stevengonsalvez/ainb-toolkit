@@ -64,6 +64,7 @@ components:
     - plan-gh
     - plan-tdd
     - plugins
+    - plugly-models
     - posthog-replay-analysis
     - prime
     - react-components
