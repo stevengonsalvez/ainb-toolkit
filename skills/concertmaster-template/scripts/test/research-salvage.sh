@@ -126,11 +126,38 @@ check "kebab slug and ruler: not blocked" "$(research_salvage "$P" >/dev/null 2>
 
 # a symlinked research dir is not followed; a newline in a file name cannot break the INDEX row
 L="$ROOT/linklane"; mklane "$L"; rmdir "$L/.agents/research"; mkdir "$ROOT/elsewhere"; printf '# Else\n' > "$ROOT/elsewhere/else.md"; ln -s "$ROOT/elsewhere" "$L/.agents/research"
-check "symlinked research dir: nothing collected" "$(research_salvage --apply "$L" | sed 's/^RESEARCH [^ ]* //')" "none"
+OUT="$(research_salvage --apply "$L" 2>&1)"; RC=$?
+check "symlinked research dir: FAILED, never a silent none" "$RC:$(printf '%s' "$OUT" | grep -c 'FAILED .agents/research is a symlink')" "1:1"
+L2="$ROOT/linklane2"; mklane "$L2"; printf '# Real note\n\nx\n' > "$L2/.agents/research/real.md"; rmdir "$L2/.agents/plans"; ln -s "$ROOT/elsewhere" "$L2/.agents/plans"
+OUT="$(research_salvage --apply "$L2" 2>&1)"; RC=$?
+check "symlinked plans dir next to a real research file: FAILED, note not dropped" "$RC:$(printf '%s' "$OUT" | grep -c 'FAILED .agents/plans is a symlink')" "1:1"
 N="$ROOT/nllane"; mklane "$N"; printf '# Odd name\n\nx\n' > "$N/.agents/research/$(printf 'odd\nname.md')"
 OUT="$(research_salvage --apply "$N" 2>&1)"
 check "newline in a file name: filed under a clean name" "$(printf '%s' "$OUT" | grep -c 'ok new=1')" "1"
 check "newline in a file name: INDEX table intact" "$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -v '^|' | grep -c 'name')" "0"
+
+# a secret-shaped FILE NAME is blocked too, and never printed
+SN="$ROOT/namelane"; mklane "$SN"; printf '# Fine body\n\nx\n' > "$SN/.agents/research/${TOK}.md"
+OUT="$(research_salvage --apply "$SN" 2>&1)"; RC=$?
+check "secret-shaped file name: blocked, value not printed" "$RC:$(printf '%s' "$OUT" | grep -c 'file name of file 1'):$(printf '%s' "$OUT" | grep -c "$TOK")" "3:1:0"
+# a front matter title cannot add a link to the INDEX row
+FM="$ROOT/fmlane"; mklane "$FM"; printf -- '---\ntitle: Report](https://example.org) [More\n---\n\nno heading here\n' > "$FM/.agents/research/fm.md"
+research_salvage --apply "$FM" >/dev/null 2>&1
+check "front matter title: brackets escaped in the INDEX row" "$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -c 'Report\\\](https://example.org) \\\[More')" "1"
+# a matching but IGNORED file in the clone is not proof of filing
+echo "research/*_ign.md" >> "$CM_RESEARCH_CLONE/.git/info/exclude"
+printf '# Ign\n\nsame\n' > "$CM_RESEARCH_CLONE/research/${TODAY}_ign.md"
+IG="$ROOT/ignlane"; mklane "$IG"; printf '# Ign\n\nsame\n' > "$IG/.agents/research/ign.md"
+check "ignored clone file: still filed (new=1)" "$(research_salvage --apply "$IG" 2>&1 | grep -c 'ok new=1 skipped=0')" "1"
+# a clone of another repo, and a foreign commit ahead of origin/main, are refused
+git init -q --bare "$ROOT/other.git"; git clone -q "$ROOT/other.git" "$ROOT/other-clone" 2>/dev/null
+( cd "$ROOT/other-clone" && git -c commit.gpgsign=false commit -q --allow-empty -m x && git push -q origin HEAD:main ) >/dev/null 2>&1
+OUT="$(research_salvage --apply --clone "$ROOT/other-clone" "$IG" 2>&1)"; RC=$?
+check "clone of another repo: refused" "$RC:$(printf '%s' "$OUT" | grep -c 'is not a clone of')" "1:1"
+git -C "$CM_RESEARCH_CLONE" -c commit.gpgsign=false commit -q --allow-empty -m "local foreign"
+OUT="$(research_salvage --apply "$IG" 2>&1)"; RC=$?
+check "foreign commit ahead of origin/main: refused" "$RC:$(printf '%s' "$OUT" | grep -c 'did not make')" "1:1"
+git -C "$CM_RESEARCH_CLONE" reset -q --hard origin/main
 
 # a double-digit -N copy already filed: identical content is still skipped
 ( cd "$ROOT/seed" && git pull -q origin main && printf '# Tenth\n\nsame\n' > "research/${TODAY}_tenth-10.md" && git add -A && git -c commit.gpgsign=false commit -q -m tenth && git push -q origin main )

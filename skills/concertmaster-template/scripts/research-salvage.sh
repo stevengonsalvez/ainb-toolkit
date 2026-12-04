@@ -66,11 +66,26 @@ _rs_blank_kebab() {
 
 # _rs_secret <file>: 0 when the file looks like it holds a credential: the prefix and phrase shapes on the raw text, the
 # long-run rule on the text with lowercase kebab runs blanked.
+# shortcut: an all-lowercase dashed token of 40+ characters passes as a slug; upgrade to a word-list check if one ever shows up.
+# A file that cannot be read counts as a hit (never as clean).
 _rs_secret() {
   local t
-  t="$(cat -- "$1")"
+  t="$(cat -- "$1")" || return 0
   secret_shaped_prefix "$t" && return 0
   secret_shaped "$(_rs_blank_kebab "$t")"
+}
+
+# _rs_secret_text <text>: the same predicate on a short string (a file name, a branch)
+_rs_secret_text() {
+  secret_shaped_prefix "$1" && return 0
+  secret_shaped "$(_rs_blank_kebab "$1")"
+}
+
+# _rs_unlock <lock>: remove the lock only while it is still ours (owner = this run's pid and host), so a successor's lock
+# is never deleted by a late cleanup
+_rs_unlock() {
+  [ "$(cat -- "$1/owner" 2>/dev/null)" = "$$ $(hostname 2>/dev/null || echo host)" ] && rm -rf -- "${1:?}"
+  return 0
 }
 
 # _rs_sync <clone>: main onto origin/main, fast-forward, else a signed rebase of our unpushed commits (aborted on conflict)
@@ -83,10 +98,10 @@ _rs_sync() {
 
 _rs_fail() { printf 'RESEARCH %s FAILED %s\n' "$_RS_WT" "$1"; return 1; }
 
-# _rs_title <file>: the first `# ` heading outside the front matter and outside a code fence; link-text brackets escaped
+# _rs_title <file>: the first `# ` heading outside the front matter and outside a code fence
 _rs_title() {
   awk 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 ~ /^---[[:space:]]*$/) fm = 0; next }
-    /^(```|~~~)/ { fence = !fence; next } !fence && /^# / { sub(/^# */, ""); print; exit }' "$1" | sed 's/[][]/\\&/g'
+    /^(```|~~~)/ { fence = !fence; next } !fence && /^# / { sub(/^# */, ""); print; exit }' "$1"
 }
 
 _rs_reset() { git -C "$1" reset -q --hard HEAD >/dev/null 2>&1; git -C "$1" clean -fdq >/dev/null 2>&1; }   # only ever the dedicated clone
@@ -120,20 +135,27 @@ _rs_main() {
   [ -n "$clone" ] || clone="${CM_RESEARCH_CLONE:-$cmh/plugly-research}"
 
   # ---- collect into the staging dir: regular files only, and never through a symlinked .agents, research or plans dir ----
-  local f rel files=() blocked=""
-  if [ ! -L "$wt/.agents" ] && [ ! -L "$wt/.agents/research" ] && [ ! -L "$wt/.agents/plans" ]; then
-    for f in "$wt"/.agents/research/*.md "$wt"/.agents/plans/*-spec.md; do
-      [ -f "$f" ] && [ ! -L "$f" ] || continue
-      rel="${f#"$wt"/}"
-      mkdir -p -- "$stage/$(dirname -- "$rel")" && cp -- "$f" "$stage/$rel" || { _rs_fail "cannot stage $rel"; return 1; }
-      files+=("$stage/$rel")
-    done
-  fi
+  local f rel files=() blocked="" d
+  # a symlinked source dir is never followed, and never silently dropped either: it fails the salvage (the worktree stays)
+  for d in .agents .agents/research .agents/plans; do
+    [ ! -L "$wt/$d" ] || { _rs_fail "$d is a symlink: not followed. Replace it with a real directory, or skip the filing on purpose"; return 1; }
+  done
+  for f in "$wt"/.agents/research/*.md "$wt"/.agents/plans/*-spec.md; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    rel="${f#"$wt"/}"
+    mkdir -p -- "$stage/$(dirname -- "$rel")" && cp -- "$f" "$stage/$rel" || { _rs_fail "cannot stage $rel"; return 1; }
+    files+=("$stage/$rel")
+  done
   if [ ${#files[@]} -eq 0 ]; then printf 'RESEARCH %s none\n' "$wt"; return 0; fi
   # the scan reads the staged copy, and so does the filing below: a file rewritten after this point is not filed
+  local i=0 br
   for f in "${files[@]}"; do
-    ! _rs_secret "$f" || blocked="$blocked ${f#"$stage"/}"
+    i=$((i + 1))
+    if _rs_secret "$f"; then blocked="$blocked ${f#"$stage"/}"
+    elif _rs_secret_text "$(basename -- "$f")"; then blocked="$blocked (file name of file $i)"; fi
   done
+  br="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  ! _rs_secret_text "$br" || blocked="$blocked (branch name)"
   if [ -n "$blocked" ]; then
     printf 'RESEARCH %s BLOCKED secret-shaped:%s\n' "$wt" "$blocked"
     return 3
@@ -157,7 +179,7 @@ _rs_main() {
   done
   printf '%s %s\n' "$$" "$host" > "$lock/owner"
   out="$(_rs_locked "$wt" "$repo" "$clone" "$stage" "${files[@]}")" || rc=$?
-  rm -rf -- "${lock:?}"
+  _rs_unlock "$lock"
   printf '%s\n' "$out"
   return "$rc"
 }
@@ -168,17 +190,28 @@ _rs_locked() {
   local wt="$1" repo="$2" clone="$3" stage="$4" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags branch issue sha pushed=0
   shift 4
   _RS_LOCK="$clone.lock"
-  trap 'rm -rf -- "${_RS_LOCK:?}"' EXIT HUP INT TERM
+  trap '_rs_unlock "$_RS_LOCK"' EXIT
+  trap '_rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
   _RS_WT="$wt"
   if [ ! -d "$clone/.git" ]; then
     git clone -q -- "$repo" "$clone" >/dev/null 2>&1 || { _rs_fail "cannot clone $repo"; return 1; }
   fi
-  git -C "$clone" remote get-url origin >/dev/null 2>&1 || { _rs_fail "$clone has no origin"; return 1; }
+  [ "$(git -C "$clone" remote get-url origin 2>/dev/null)" = "$repo" ] \
+    || { _rs_fail "$clone is not a clone of $repo (its origin differs): use a dedicated clone"; return 1; }
+  git -C "$clone" config core.autocrlf false   # filed bytes are the staged bytes, whatever the host's git config says
   [ -z "$(git -C "$clone" status --porcelain 2>/dev/null)" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }
   git -C "$clone" fetch -q origin main >/dev/null 2>&1 || { _rs_fail "cannot fetch origin main"; return 1; }
   git -C "$clone" checkout -q main >/dev/null 2>&1 || git -C "$clone" checkout -q -b main origin/main >/dev/null 2>&1 \
     || { _rs_fail "cannot check out main in $clone"; return 1; }
   _rs_sync "$clone" || { _rs_fail "clone main cannot be brought onto origin/main (conflict): fix $clone by hand"; return 1; }
+  # only this script's own signed commits may sit ahead of origin/main: anything else would be pushed with ours
+  local c
+  for c in $(git -C "$clone" rev-list origin/main..HEAD 2>/dev/null); do
+    if ! { git -C "$clone" cat-file commit "$c" | grep -q '^gpgsig'; } \
+       || ! git -C "$clone" log -1 --format=%s "$c" | grep -q '^docs(research): salvage '; then
+      _rs_fail "clone has a commit ahead of origin/main that this script did not make (${c:0:12}): use a dedicated clone"; return 1
+    fi
+  done
   [ -f "$clone/INDEX.md" ] || { _rs_fail "no INDEX.md in $clone"; return 1; }
   branch="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"; [ -n "$branch" ] && [ "$branch" != HEAD ] || branch="detached-$(basename -- "$wt")"
   local rows=""
@@ -191,7 +224,9 @@ _rs_locked() {
     mkdir -p -- "$clone/$dir"
     same=""
     for cand in "$clone/$dir"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_"$slug".md "$clone/$dir"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_"$slug"-[0-9]*.md; do
-      [ -f "$cand" ] && cmp -s -- "$f" "$cand" && { same="$cand"; break; }
+      [ -f "$cand" ] || continue
+      # compared with what HEAD holds, not with a file on disk: an ignored or unstaged copy proves nothing was filed
+      git -C "$clone" show "HEAD:${cand#"$clone"/}" 2>/dev/null | cmp -s -- - "$f" && { same="$cand"; break; }
     done
     if [ -n "$same" ]; then n_skip=$((n_skip + 1)); continue; fi
     date="$(_rs_date "$wt" "$rel")"
@@ -202,7 +237,8 @@ _rs_locked() {
     issue="$(_rs_front "$f" source)"; [ -n "$issue" ] || issue="$(_rs_front "$f" issue)"
     src="branch $branch${issue:+ ($issue)}"
     tags="$(_rs_front "$f" tags | tr -d '[]')"
-    rows="$(printf '| %s | [%s](%s/%s) | %s | %s |\n%s' "$date" "$(_rs_cell "$title")" "$dir" "$(_rs_cell "$(basename -- "$dest")")" "$(_rs_cell "$src")" "$(_rs_cell "$tags")" "$rows")"
+    title="$(_rs_cell "$title" | sed 's/[][]/\\&/g')"   # truncate first, then escape: a cut can never leave a dangling backslash
+    rows="$(printf '| %s | [%s](%s/%s) | %s | %s |\n%s' "$date" "$title" "$dir" "$(_rs_cell "$(basename -- "$dest")")" "$(_rs_cell "$src")" "$(_rs_cell "$tags")" "$rows")"
     n_new=$((n_new + 1))
   done
   if [ "$n_new" -gt 0 ]; then

@@ -2172,8 +2172,9 @@ elif [ "$SALVAGE" -eq 1 ]; then
   RS_OUT="$(printf '%s\n' "$RS_OUT" | grep '^RESEARCH ' | tail -n 1 | cut -c 1-400)"
   case "$RS_RC" in
     0) case "$RS_OUT" in
-         *" none") check research "no .agents/research or -spec.md file" ;;
-         *) check research "${RS_OUT#RESEARCH * }"; plan "file the research and spec files into plugly-research (secret scan, signed commit, push to main) before the worktree is removed" ;;
+         "RESEARCH "*" none") check research "no .agents/research or -spec.md file" ;;
+         "RESEARCH "*" would-copy="*) check research "${RS_OUT#RESEARCH * }"; plan "file the research and spec files into plugly-research (secret scan, signed commit, push to main) before the worktree is removed" ;;
+         *) check research "UNKNOWN"; refuse "research salvage check gave no usable result (${RS_OUT:-no output}): re-run, or pass --no-research-salvage <reason>" ;;
        esac ;;
     3) check research "BLOCKED"; refuse "research salvage blocked, ${RS_OUT#RESEARCH * BLOCKED }: remove or redact the secret-shaped text, or re-run with --no-research-salvage <reason>" ;;
     *) check research "UNKNOWN"; refuse "research salvage check failed (${RS_OUT:-no output}): re-run, or pass --no-research-salvage <reason>" ;;
@@ -2369,6 +2370,10 @@ if [ "$SALVAGE" -eq 1 ] && [ -z "$NO_RESEARCH_REASON" ]; then
   RS_RC=0; RS_OUT="$(research_run --apply 2>&1)" || RS_RC=$?
   RS_OUT="$(printf '%s\n' "$RS_OUT" | grep '^RESEARCH ' | tail -n 1 | cut -c 1-400)"
   [ "$RS_RC" -eq 0 ] || fail "research salvage (nothing removed): ${RS_OUT:-no output, exit $RS_RC}; fix it or re-run with --no-research-salvage <reason>"
+  case "$RS_OUT" in
+    "RESEARCH "*" none"|"RESEARCH "*" ok new="*) ;;
+    *) fail "research salvage (nothing removed): exit 0 without a RESEARCH result line (${RS_OUT:-no output}); re-run, or pass --no-research-salvage <reason>" ;;
+  esac
   printf '%s\n' "$RS_OUT"
 fi
 # Untracked bd runtime files make git (and Orca, without --force) refuse to

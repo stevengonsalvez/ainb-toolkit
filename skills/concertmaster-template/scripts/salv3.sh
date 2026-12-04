@@ -135,13 +135,16 @@ for w in "$@"; do
     fi
     if ! declare -F research_salvage >/dev/null; then
       # no helper: harmless only when there is nothing to file
-      if ls "$d"/.agents/research/*.md "$d"/.agents/plans/*-spec.md >/dev/null 2>&1; then rs="unavailable"; bad="$bad research-unavailable"; else rs="none"; fi
+      rs="none"
+      for rf in "$d"/.agents/research/*.md "$d"/.agents/plans/*-spec.md; do
+        [ -e "$rf" ] || [ -L "$rf" ] && { rs="unavailable"; bad="$bad research-unavailable"; break; }
+      done
     else
       rs_rc=0; rs_out="$(research_salvage --apply "$d" 2>&1)" || rs_rc=$?
       rs_line="$(printf '%s\n' "$rs_out" | grep '^RESEARCH ' | tail -n 1)"
       case "$rs_rc:$rs_out" in
         0:*" none"|0:*" none"$'\n'*) rs="none" ;;
-        0:*) rs="filed" ;;
+        0:*" ok new="*) rs="filed" ;;
         3:*) rs="blocked"; bad="$bad research-blocked" ;;
         *) rs="failed"; bad="$bad research-failed" ;;
       esac
