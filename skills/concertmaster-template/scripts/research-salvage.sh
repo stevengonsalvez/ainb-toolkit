@@ -72,7 +72,12 @@ _rs_blank_kebab() {
 # shortcut: an all-lowercase dashed token of 40+ characters passes as a slug; upgrade to a word-list check if one ever shows up.
 # A file that cannot be read counts as a hit (never as clean).
 _rs_secret() {
-  local t k
+  local t k rc
+  # bash drops NUL bytes when it loads a file into a variable, so text split by a NUL would scan as clean while the original
+  # bytes are filed: a note holding a NUL (or one that cannot be read) is a hit
+  tr -d '\000' < "$1" 2>/dev/null | cmp -s -- - "$1"
+  rc=("${PIPESTATUS[@]}")
+  { [ "${rc[0]:-1}" -eq 0 ] && [ "${rc[1]:-1}" -eq 0 ]; } || return 0
   t="$(cat -- "$1")" || return 0
   secret_shaped_prefix "$t" && return 0
   k="$(_rs_blank_kebab "$t")" || return 0
@@ -114,8 +119,9 @@ _rs_title() {
 # _rs_ours_ahead <clone>: 0 when every commit ahead of origin/main is this script's own: a gpgsig HEADER (not a body line) and
 # our subject. Checked BEFORE any rebase, so a foreign commit is never re-signed into looking like ours.
 _rs_ours_ahead() {
-  local c
-  for c in $(git -C "$1" rev-list origin/main..HEAD 2>/dev/null); do
+  local c list
+  list="$(git -C "$1" rev-list origin/main..HEAD 2>/dev/null)" || return 1   # a failed listing is not "no commits ahead"
+  for c in $list; do
     git -C "$1" cat-file commit "$c" | sed '/^$/q' | grep -q '^gpgsig' || return 1
     git -C "$1" log -1 --format=%s "$c" | grep -q '^docs(research): salvage ' || return 1
   done

@@ -236,6 +236,19 @@ BIGB="$(printf 'Bearer abcdefghij0123456789abcdef\n'; yes 'plain filler words he
 check "read-only temp dir, Bearer token in a big text: a hit" "$( (TMPDIR="$ROOT/ro-tmp"; secret_shaped_prefix "$BIGB" && echo hit || echo clean) )" "hit"
 BIGC="$(yes 'plain filler words here' | head -c 200000)"
 check "read-only temp dir, a big clean text stays clean" "$( (TMPDIR="$ROOT/ro-tmp"; secret_shaped_prefix "$BIGC" && echo hit || echo clean) )" "clean"
+# a NUL byte hides the text after it from a variable-based scan: such a note is blocked, nothing is filed
+NL="$ROOT/nullane"; mklane "$NL"; printf 'label\0password: Hunter2xyz9\n' > "$NL/.agents/research/nul.md"
+C9="$(origin_count)"
+OUT="$(research_salvage --apply "$NL" 2>&1)"; RC=$?
+check "NUL-bearing note: blocked (exit 3), nothing pushed" "$RC:$(( $(origin_count) - C9 ))" "3:0"
+check "NUL-bearing note: the value is never printed" "$(printf '%s' "$OUT" | grep -c 'Hunter2xyz9')" "0"
+check "NUL-bearing note: the dry run blocks too" "$(research_salvage "$NL" >/dev/null 2>&1; echo $?)" "3"
+# a failed listing of the commits ahead (git rev-list exits 128) is not an empty list: refuse before any sync or reset
+mkdir -p "$ROOT/revbin"; printf '#!/bin/sh\ncase " $* " in *" rev-list "*--count*) ;; *" rev-list "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$ROOT/revbin/git"; chmod +x "$ROOT/revbin/git"
+RV="$ROOT/revlane"; mklane "$RV"; printf '# Rev note\n\nx\n' > "$RV/.agents/research/rv.md"
+C10="$(origin_count)"
+OUT="$( (PATH="$ROOT/revbin:$PATH"; research_salvage --apply "$RV" 2>&1; echo "rc=$?") )"
+check "failed rev-list: refused, not read as nothing ahead" "$(printf '%s' "$OUT" | grep -c 'FAILED clone has a commit ahead')/$(printf '%s' "$OUT" | grep -c 'rc=1')/$(( $(origin_count) - C10 ))" "1/1/0"
 # a host-wide pushInsteadOf rule must not send the push to another repo: refused before anything is filed or pushed
 PI="$ROOT/pilane"; mklane "$PI"; printf '# Push redirect note\n\nx\n' > "$PI/.agents/research/pi.md"
 C8="$(origin_count)"
