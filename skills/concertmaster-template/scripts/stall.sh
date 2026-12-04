@@ -6,7 +6,7 @@
 #   scripts/stall.sh --classify F --discover F --asks F --ledger F --since <tick-start ISO> [--json]
 #   scripts/stall.sh --act <kind> <name> <verb> <text> [--host H] [--path P] [--ledger F]
 #
-# Reads files only: it never calls orca, plugly, gh or ssh. Inputs: `classify.sh` JSON (items[]), `discover.sh` JSON
+# Reads files only: it never calls plugly, gh or ssh. Inputs: `classify.sh` JSON (items[]), `discover.sh` JSON
 # (hosts[], worktrees[] for the comments, prs.open[]), `asks.sh --json` and the ledger (workers, asks, queue, freeze).
 # Clock: CM_NOW (ISO 8601 or epoch seconds) overrides now, for tests.
 #

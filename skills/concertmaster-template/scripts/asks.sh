@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# asks.sh: every open blocker and ask in every lane's Orca worktree comment, on every host.
+# asks.sh: every open blocker and ask in every lane's Plugly worktree comment, on every host.
 #
 #   scripts/asks.sh                 # table: HOST WORKTREE TAG TEXT AGE, then unreachable hosts and a count
 #   scripts/asks.sh --json          # the same as one JSON document
@@ -11,7 +11,7 @@
 # for hours. So: EVERY comment line is read, a literal \n counts as a newline, and every line is
 # also split on " | ". A tag must start its segment (a tag quoted mid-sentence is not a blocker).
 #
-# Hosts: `orca host list --json`, then per host `orca worktree list --json --repo name:<orca_repo>
+# Hosts: `plugly host list --json`, then per host `plugly worktree list --json --repo name:<plugly_repo>
 # --limit 500` (with `--environment <host>` unless the host kind is local), each call bounded by
 # CM_HOST_TIMEOUT (default 30s). A host that errors, times out or answers something that is not a
 # worktree list is SKIPPED and listed, never read as "no blockers". The worktrees in

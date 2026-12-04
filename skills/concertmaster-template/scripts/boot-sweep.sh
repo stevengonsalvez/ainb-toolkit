@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# boot-sweep.sh: after a VM restart, nudge the standing lanes on THIS host that orca-resume reopened
+# boot-sweep.sh: after a VM restart, nudge the standing lanes on THIS host that plugly-resume reopened
 # but that have not done anything since boot, so they re-arm their /loop.
 #
-#   scripts/boot-sweep.sh              # wait for Orca, settle, sweep, nudge, confirm, write the inbox note
+#   scripts/boot-sweep.sh              # wait for Plugly, settle, sweep, nudge, confirm, write the inbox note
 #   scripts/boot-sweep.sh --dry-run    # same decisions, nothing sent, nothing written
-#   scripts/boot-sweep.sh --no-wait    # skip the Orca wait and the settle delay (tests, manual runs)
+#   scripts/boot-sweep.sh --no-wait    # skip the Plugly wait and the settle delay (tests, manual runs)
 #   scripts/boot-sweep.sh --since <epoch> [--lanes <path,path>]
 #                                      # tick mode (scripts/runtime-check.sh): the SAME decision and nudge core with
-#                                      # "since" = a lane's expected wake time instead of boot time, for an Orca
-#                                      # RUNTIME restart. No Orca wait, no settle, no inbox note, "Orca restarted"
+#                                      # "since" = a lane's expected wake time instead of boot time, for a Plugly
+#                                      # RUNTIME restart. No Plugly wait, no settle, no inbox note, "Plugly restarted"
 #                                      # text (CM_TICK_NUDGE), attempts kept per transcript in runtime-sweep.tsv;
 #                                      # --lanes keeps only those worktree paths. Without --since nothing changes.
 #
@@ -17,7 +17,7 @@
 # never tells a lane to re-arm the /loop timer the restart killed.
 #
 # Positive signal, not stale screen text: a lane needs a nudge only when its Claude transcript has
-# NOT been written since boot (no turn ran after the restart). A lane that orca-resume already got
+# NOT been written since boot (no turn ran after the restart). A lane that plugly-resume already got
 # going has a newer transcript and is skipped, so it never gets a second /loop chain.
 #
 # Per lane, all fail closed (see resume.sh for the same rules):
@@ -39,7 +39,7 @@
 # (the tick runs it in step 2 and lists the teardown candidates; nothing is ever removed here).
 # Output: TSV on stdout and $CM_HOME/inbox/boot-sweep-<UTC with seconds>.md. Exit 0 always except
 # bad usage (2): a failed sweep must never fail the boot. Install: references/boot-sweep.md.
-# Env: CM_HOME, CM_TICK_NUDGE (tick mode text), CM_BOOT_SETTLE_S (45), CM_BOOT_ORCA_WAIT_S (300), CM_BOOT_CONFIRM_S (60),
+# Env: CM_HOME, CM_TICK_NUDGE (tick mode text), CM_BOOT_SETTLE_S (45), CM_BOOT_PLUGLY_WAIT_S (300), CM_BOOT_CONFIRM_S (60),
 #      CM_BOOT_NUDGE (text), CM_SELF_PATH_RE (concertmaster worktree path regex, default built from
 #      worktrees.self_name), CM_BOOT_EPOCH (test hook), CM_CLAUDE_PROJECTS (default ~/.claude/projects).
 # Scope: terminals whose worktree path matches config worktrees.path_match (CM_PATH_MATCH).
@@ -66,9 +66,9 @@ command -v jq >/dev/null 2>&1 || { cm_warn "boot-sweep.sh: missing dependency: j
 # from anyone else's on a shared host.
 [ -n "$CM_PATH_MATCH" ] || { cm_warn "boot-sweep.sh: set worktrees.path_match in config.yaml (or CM_PATH_MATCH)"; exit 0; }
 
-ORCA="$(cm_cli)" || exit 2
+PLUGLY="$(cm_cli)" || exit 2
 SETTLE="${CM_BOOT_SETTLE_S:-45}"
-WAIT_MAX="${CM_BOOT_ORCA_WAIT_S:-300}"
+WAIT_MAX="${CM_BOOT_PLUGLY_WAIT_S:-300}"
 CONFIRM_S="${CM_BOOT_CONFIRM_S:-60}"
 NUDGE="${CM_BOOT_NUDGE:-$CM_NUDGE_BOOT}"
 NUDGE_CM="/loop /concertmaster tick"   # the concertmaster re-arms by running its own loop, not by being told to
@@ -98,10 +98,10 @@ early_note() { # an early exit must never be silent: leave a note the concertmas
 }
 if [ "$WAIT" = 1 ]; then
   start="$(now_s)"
-  until cm_timeout 20 "$ORCA" worktree ps --json </dev/null >/dev/null 2>&1; do
+  until cm_timeout 20 "$PLUGLY" worktree ps --json </dev/null >/dev/null 2>&1; do
     if [ $(( $(now_s) - start )) -ge "$WAIT_MAX" ]; then
-      cm_warn "boot-sweep: Orca not answering after ${WAIT_MAX}s, giving up"
-      early_note "Orca did not answer within ${WAIT_MAX}s of boot (CLI: $ORCA, PATH=$PATH). No lane was checked or nudged."; exit 0
+      cm_warn "boot-sweep: Plugly not answering after ${WAIT_MAX}s, giving up"
+      early_note "Plugly did not answer within ${WAIT_MAX}s of boot (CLI: $PLUGLY, PATH=$PATH). No lane was checked or nudged."; exit 0
     fi
     sleep 5
   done
@@ -157,7 +157,7 @@ if [ "$TICK" = 0 ]; then
   fi
 fi
 
-terms="$(cm_timeout 60 "$ORCA" terminal list --json </dev/null 2>/dev/null | jq -r --arg re "$CM_PATH_MATCH" '.result.terminals[]? | select((.worktreePath // "") | test($re)) | select((.agentIdentity // "") == "claude") | "\(.handle)|\(.worktreePath)"' 2>/dev/null)"
+terms="$(cm_timeout 60 "$PLUGLY" terminal list --json </dev/null 2>/dev/null | jq -r --arg re "$CM_PATH_MATCH" '.result.terminals[]? | select((.worktreePath // "") | test($re)) | select((.agentIdentity // "") == "claude") | "\(.handle)|\(.worktreePath)"' 2>/dev/null)"
 if [ -n "$LANES" ] && [ -n "$terms" ]; then
   # keep only the named worktrees (comma-separated, compared after the same path normalisation)
   want="$(printf '%s' "$LANES" | tr ',' '\n' | sed -E 's#/\.(/|$)#/#g; s#//+#/#g; s#(.)/+$#\1#')"
@@ -168,7 +168,7 @@ if [ -n "$LANES" ] && [ -n "$terms" ]; then
   done)"
 fi
 if [ -z "$terms" ]; then
-  [ "$DRY" = 1 ] || [ "$TICK" = 1 ] || printf '# boot-sweep %s (boot %s): no Claude terminals found for this project (or Orca did not answer)\n' "$(date -u +%FT%TZ)" "$boot" > "$CM_HOME/inbox/boot-sweep-$(date -u +%Y%m%dT%H%M%SZ)-$$.md" 2>/dev/null
+  [ "$DRY" = 1 ] || [ "$TICK" = 1 ] || printf '# boot-sweep %s (boot %s): no Claude terminals found for this project (or Plugly did not answer)\n' "$(date -u +%FT%TZ)" "$boot" > "$CM_HOME/inbox/boot-sweep-$(date -u +%Y%m%dT%H%M%SZ)-$$.md" 2>/dev/null
   [ -z "$out" ] || printf '%s' "$out" | awk -F'|' '{printf "%s\t%s\t%s\t%s\n",$1,$2,$3,$4}'
   echo "boot-sweep: no Claude terminals found for this project"; exit 0
 fi
@@ -207,7 +207,7 @@ while IFS='|' read -r handle wt; do
   tries="$(attempts_of "$handle" "$ep")"; tries="${tries:-0}"
   if [ "$tries" -ge 2 ]; then add "$name" "$handle" gave-up "two nudges sent, no turn since $([ "$TICK" = 1 ] && echo "the expected wake" || echo boot): left to the concertmaster tick"; kept=$((kept+1)); continue; fi
   # live CLI: .result.terminal.tail (array of lines); older shapes carry a text field
-  screen="$(cm_timeout 30 "$ORCA" terminal read --terminal "$handle" --screen --json </dev/null 2>/dev/null | jq -r 'if .ok == true then (((.result.terminal.tail // empty) | if type == "array" then join("\n") else tostring end | select(length > 0)) // .result.screen // .result.text // .result.output // "") | tostring else "" end' 2>/dev/null)"
+  screen="$(cm_timeout 30 "$PLUGLY" terminal read --terminal "$handle" --screen --json </dev/null 2>/dev/null | jq -r 'if .ok == true then (((.result.terminal.tail // empty) | if type == "array" then join("\n") else tostring end | select(length > 0)) // .result.screen // .result.text // .result.output // "") | tostring else "" end' 2>/dev/null)"
   bottom="$(printf '%s\n' "$screen" | grep -v '^[[:space:]]*$' | tail -n 12)"
   if [ -z "$bottom" ]; then add "$name" "$handle" unreadable "screen unreadable"; kept=$((kept+1)); continue; fi
   if grep -qiE "$CM_MENU_RE" <<<"$bottom"; then add "$name" "$handle" menu "question menu showing, not typed into"; kept=$((kept+1)); continue; fi
@@ -225,8 +225,8 @@ while IFS='|' read -r handle wt; do
   fi
   if [ "$DRY" = 1 ]; then add "$name" "$handle" would-nudge "no turn since $([ "$TICK" = 1 ] && echo "the expected wake" || echo boot) (transcript $((boot - m))s before $([ "$TICK" = 1 ] && echo "it" || echo "boot"))"; continue; fi
   t0="$(now_s)"
-  resp="$(cm_timeout 60 "$ORCA" terminal send --terminal "$handle" --text "$text" --enter --json </dev/null 2>/dev/null)"
-  if [ "$(printf '%s' "$resp" | jq -r '.ok // false' 2>/dev/null)" != true ]; then add "$name" "$handle" send-failed "orca did not accept the input"; kept=$((kept+1)); continue; fi
+  resp="$(cm_timeout 60 "$PLUGLY" terminal send --terminal "$handle" --text "$text" --enter --json </dev/null 2>/dev/null)"
+  if [ "$(printf '%s' "$resp" | jq -r '.ok // false' 2>/dev/null)" != true ]; then add "$name" "$handle" send-failed "plugly did not accept the input"; kept=$((kept+1)); continue; fi
   set_attempts "$handle" $((tries + 1)) "$ep"
   [ "$TICK" = 1 ] && printf '%s\t%s\n' "$handle" "$(now_s)" >> "$HIST" 2>/dev/null   # every accepted send counts toward the 6 h cap
   ok=0; waited=0

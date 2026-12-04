@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Re-emit Orca JSON with lone UTF-16 surrogates replaced, so jq can parse it.
+# Re-emit Plugly JSON with lone UTF-16 surrogates replaced, so jq can parse it.
 import sys
 sys.path.pop(0)  # never import a planted module from the script directory
 import json

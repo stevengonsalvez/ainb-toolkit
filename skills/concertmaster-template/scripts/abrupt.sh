@@ -8,7 +8,7 @@
 # and alive in two samples CM_ABRUPT_RESAMPLE seconds apart (default 3, 0 = one sample), `claude -p`
 # ignored.
 #
-#   scripts/abrupt.sh        # TSV: host  orca-session-name  handle  reason
+#   scripts/abrupt.sh        # TSV: host  plugly-session-name  handle  reason
 #                            # a DUPLICATE row is followed by one `DUPLICATE detail:` evidence row per pid
 #
 # Scope: worktree paths matching config worktrees.path_match (CM_PATH_MATCH,
@@ -23,11 +23,11 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/secret-shape.sh
 . "$HERE/secret-shape.sh"
 [ -n "$CM_PATH_MATCH" ] || { cm_warn "abrupt.sh: set worktrees.path_match in config (or CM_PATH_MATCH)"; exit 2; }
-ORCA="$(cm_cli)" || exit 2
-# Remote Orca JSON can carry lone UTF-16 surrogates and raw control characters that make
+PLUGLY="$(cm_cli)" || exit 2
+# Remote Plugly JSON can carry lone UTF-16 surrogates and raw control characters that make
 # jq fail and silently hide the session: sanitize before jq, flatten pane text with jstrings.
 SAN="$HERE/jsanitize"; STR="$HERE/jstrings"
-export ORCA SAN STR CM_PATH_MATCH
+export PLUGLY SAN STR CM_PATH_MATCH
 
 # CM_PROC_ROOT replaces /proc (tests only, it needs CM_TEST=1)
 PROC=/proc
@@ -37,11 +37,11 @@ fi
 
 scan() {
   local host=$1; shift
-  local names; names=$("$ORCA" worktree ps "$@" --json 2>/dev/null </dev/null | "$SAN" | jq -c '[.result.worktrees[]? | {key:.path, value:(.displayName // (.path|split("/")|last))}] | from_entries')
-  "$ORCA" terminal list "$@" --json 2>/dev/null </dev/null | "$SAN" \
+  local names; names=$("$PLUGLY" worktree ps "$@" --json 2>/dev/null </dev/null | "$SAN" | jq -c '[.result.worktrees[]? | {key:.path, value:(.displayName // (.path|split("/")|last))}] | from_entries')
+  "$PLUGLY" terminal list "$@" --json 2>/dev/null </dev/null | "$SAN" \
     | jq -r --arg re "$CM_PATH_MATCH" '.result.terminals[]? | select((.worktreePath//"")|test($re)) | "\(.handle)\t\(.worktreePath)\t\(.agentIdentity // "")"' \
     | while IFS=$'\t' read -r h wt agent; do
-        s=$("$ORCA" terminal read --terminal "$h" "$@" --json 2>/dev/null </dev/null | "$STR" | grep -v '^\s*$' | tail -40)
+        s=$("$PLUGLY" terminal read --terminal "$h" "$@" --json 2>/dev/null </dev/null | "$STR" | grep -v '^\s*$' | tail -40)
         name=$(jq -r --arg p "$wt" '.[$p] // ($p|split("/")|last)' <<<"$names")
         r=""
         grep -qE "didn't finish before the previous session ended" <<<"$s" && r="background work cut off by restart"
@@ -62,7 +62,7 @@ scan() {
 hsel=()
 cm_cli_host_into hsel local
 scan local ${hsel[@]+"${hsel[@]}"}
-for e in $("$ORCA" host list --json 2>/dev/null </dev/null | "$SAN" | jq -r '.result.hosts[]? | select(.name!="this machine") | .name'); do
+for e in $("$PLUGLY" host list --json 2>/dev/null </dev/null | "$SAN" | jq -r '.result.hosts[]? | select(.name!="this machine") | .name'); do
   cm_cli_host_into hsel "$e"
   cm_timeout 90 bash -c "$(declare -f scan); scan \"\$@\"" _ "$e" ${hsel[@]+"${hsel[@]}"} 2>/dev/null
 done

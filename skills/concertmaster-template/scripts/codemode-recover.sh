@@ -93,7 +93,7 @@ host_name_ok() { [[ -n "$1" && ${#1} -le 128 && "$1" != -* && "$1" != *[[:cntrl:
 cm_lane_dir "$LANE" >/dev/null 2>&1 || { cm_warn "codemode-recover.sh: bad lane name"; exit 2; }
 command -v jq >/dev/null 2>&1 || { cm_warn "codemode-recover.sh: missing dependency: jq"; exit 0; }
 
-ORCA="$(cm_cli)" || exit 2
+PLUGLY="$(cm_cli)" || exit 2
 envargs=()
 HOSTSEL="${HOST:-local}"
 cm_cli_host_into envargs "$HOSTSEL" || exit 2
@@ -107,7 +107,7 @@ out() { printf '%s\t%s\n' "$1" "$2"; exit 0; }
 # read_screen: the last lines of the pane as text, nothing when it cannot be read (live CLI: .result.terminal.tail is an array of
 # lines; older shapes carry a text field, as in boot-sweep.sh)
 read_screen() {
-  cm_timeout 30 "$ORCA" terminal read --terminal "$TERM_H" --screen ${envargs[@]+"${envargs[@]}"} --json </dev/null 2>/dev/null \
+  cm_timeout 30 "$PLUGLY" terminal read --terminal "$TERM_H" --screen ${envargs[@]+"${envargs[@]}"} --json </dev/null 2>/dev/null \
     | jq -r 'if .ok == true then (((.result.terminal.tail // empty) | if type == "array" then join("\n") else tostring end | select(length > 0)) // .result.screen // .result.text // .result.output // "") | tostring else "" end' 2>/dev/null
 }
 
@@ -333,7 +333,7 @@ lane_host=""; IFS=$'\t' read -r _lh lane_host _rest < "$(cm_lane_dir "$LANE")/ha
 if [ "${lane_host:-local}" != "$HOSTSEL" ]; then cap_record refund || true; out held "the lane handle file names another host before the Esc: nothing sent"; fi
 if locked; then cap_record refund || true; out held "resume.lock appeared (resume.sh started): nothing sent"; fi
 ESC=$'\033'
-resp="$(cm_timeout 60 "$ORCA" terminal send --terminal "$send_h" --text "$ESC" ${envargs[@]+"${envargs[@]}"} --json </dev/null 2>/dev/null)" || resp=""
+resp="$(cm_timeout 60 "$PLUGLY" terminal send --terminal "$send_h" --text "$ESC" ${envargs[@]+"${envargs[@]}"} --json </dev/null 2>/dev/null)" || resp=""
 [ "$(printf '%s' "$resp" | jq -r '.ok // false | tostring' 2>/dev/null)" = true ] || out send-failed "the Esc to $send_h was not accepted: nothing else sent; read the pane"
 state=dialog; i=0
 while [ "$i" -lt "$POLLS" ]; do
@@ -359,6 +359,6 @@ screen="$(read_screen)"
 lane_host=""; IFS=$'\t' read -r _lh lane_host _rest < "$(cm_lane_dir "$LANE")/handle" 2>/dev/null || true
 [ "${lane_host:-local}" = "$HOSTSEL" ] || out held "the lane handle file names host ${lane_host:-local}, not $HOSTSEL, before the nudge: not sent"
 if locked; then out held "resume.lock appeared (resume.sh started): Esc sent, dialog closed, nudge not sent"; fi
-resp="$(cm_timeout 60 "$ORCA" terminal send --terminal "$send_h" --text "$TEXT" --enter ${envargs[@]+"${envargs[@]}"} --json </dev/null 2>/dev/null)" || resp=""
+resp="$(cm_timeout 60 "$PLUGLY" terminal send --terminal "$send_h" --text "$TEXT" --enter ${envargs[@]+"${envargs[@]}"} --json </dev/null 2>/dev/null)" || resp=""
 [ "$(printf '%s' "$resp" | jq -r '.ok // false | tostring' 2>/dev/null)" = true ] || out send-failed "dialog closed, the nudge to $send_h was not accepted: read the pane"
 out recovered "Code Mode dialog closed with Esc, then nudged once"

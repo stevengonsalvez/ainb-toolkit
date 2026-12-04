@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# Print every genuine `cm:merge-ready` pair from an Orca worktree list reply.
+# Print every genuine `cm:merge-ready` pair from a Plugly worktree list reply.
 #
-#   orca worktree list --json [--environment <host>] | scripts/markers.py
+#   plugly worktree list --json [--environment <host>] | scripts/markers.py
 #
 # Output TSV: worktree-name  #pr  sha. Rules (references/lanes.md, Reporting contract):
 #  - the marker counts only at the START of the comment or right after ` | `, as the whole

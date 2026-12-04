@@ -9,7 +9,7 @@
 # A programme is a ledger lane: an epic (`epic:<name>`) or a standing lane (pr-sweeper,
 # dev-sweeper, a feature sweeper). A lane in state `gone` is not listed. Columns:
 #   programme   the lane label
-#   lead + host the lead worker's Orca name and host; `none` when there is no live lead
+#   lead + host the lead worker's Plugly name and host; `none` when there is no live lead
 #   state       first line of the lead's last worktree comment (ledger lastComment);
 #               `no lead` when the lane has no live lead; `unparsed: <text>` when the
 #               line does not start with `cm:`; `ledger:<state>` when there is no comment

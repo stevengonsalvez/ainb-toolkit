@@ -4,7 +4,7 @@ A VM restart kills every `/loop` and `ScheduleWakeup` timer. Without this, each 
 
 ```text
 ┌──────────┐   ┌──────────────┐   ┌────────────────┐   ┌──────────────────────┐
-│ VM boot  │──▶│ orca-serve   │──▶│ orca-resume    │──▶│ concertmaster-boot-  │
+│ VM boot  │──▶│ plugly-serve │──▶│ plugly-resume  │──▶│ concertmaster-boot-  │
 └──────────┘   └──────────────┘   │ reopen + nudge │   │ sweep.service        │
                                   └────────────────┘   │ nudge only lanes that│
                                                        │ ran NO turn since    │
@@ -13,8 +13,8 @@ A VM restart kills every `/loop` and `ScheduleWakeup` timer. Without this, each 
 ```
 
 ## What already existed
-Many hosts run a resume unit (for example a systemd `orca-resume.service`, pulled in by every
-`orca-serve` start) that reopens each dead session by id and sends one generic nudge to sessions that
+Many hosts run a resume unit (for example a systemd `plugly-resume.service`, pulled in by every
+`plugly-serve` start) that reopens each dead session by id and sends one generic nudge to sessions that
 were mid-turn or waiting on a dead timer. Those nudges can come back `UNCONFIRMED` (input accepted, no
 turn started), and the text never tells a lane to re-arm its `/loop`.
 
@@ -24,7 +24,7 @@ host that runs lanes runs its own; a remote host is never scanned from here).
 
 The signal is positive: a lane needs a nudge only when its newest Claude transcript
 (`~/.claude/projects/<worktree path with / and . as ->/*.jsonl`) was last written BEFORE boot. A lane
-that orca-resume already got going has a newer transcript and is skipped, so it never gets a second
+that plugly-resume already got going has a newer transcript and is skipped, so it never gets a second
 `/loop` chain. Stale text left on screen plays no part.
 
 | Lane state | Action |
@@ -55,7 +55,7 @@ cp scripts/boot-sweep.sh scripts/lib.sh scripts/cm-worktree-sync.sh scripts/capa
   && chmod +x ~/.concertmaster/bin/boot-sweep.sh ~/.concertmaster/bin/cm-worktree-sync.sh ~/.concertmaster/bin/capacity-check.sh
 cp config.yaml ~/.concertmaster/config.yaml          # lib.sh finds it there (CM_HOME/config.yaml)
 # fill the @USER@ and @HOME@ tokens of the unit for this host, and check the PATH line: it must
-# reach the Orca CLI (orca-ide lives in ~/.local/bin, which systemd's default PATH lacks)
+# reach the Plugly CLI (plugly lives in ~/.local/bin, which systemd's default PATH lacks)
 sed "s|@USER@|$(id -un)|g; s|@HOME@|$HOME|g" references/systemd/concertmaster-boot-sweep.service \
   | sudo tee /etc/systemd/system/concertmaster-boot-sweep.service >/dev/null
 sudo systemctl daemon-reload && sudo systemctl enable concertmaster-boot-sweep.service
@@ -64,7 +64,7 @@ sudo systemctl daemon-reload && sudo systemctl enable concertmaster-boot-sweep.s
 systemctl is-enabled concertmaster-boot-sweep.service   # enabled
 ```
 The resume unit is not touched. macOS hosts have no systemd unit: not covered, install only where
-`systemctl cat orca-resume.service` (or your equivalent) works. Test without rebooting:
+`systemctl cat plugly-resume.service` (or your equivalent) works. Test without rebooting:
 `sudo systemctl start concertmaster-boot-sweep.service` (acts for real on lanes with no turn since the
 real boot; run the dry run first).
 
@@ -77,7 +77,7 @@ of the inbox note (`**BLOCKER: the concertmaster worktree is not level with its 
 removed only when empty, older than 10 minutes and no live process holds it; otherwise reported with age and holder
 and left alone (SKILL.md hard rule 30). A copy in no git worktree finds the concertmaster worktree by its name
 (`worktrees.self_name`) through the fleet CLI, but only a worktree of the MAIN repo: its path sits under a
-`/<worktrees.orca_repo>/` directory (never an extra managed repo, which `worktrees.path_match` may also cover), a row
+`/<worktrees.plugly_repo>/` directory (never an extra managed repo, which `worktrees.path_match` may also cover), a row
 that names its repo names that one, and its `origin` url is `github.org/github.main_repo`. The skill directory inside
 the repo is `skill_sync.path`. Otherwise (none, several, another repo, repo or path not configured) the row is
 `cm-worktree-sync: INFO not configured` (an info row, never a blocker) and nothing is fetched or moved.
@@ -101,11 +101,11 @@ from exactly that list).
 
 ## Tick mode
 `boot-sweep.sh --since <epoch> [--lanes <path,path>]` runs the same decision and nudge core with "since" =
-a lane's expected wake time instead of boot time, for an Orca RUNTIME restart (no reboot). It is driven by
-`scripts/runtime-check.sh` (`references/runtime-check.md`), not by systemd: no Orca wait, no settle, no inbox
+a lane's expected wake time instead of boot time, for a Plugly RUNTIME restart (no reboot). It is driven by
+`scripts/runtime-check.sh` (`references/runtime-check.md`), not by systemd: no Plugly wait, no settle, no inbox
 note, and a pane is typed into only when its last line is a Claude footer.
 
 ## Env
-`CM_BOOT_SETTLE_S` (45), `CM_BOOT_ORCA_WAIT_S` (300), `CM_BOOT_CONFIRM_S` (60), `CM_BOOT_NUDGE` (text),
+`CM_BOOT_SETTLE_S` (45), `CM_BOOT_PLUGLY_WAIT_S` (300), `CM_BOOT_CONFIRM_S` (60), `CM_BOOT_NUDGE` (text),
 `CM_SELF_PATH_RE` (concertmaster worktree path regex, default built from `worktrees.self_name`), `CM_CLAUDE_PROJECTS`, `CM_BOOT_EPOCH` (tests), `CM_PATH_MATCH`, `CM_HOME`. Tests: `scripts/test/boot-sweep.sh` (stubbed
-orca and transcripts, no network).
+plugly and transcripts, no network).

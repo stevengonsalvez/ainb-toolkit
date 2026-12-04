@@ -33,7 +33,7 @@ Host-local, outside git. The directory is `cfg.state_dir` (default
   ledger. A new script or tick step that writes the ledger MUST call `cm_ledger_write`; do not
   copy the temp-file-and-`mv` pattern, which has no output check and no backup.
 - One writer: the concertmaster session. Workers never touch it; they report
-  through their Orca worktree comment.
+  through their Plugly worktree comment.
 - Times are UTC ISO-8601 without fractions: `2026-10-04T11:00:00Z`.
 - Unknown is `null`, never an invented value.
 - Missing file on boot means first boot (SKILL.md § First boot), but only when `ledger.bak/`
@@ -211,14 +211,14 @@ may have leaked should run `scripts/ledger-guard.sh` before it.
 
   "firstBoot": { "askedAt": "2026-10-04T18:02:00Z", "completedAt": "2026-10-04T18:05:00Z" },
   "killList": [
-    { "id": "local:/home/dev/orca/workspaces/acme-app/fw-327", "host": "local",
-      "path": "/home/dev/orca/workspaces/acme-app/fw-327", "class": "done-merged",
+    { "id": "local:/home/dev/plugly/workspaces/acme-app/fw-327", "host": "local",
+      "path": "/home/dev/plugly/workspaces/acme-app/fw-327", "class": "done-merged",
       "decision": "approved", "at": "2026-10-04T18:05:00Z" },
-    { "id": "build-2:/home/dev/orca/workspaces/acme-app/pr-sweep", "host": "build-2",
-      "path": "/home/dev/orca/workspaces/acme-app/pr-sweep", "class": "idle",
+    { "id": "build-2:/home/dev/plugly/workspaces/acme-app/pr-sweep", "host": "build-2",
+      "path": "/home/dev/plugly/workspaces/acme-app/pr-sweep", "class": "idle",
       "decision": "declined", "at": "2026-10-04T18:05:00Z" },
-    { "id": "local:/home/dev/orca/workspaces/acme-app/load-fixtures", "host": "local",
-      "path": "/home/dev/orca/workspaces/acme-app/load-fixtures", "class": "done-selfreported",
+    { "id": "local:/home/dev/plugly/workspaces/acme-app/load-fixtures", "host": "local",
+      "path": "/home/dev/plugly/workspaces/acme-app/load-fixtures", "class": "done-selfreported",
       "decision": "report-only", "at": "2026-10-04T18:05:00Z" }
   ],
 
@@ -244,8 +244,8 @@ may have leaked should run `scripts/ledger-guard.sh` before it.
   "workers": {
     "w-dev-101": {
       "host": "build-2",
-      "worktreeId": "c820e481-...::/home/dev/orca/workspaces/acme-app/dev-101-calendar-export",
-      "path": "/home/dev/orca/workspaces/acme-app/dev-101-calendar-export",
+      "worktreeId": "c820e481-...::/home/dev/plugly/workspaces/acme-app/dev-101-calendar-export",
+      "path": "/home/dev/plugly/workspaces/acme-app/dev-101-calendar-export",
       "terminal": "term_abc123",
       "agent": "claude",
       "lane": "dev-sweeper",
@@ -295,7 +295,7 @@ may have leaked should run `scripts/ledger-guard.sh` before it.
       "question": "Approve 18 teardowns?", "state": "answered", "answer": "approve all" },
     { "id": "ask-12", "askedAt": "2026-10-10T09:00:00Z", "topic": "remove standing lane",
       "kind": "remove-standing", "host": "local",
-      "path": "/home/dev/orca/workspaces/acme-app/research-demos-2",
+      "path": "/home/dev/plugly/workspaces/acme-app/research-demos-2",
       "worker": "w-demo-sweeper",
       "question": "Remove the demo-sweeper lane?", "state": "answered",
       "answer": "yes, remove it", "decision": "approved", "usedAt": null }
@@ -314,7 +314,7 @@ may have leaked should run `scripts/ledger-guard.sh` before it.
 | `killList[]` | one entry per first-boot candidate, `id` = `<host>:<path>`; `decision` is `approved` (retire + teardown), `declined` (never touched, never re-asked) or `report-only` (reported, never acted on); honoured on every later tick |
 | `hosts.<name>.reachable` | from the last discover; `offlineSince` set on the first unreachable tick |
 | `hosts.<name>.hostname` | `hostname -s` the host answers over ssh; teardown.sh refuses a remote host that answers otherwise (seeded from `cfg.hosts.per_host.<name>.hostname`). Used as an ssh target only when it is an address (holds a dot or colon) |
-| `hosts.<name>.sshTarget` | optional: the ssh alias or address of the host, for one whose ssh name is neither its Orca name nor an address hostname. First after `CM_SSH_TARGET` in `lib.sh` `cm_ssh_target` |
+| `hosts.<name>.sshTarget` | optional: the ssh alias or address of the host, for one whose ssh name is neither its Plugly name nor an address hostname. First after `CM_SSH_TARGET` in `lib.sh` `cm_ssh_target` |
 | `hosts.<name>.role` | `general`, `native` (native builds), `overflow`; seeded from `cfg.hosts` |
 | `hosts.<name>.maxWorkers` | live-worker cap for that host; seeded from `cfg.hosts`, read every tick |
 | `lanes.<lane>.state` | `absent`, `spawning`, `running`, `idle` (queue empty, lead kept: lanes are standing and never torn down), `draining` (legacy: treat as `idle`), `gone` |
@@ -324,20 +324,20 @@ may have leaked should run `scripts/ledger-guard.sh` before it.
 | `lanes.<lane>.recordedState`, `.recordedAt` | the last line `scripts/lane-record.sh post` put on the lane issue as `cm:state <lane> <line>`, and that comment's `created_at`; a post with the same line makes no gh call |
 | `workers.<id>.state` | `queued`, `spawning`, `running`, `stuck`, `blocked-on-owner`, `asleep` (stopped on purpose by `scripts/lane-health.sh sleep`: process stopped, terminal closed, worktree, branch, transcript and row kept; never resumed by `roster.sh`, `resume.sh`, `boot-sweep.sh`, `runtime-check.sh` or `lane-health.sh`, only by `lane-health.sh wake`; SKILL.md hard rule 27), `done`, `retired` (agent terminal closed, worktree kept), `teardown`, `gone` (only when its host was reached and the row is absent) |
 | `workers.<id>.asleepAt`, `.asleepFrom` | set by `lane-health.sh sleep`: when, and the state `wake` restores |
-| `workers.<id>.live` | written by `scripts/lane-health.sh` (`references/lane-health.md`): `{host, runtime (orca\|plugly), pid, sessionId, sessionSource (cmdline\|transcript), handle, model, effort, agent, bypass, lastTranscriptAt, checkedAt}`. Kept when the process is gone (pid and handle go null), so a resume knows the session id, runtime, model, effort and permission mode (`bypass`: true when the process ran with `--dangerously-skip-permissions` or `--permission-mode bypassPermissions`, on a host with no `/proc` only when its pane also shows the bypass footer (`references/lane-health.md`); a resume adds the flag only when it is true, and a row with no `bypass` is not resumed automatically) |
+| `workers.<id>.live` | written by `scripts/lane-health.sh` (`references/lane-health.md`): `{host, runtime (plugly), pid, sessionId, sessionSource (cmdline\|transcript), handle, model, effort, agent, bypass, lastTranscriptAt, checkedAt}`. Kept when the process is gone (pid and handle go null), so a resume knows the session id, runtime, model, effort and permission mode (`bypass`: true when the process ran with `--dangerously-skip-permissions` or `--permission-mode bypassPermissions`, on a host with no `/proc` only when its pane also shows the bypass footer (`references/lane-health.md`); a resume adds the flag only when it is true, and a row with no `bypass` is not resumed automatically) |
 | `workers.<id>.kind`, `.shouldRun`, `.lastTask` | lane-health's expected state: `standing`, `worker`, `asleep` or `retired`; whether the row should have a live process (state not asleep, retired, done, teardown or queued); the first line of its worktree comment |
 | `workers.<id>.lastStopAt`, `.lastStopCause`, `.stopHistory`, `.resumeAttempts` | lane-health's stop record: when the current or last stop was first seen, its cause (`reboot`, `preemption`, `daemon restart`, `limit`, `crash`, `unknown`), the last 10 `{at, cause}`, and the auto-resume tries (at most one until the session has run `health.resume_reset_hours` after it) |
 | `workers.<id>.health` | lane-health's verdict: `{word, meaning, paneState, paneSince, stopFromHealthy, healthySince, lastResumeAt, checkedAt}`; `word` is one of running, idle, waiting on you, stuck, stopped, asleep, unknown |
 | lead-mode teardown (no ledger field) | the ledger exists only on the concertmaster host, so a lead on another host never touches it: it runs `teardown.sh <host> <path> --owner <lead-worktree>` (the child must be listed in the lead's `cm:child` / `WORKERS I OWN` lines; no ledger read or write). The tick then reconciles the ledger from the comments (adoption by `followups.sh reconcile`; a child that is gone drops out). `cm:retire <reason>` on a child's comment is the fallback request only, except for a child that never had a PR, where its own first-line `cm:retire <reason>` is the request `--owner ... --allow-no-pr` requires. Lead mode scans every host's comments for a rival claim on the child (`scripts/claims.jq`) and refuses on one or on an incomplete census |
-| `workers.<id>.parent` | the worker id of the lead that owns this worker, or null when the concertmaster owns it. Set at spawn by whoever spawns, and filled by `scripts/followups.sh reconcile` from the Orca row's `parentWorktreeId` first, then from `cm:child <worktree-name>` comment lines (only while unset; a cycle or two different claimants set nothing). `teardown.sh` follows the chain: a worker is not done while a descendant has an open follow-up |
-| `workers.<id>.terminal` | the ONE agent handle (`agentTerminalHandle` or `startupTerminal.handle`); refreshed after an Orca restart |
+| `workers.<id>.parent` | the worker id of the lead that owns this worker, or null when the concertmaster owns it. Set at spawn by whoever spawns, and filled by `scripts/followups.sh reconcile` from the Plugly row's `parentWorktreeId` first, then from `cm:child <worktree-name>` comment lines (only while unset; a cycle or two different claimants set nothing). `teardown.sh` follows the chain: a worker is not done while a descendant has an open follow-up |
+| `workers.<id>.terminal` | the ONE agent handle (`agentTerminalHandle` or `startupTerminal.handle`); refreshed after a Plugly restart |
 | `workers.<id>.terminalRefreshedAt` | UTC time `terminal` was last rewritten by `cm_worker_set_handle` (lib.sh) or `scripts/runtime-check.sh`; absent until the first refresh |
 | `workers.<id>.agent` | `claude`, `codex` or `agy`. Unset (some adopted lanes): `resume` never starts claude there, the row is `manual` |
 | `workers.<id>.model` | optional model name for the roster (`sonnet`, `opus`, ...), or null; set at spawn when known |
 | `workers.<id>.current` | optional one-line item the worker is on, for the roster and the resume nudge; falls back to `task` |
 | `workers.<id>.nudges` | count since the last real progress; reset to 0 when output resumes |
-| `workers.<id>.lastOutputAt` | from Orca `lastOutputAt` (null on some remote rows: fall back to agent `updatedAt`) |
-| `workers.<id>.lastComment` | the worker's Orca comment, `cm:<state> <detail>` (lanes.md § Reporting) |
+| `workers.<id>.lastOutputAt` | from Plugly `lastOutputAt` (null on some remote rows: fall back to agent `updatedAt`) |
+| `workers.<id>.lastComment` | the worker's Plugly comment, `cm:<state> <detail>` (lanes.md § Reporting) |
 | `workers.<id>.handoverFile` | path of the worker's final-status or respawn handover under `$CM_HOME/handovers/` (open PR heads, next steps, watchers), or null. Set by the concertmaster when it files the text; required before a retire, a handoff or a respawn under another session (SKILL.md § Retire and teardown, check 3) |
 | `workers.<id>.adopted` | true for sessions found at first boot rather than spawned, and for a lead-spawned child the tick adopts from a `cm:child <name>` line (`scripts/followups.sh reconcile`: `standing: false`, the poster's `lane`, `state` from the child's own first comment line, `beadsEpic` from an `epic=<bead-id>` token on the same `cm:child` line (else null), `parent` from the poster; an existing row is never overwritten, and a dead row holding the id is skipped and reported) |
 | `workers.<id>.standing` | true for sweepers and lane leads, false for single-task workers; set at spawn and at adoption. The ONLY source of standing for `teardown.sh` and `classify.sh` (names never decide): true or being a `lanes.<lane>.lead` refuses teardown and retire, false allows, null or missing refuses as "standing state unknown". Removal of a standing lane needs a `remove-standing` ask (§ asks) |
@@ -379,15 +379,15 @@ and lane names also hold `:`, which is not a path token. One line, tab
 separated: `handle  host  agent  pid  written-at` (UTC, ISO 8601), mode 600, never a token.
 `scripts/lane-handles.sh` writes it, atomically (temp file in
 the lane directory, then `mv`), from `scripts/live-agent.sh`: the handle is the
-`PLUGLY_TERMINAL_HANDLE` (first, when non-empty), else `ORCA_TERMINAL_HANDLE`, in the live agent process's own environment, not the ledger's `terminal`
+`PLUGLY_TERMINAL_HANDLE` in the live agent process's own environment, not the ledger's `terminal`
 (both set, non-empty and different is ambiguous: no handle, the lane is `no-handle`; `lib.sh` `cm_environ_handle`). Why: a
 ledger terminal handle goes stale after a restart or a moved terminal, and a send that trusted one typed
 into the wrong terminal or started a second agent in a live lane.
 
 | file says | meaning | `cm_lane_handle` (lib.sh) / `lane-handles.sh --get` |
 |---|---|---|
-| a handle, fresh | the one live agent, checked within `handles.max_age_s` (default 900 s); for a local agent its pid must also still exist and still carry that terminal (`/proc/<pid>/environ` `PLUGLY_TERMINAL_HANDLE` first, else `ORCA_TERMINAL_HANDLE`: proof it was started there, not that Orca has not moved it since), else the file counts as stale | prints it, exit 0 |
-| `-` (dead mark), fresh | no agent, two agents, a hand-started one beside an Orca one, or a handle another lane's ledger row holds | nothing printed, exit 1: no send |
+| a handle, fresh | the one live agent, checked within `handles.max_age_s` (default 900 s); for a local agent its pid must also still exist and still carry that terminal (`/proc/<pid>/environ` `PLUGLY_TERMINAL_HANDLE`: proof it was started there, not that Plugly has not moved it since), else the file counts as stale | prints it, exit 0 |
+| `-` (dead mark), fresh | no agent, two agents, a hand-started one beside a Plugly one, or a handle another lane's ledger row holds | nothing printed, exit 1: no send |
 | older than `handles.max_age_s`, unparsable, empty, dated in the future, or a failed write on record | not trusted | the live check is re-run for this lane first; fresh after that: as above; otherwise exit 3, no send |
 | missing | never checked | the same re-check as a stale file; the ledger `terminal` is NEVER used as a fallback. Fresh after it: as above; otherwise exit 3, no send |
 
@@ -410,7 +410,7 @@ directories are created mode 700 and a symlinked `lanes/<worker-id>` is refused.
 (`cm_lane_handle` in lib.sh, or `lane-handles.sh --get <worker-id>`), never to the ledger `terminal`. `resume.sh` and
 `boot-sweep.sh` do not read it yet. A handle that two workers claim (a ledger terminal, a live process in the same run, or
 a fresh file) marks every claimant dead. A caller resolves the handle into a variable and tests it
-(`h="$(scripts/lane-handles.sh --get <worker-id>)" && [ -n "$h" ]`): an empty `--terminal` is read by Orca as
+(`h="$(scripts/lane-handles.sh --get <worker-id>)" && [ -n "$h" ]`): an empty `--terminal` is read by Plugly as
 unset and sends to the caller's own active terminal.
 
 ## `outbox.jsonl`
@@ -422,7 +422,7 @@ base URL or no tenant configured lines stay queued (capped). Capped at 5000 line
 
 ```json
 {"endpoint":"/api/events","body":{"tenantId":"<cfg.telemetry.tenant_id>","type":"pr.merged","message":"#341 merged","metadata":{"source":"concertmaster","host":"host-1","pr":341},"timestamp":1791150228000},"queuedAt":1791150228000}
-{"endpoint":"/api/fleet/upsert","body":{"tenantId":"<cfg.telemetry.tenant_id>","agentId":"host-1:9f1c...","name":"acme-app/dev-101","status":"active","currentTask":"issue #319","workspace":"/home/dev/orca/workspaces/acme-app/dev-319","hiddenFromUI":false},"queuedAt":1791150229000}
+{"endpoint":"/api/fleet/upsert","body":{"tenantId":"<cfg.telemetry.tenant_id>","agentId":"host-1:9f1c...","name":"acme-app/dev-101","status":"active","currentTask":"issue #319","workspace":"/home/dev/plugly/workspaces/acme-app/dev-319","hiddenFromUI":false},"queuedAt":1791150229000}
 ```
 
 | field | meaning |

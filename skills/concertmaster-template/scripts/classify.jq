@@ -8,30 +8,30 @@
 #   stuck              live agent (or status working/permission/waiting) with
 #                      no output for stuckMin+ minutes
 #   running            live agent with recent output
-#   unknown-git        git state not collected (a remote host where Orca and ssh
+#   unknown-git        git state not collected (a remote host where Plugly and ssh
 #                      both failed; the reason names which and why) or a git check
 #                      failed or the path is gone: investigate, never teardown
 #   dirty-or-unpushed  dirty tree or unpushed commits, whatever the PR state.
 #                      Never delete.
 #   done-merged        PR merged/closed, tree clean (teardown candidate)
 #   done-selfreported  every agent reports done, PR not merged
-#   orphan-git-only    git worktree Orca does not track, PR not merged
-#   idle               Orca worktree, no live agent, nothing merged: adopt or ask
-#   other-project      not this project: a repo other than worktrees.orca_repo, or a name
+#   orphan-git-only    git worktree Plugly does not track, PR not merged
+#   idle               Plugly worktree, no live agent, nothing merged: adopt or ask
+#   other-project      not this project: a repo other than worktrees.plugly_repo, or a name
 #                      (exact, never a prefix) or repo in worktrees.never_touch. A row of
 #                      THIS repo in never_touch counts as other-project only while its git is
 #                      known and clean; dirty, unpushed or unproven git keeps its own class so
 #                      real work is never hidden. Overrides every class except host-offline
 #                      and main-checkout. Never an orphan, never counted in the census (listed
-#                      apart), never touched. Needs --argjson scope (orca_repo, never_touch).
-#   untracked-lane     a clean git worktree of this repo with no Orca row, no ledger worker
+#                      apart), never touched. Needs --argjson scope (plugly_repo, never_touch).
+#   untracked-lane     a clean git worktree of this repo with no Plugly row, no ledger worker
 #                      and no PR at all (needs ownership configured). Counted as an orphan in
 #                      the census: it is resolved (adopt, or tear down per the gates), never
 #                      hidden. A merged or closed PR keeps done-merged, an open one is handed
 #                      to pr-sweeper, dirty or unproven git keeps its own class.
 #
 # Standing lanes (sweepers and leads) then override, from the LEDGER only
-# (the owner's rule; names never decide). Ledger workers match by Orca
+# (the owner's rule; names never decide). Ledger workers match by Plugly
 # worktreeId, else by path with trailing slashes stripped; gone/repurposed
 # records are ignored. Standing = any matched worker standing:true or a lane
 # lead. A standing item with no agent at all becomes standing-dead (below).
@@ -64,13 +64,13 @@
 # Violations (config agents.forbidden, passed as --argjson forbidden): every terminal in the
 # discover document's `terminals` (discover.sh keeps only worktree paths matching config
 # worktrees.path_match) whose agentIdentity is a forbidden agent (or whose title is
-# "resumed <agent>", the resumer's title before Orca has identified the process) becomes a
+# "resumed <agent>", the resumer's title before Plugly has identified the process) becomes a
 # row in `.violations`: host, worktree (name), path, handle, title, agent. Independent of
 # class. The check is `violationCheck.complete` only when discover listed terminals on every
 # reachable host, untruncated, and no reachable remote host is only terminal-scanned. A document
 # without terminal data, an offline host, or a host whose terminal list failed or was cut off, is
 # incomplete and names why, so "no violations" is never claimed unchecked.
-# The scan reads Orca terminals only. A forbidden-agent process on a remote host with no Orca
+# The scan reads Plugly terminals only. A forbidden-agent process on a remote host with no Plugly
 # terminal (a script-started review, say) is invisible, so a clean count there would be a false
 # clean. Each reachable remote host (kind not "local") whose terminal list was read in full
 # therefore gets one "terminal-only scan" gap line and the check is incomplete. A host that is
@@ -80,7 +80,7 @@
 # still reported. A local-only fleet stays complete. With agents.forbidden empty the census is off:
 # `violationCheck.enabled` is false and `complete` is true with no gaps.
 # Ownership (when --argjson own is not null; rules in config.yaml `ownership`):
-# every in-scope worktree (the configured Orca repo, never a main checkout, never a
+# every in-scope worktree (the configured Plugly repo, never a main checkout, never a
 # never_touch name) gets `owner` (a lane label) and `ownerSource`, first hit wins:
 #   self     the concertmaster worktree itself
 #   lead     the worktree is a lane lead (config leads, or the ledger's lanes.<lane>.lead)
@@ -106,7 +106,7 @@
 include "claims";
 def live_states: ["working", "waiting", "permission", "blocked", "running"];
 
-# Epoch-ms values before 2020 are placeholders (Orca reports 0 or tiny values
+# Epoch-ms values before 2020 are placeholders (Plugly reports 0 or tiny values
 # on never-opened main checkouts); treat them as unknown.
 def max_or_null: map(select(. != null and . > 1577836800000)) | if length == 0 then null else max end;
 
@@ -131,7 +131,7 @@ def nrm: ascii_downcase | gsub("[^a-z0-9]"; "-");
 | [
     ( $hosts[] | select(.reachable | not)
       | {host: .name, class: "host-offline", path: null, repo: null, branch: null,
-         worktreeId: null, inOrca: null, idleMinutes: null, pr: null,
+         worktreeId: null, inPlugly: null, idleMinutes: null, pr: null,
          flags: [], reason: ("unreachable: " + (.error // "unknown")),
          suggest: "retry next tick; assume nothing dead; no teardown"} ),
 
@@ -220,7 +220,7 @@ def nrm: ascii_downcase | gsub("[^a-z0-9]"; "-");
             suggest: (if $w.pr != null and $prState == "OPEN" then "retire worker; PR #\($w.pr.number) to pr-sweeper"
                       else "retire worker; confirm deliverable; teardown only if the owner approves" end)}
          elif $w.source == "git" then
-           {class: "orphan-git-only", reason: "git worktree Orca does not track",
+           {class: "orphan-git-only", reason: "git worktree Plugly does not track",
             suggest: (if $prState == "OPEN" then "hand PR #\($w.pr.number) to pr-sweeper" else "check branch; ask" end)}
          else
            {class: "idle", reason: "no live agent, nothing merged",
@@ -267,7 +267,7 @@ def nrm: ascii_downcase | gsub("[^a-z0-9]"; "-");
          then {class: "other-project", reason: ("not this project: " + $oopWhy), suggest: "none; listed apart, not counted, never touched"}
          else $cPre end) as $c
       | {host: $w.host, class: $c.class, path: $w.path, repo: $w.repo, branch: $w.branch,
-         worktreeId: $w.worktreeId, inOrca: $w.inOrca, idleMinutes: $idle,
+         worktreeId: $w.worktreeId, inPlugly: $w.inPlugly, idleMinutes: $idle,
          pr: (if $w.pr == null then null else {number: $w.pr.number, state: $w.pr.state, author: $w.pr.author} end),
          flags: $flags, reason: $c.reason, suggest: $c.suggest,
          name: ($w.path | normpath | split("/") | last // ""), isMain: ($w.isMainWorktree // false),
@@ -329,8 +329,8 @@ def nrm: ascii_downcase | gsub("[^a-z0-9]"; "-");
             | if $par != null then $i + {owner: $par.owner, ownerSource: ("scratch-of:" + $par.name)}
               elif (($i.flags | index("git-only")) != null) and ($i.hasLedger | not) and ($i.class == "orphan-git-only") and ($i.pr == null)
               then $i + {class: "untracked-lane", flags: ($i.flags + ["ORPHAN"]),
-                         reason: "clean git worktree of this repo: no Orca row, no ledger worker, no PR",
-                         suggest: "untracked lane, counted as an orphan: ask the likely lane lead (SKILL.md § Ownership); with no claim after 2 ticks and the lead's loop interval, adopt it into Orca or tear it down per the teardown gates; never hide it"}
+                         reason: "clean git worktree of this repo: no Plugly row, no ledger worker, no PR",
+                         suggest: "untracked lane, counted as an orphan: ask the likely lane lead (SKILL.md § Ownership); with no claim after 2 ticks and the lead's loop interval, adopt it into Plugly or tear it down per the teardown gates; never hide it"}
               else $i + {flags: ($i.flags + ["ORPHAN"]),
                          suggest: ($i.suggest + "; ORPHAN: no owner (no lead lists it, no prefix covers it). Ask the likely lane lead"
                            + (if (($i.class | IN("idle", "orphan-git-only", "done-merged", "done-selfreported"))
@@ -392,7 +392,7 @@ def nrm: ascii_downcase | gsub("[^a-z0-9]"; "-");
 | (if ($forbid | length) == 0 or $ts == null or ($ts.enabled | not) or ($ts.pathMatch // "") == "" then []
    else [ $hosts[] | select(.reachable and (.kind // "") != "local") | .name as $n
           | select(([($ts.hosts // [])[] | select(.host == $n and .ok == true)] | length) > 0)
-          | "\($n): terminal-only scan, processes without an Orca terminal not checked" ] end) as $pgaps
+          | "\($n): terminal-only scan, processes without a Plugly terminal not checked" ] end) as $pgaps
 | ((if ($forbid | length) == 0 then []
    elif $ts == null or ($ts.enabled | not) then ["discover document has no terminal data (older discover.sh, or agents.forbidden unset when it ran): forbidden-agent check not run"]
    elif ($ts.pathMatch // "") == "" then ["worktrees.path_match is unset: forbidden-agent check not run"]
@@ -403,10 +403,10 @@ def nrm: ascii_downcase | gsub("[^a-z0-9]"; "-");
             | "\($n): terminals not listed" ] end) + $pgaps) as $vgaps
 # Orphan Supabase stacks (teardown stops a worktree's stack, so a running one with no live worktree is a
 # leak). Per reachable host, discover's `supabaseScope.hosts[]` entry lists the running Supabase CLI stacks
-# (project id, container count, bind mount sources) and the project_id in the config.toml of EVERY Orca
+# (project id, container count, bind mount sources) and the project_id in the config.toml of EVERY Plugly
 # worktree on that host (any repo, so another project's own stack is matched to its own worktree and not
-# flagged). Only Orca-tracked worktrees count as live: a stack started in a checkout Orca does not list (a
-# personal clone, say) is reported too, so read an orphan row as "nothing Orca tracks owns it". A stack is
+# flagged). Only Plugly-tracked worktrees count as live: a stack started in a checkout Plugly does not list (a
+# personal clone, say) is reported too, so read an orphan row as "nothing Plugly tracks owns it". A stack is
 # an orphan when no live worktree's config carries its id and no bind mount of it lies inside a live
 # worktree path (a path-boundary match). The shared default id is carried by the main checkout, so a stack
 # under it is never an orphan: it cannot be told apart from a live one. A host whose worktree list was cut
@@ -428,7 +428,7 @@ def nrm: ascii_downcase | gsub("[^a-z0-9]"; "-");
      | $h.stacks[]
      | select(.projectId as $p | ($ids | index($p)) == null)
      | select(([.mounts[]? as $m | $wts[] as $w | select($m == $w or ($m | startswith($w + "/")))] | length) == 0)
-     | {host: $h.host, projectId, containers, reason: "\(.containers) containers, no live Orca worktree config or mount names it"} ]
+     | {host: $h.host, projectId, containers, reason: "\(.containers) containers, no live Plugly worktree config or mount names it"} ]
    | sort_by(.host, .projectId)) as $sbOrphans
 | {
     schema: "concertmaster.classify/v1",

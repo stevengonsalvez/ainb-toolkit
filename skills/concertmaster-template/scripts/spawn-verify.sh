@@ -3,7 +3,7 @@
 #
 #   scripts/spawn-verify.sh resolve [--ssh <target>]
 #       Print the ABSOLUTE path of a working claude binary and exit 0; exit 1 with the reason
-#       on stderr when there is none. A new Orca terminal can have a PATH without claude
+#       on stderr when there is none. A new Plugly terminal can have a PATH without claude
 #       ("claude not on PATH"), so the spawn command uses this path, never a bare `claude`.
 #       Order: `command -v claude` in a login shell, then ~/.local/bin, ~/.npm-global/bin,
 #       /usr/local/bin, the linuxbrew bin. A candidate must be executable and not a stub: a
@@ -17,7 +17,7 @@
 #       line like "<Model> <ver> with <effort> effort" or a status line like
 #       "<model>-<ver> · eff <effort>" (model and effort from --model/--effort, else
 #       cfg.spawn.expected_model and cfg.spawn.expected_effort). Send the brief only on exit 0.
-#       `orca terminal wait --for tui-idle` is NOT proof: a plain shell prompt satisfies it
+#       `plugly terminal wait --for tui-idle` is NOT proof: a plain shell prompt satisfies it
 #       (the brief gets typed into the shell and the claude line is only echoed). The echoed
 #       command line (`--model <api-id> --effort <level>`) never matches: the display form
 #       differs from the API id (a dot, not a dash, in the version). Exit 1 = not verified,
@@ -38,7 +38,7 @@
 #
 # Defaults come from config: cfg.spawn.expected_model and cfg.spawn.expected_effort (config.example.yaml).
 # With neither a flag nor a config value, check exits 2. Read-only: it never sends, creates or
-# closes anything. Env: CM_HOME, ORCA_CLI_COMMAND (via lib.sh).
+# closes anything. Env: CM_HOME, PLUGLY_CLI_COMMAND (via lib.sh).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -150,7 +150,7 @@ screen_live() {
 fetch_screen() {
   local out envargs=()
   if [ -z "$2" ]; then cm_cli_host_into envargs local; else envargs=(--environment "$2"); fi
-  out="$(cm_timeout 30 "$ORCA" terminal read --terminal "$1" --screen ${envargs[@]+"${envargs[@]}"} --json </dev/null 2>/dev/null)" || out=""
+  out="$(cm_timeout 30 "$PLUGLY" terminal read --terminal "$1" --screen ${envargs[@]+"${envargs[@]}"} --json </dev/null 2>/dev/null)" || out=""
   # The live CLI returns .result.terminal.tail (lines); older shapes carry a text field.
   printf '%s' "$out" | jq -r 'if .ok == true then
       ((.result.terminal.tail // empty | if type == "array" then join("\n") else tostring end)
@@ -202,7 +202,7 @@ case "$cmd" in
     TMPD="$(mktemp -d "${TMPDIR:-/tmp}/cm-spawn-verify.XXXXXX")" || exit 2
     trap 'rm -rf -- "${TMPD:?}"' EXIT
     SCREEN="$TMPD/screen.txt"
-    if [ -z "$file" ]; then ORCA="$(cm_cli)" || exit 2; fi   # --file is a pure text parse: no CLI needed
+    if [ -z "$file" ]; then PLUGLY="$(cm_cli)" || exit 2; fi   # --file is a pure text parse: no CLI needed
     deadline=$(( $(date +%s) + wait_s ))
     while :; do
       if [ -n "$file" ]; then
@@ -246,7 +246,7 @@ case "$cmd" in
     TMPD="$(mktemp -d "${TMPDIR:-/tmp}/cm-spawn-verify.XXXXXX")" || exit 2
     trap 'rm -rf -- "${TMPD:?}"' EXIT
     SCREEN="$TMPD/screen.txt"
-    if [ -z "$file" ]; then ORCA="$(cm_cli)" || exit 2; fi   # --file is a pure text parse: no CLI needed
+    if [ -z "$file" ]; then PLUGLY="$(cm_cli)" || exit 2; fi   # --file is a pure text parse: no CLI needed
     deadline=$(( $(date +%s) + wait_s ))
     while :; do
       if [ -n "$file" ]; then cp "$file" "$SCREEN"; else fetch_screen "$term" "$envsel" "$SCREEN" || :; fi

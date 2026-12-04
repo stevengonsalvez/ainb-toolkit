@@ -116,11 +116,11 @@ while IFS= read -r u; do
   if grep -qF "\"host\":$(jq -c '.host' <<<"$u")," "$TMP/ok.ndjson"; then say "host $h: listed but cut off, some of its worktrees may be missing"
   else say "host $h: $(jq -r '.error' <<<"$u"); its worktrees are not in the rebuild"; fi
 done < "$TMP/unreach.ndjson"
-REPO="$(cm_cfg .worktrees.orca_repo)"
+REPO="$(cm_cfg .worktrees.plugly_repo)"
 : > "$TMP/rows.ndjson"
 while IFS="$(printf '\t')" read -r h f; do
   jq -c --arg h "$h" --arg repo "$REPO" '.result.worktrees[]? | select(.isArchived != true)
-    | {host: $h, source: "orca", inOrca: true, worktreeId: (.worktreeId // .id // null), repo: $repo, path: (.path // null),
+    | {host: $h, source: "plugly", inPlugly: true, worktreeId: (.worktreeId // .id // null), repo: $repo, path: (.path // null),
        branch: ((.branch // "") | sub("^refs/heads/"; "") | if . == "" then null else . end), displayName: (.displayName // null),
        isMainWorktree: (.isMainWorktree // false), comment: (.comment // ""), agents: [],
        childWorktreeIds: (.childWorktreeIds // []), parentWorktreeId: (.parentWorktreeId // null)}' "$f" >> "$TMP/rows.ndjson" \

@@ -1,13 +1,13 @@
-# Runtime restart check: re-arm lanes after an Orca restart
+# Runtime restart check: re-arm lanes after a Plugly restart
 
-An Orca RUNTIME restart (the Orca process restarts, the machine does not) is the quiet sibling of a VM
+A Plugly RUNTIME restart (the Plugly process restarts, the machine does not) is the quiet sibling of a VM
 reboot. Every terminal handle changes, sessions are resumed, and the `/loop` or `ScheduleWakeup` timer
 of each standing lane silently dies with the old process. `scripts/boot-sweep.sh` never runs (no
 boot), so without this check a lane stays dead until someone notices.
 
 ```text
 ┌──────────────┐   ┌───────────────────┐   ┌──────────────────┐   ┌─────────────────────┐
-│ Orca restart │──▶│ runtime-check.sh  │──▶│ stale lane?      │──▶│ boot-sweep.sh       │
+│ Plugly restart│──▶│ runtime-check.sh │──▶│ stale lane?      │──▶│ boot-sweep.sh       │
 │ handles churn│   │ handles by PATH,  │   │ no turn for      │   │ --since --lanes     │
 │ timers die   │   │ ledger refreshed  │   │ 2 x loop (1 x    │   │ one nudge, confirm  │
 └──────────────┘   └───────────────────┘   │ after churn)     │   │ by transcript       │
@@ -26,15 +26,15 @@ Input is every ledger worker with `standing: true`, host local or unset, state n
 
 | step | rule |
 |---|---|
-| handle | the lane's ONE Claude terminal, found by worktree PATH in `orca terminal list` (never by the recorded handle). `workers.<id>.terminal` is rewritten when it differs. None: `no-terminal` (resume.sh's job). More than one: `duplicate`, left alone |
-| churn | the recorded handle is gone from the list for that path: an Orca restart. The ledger row is stamped `terminalChurnAt` and stays "churned" until the lane's transcript is newer than that, so refreshing the handle on the first tick never hides the restart |
+| handle | the lane's ONE Claude terminal, found by worktree PATH in `plugly terminal list` (never by the recorded handle). `workers.<id>.terminal` is rewritten when it differs. None: `no-terminal` (resume.sh's job). More than one: `duplicate`, left alone |
+| churn | the recorded handle is gone from the list for that path: a Plugly restart. The ledger row is stamped `terminalChurnAt` and stays "churned" until the lane's transcript is newer than that, so refreshing the handle on the first tick never hides the restart |
 | stale | the newest Claude transcript is older than 2 x the lane's loop interval (1 x for a churned lane: its wake is already missed). Interval: `workers.<id>.loopIntervalMin`, else `lanes[].loop_minutes` in config, else `schedule.lane_loop_minutes` (30) |
 | nudge | stale lanes go to `boot-sweep.sh --since <now - limit> --lanes <path>`, the same decision core as the boot sweep, in tick mode |
-| text | churn: "Orca restarted, re-arm your `/loop`". Stale with no churn: a NEUTRAL status check (do nothing if your loop is armed), because nothing proves its timer died |
+| text | churn: "Plugly restarted, re-arm your `/loop`". Stale with no churn: a NEUTRAL status check (do nothing if your loop is armed), because nothing proves its timer died |
 | resume.lock | while `$CM_HOME/resume.lock` exists nothing is sent: handles are still refreshed and each stale lane is reported `resume-in-progress` |
 
 Tick mode of `boot-sweep.sh` (`--since <epoch> [--lanes <path,path>]`) differs from the boot path in
-five ways: no Orca wait or settle delay, no inbox note, attempts kept per transcript in
+five ways: no Plugly wait or settle delay, no inbox note, attempts kept per transcript in
 `$CM_HOME/cache/runtime-sweep.tsv`, a pane is typed into only when its LAST line is a Claude footer
 (`CM_FOOTER_RE` in `lib.sh`), and a lane nudged 3 times in 6 h is `gave-up` even if it took a turn each
 time (`runtime-sweep-history.tsv`). The usual refusals still apply: question menu, mid-turn, shell
@@ -89,7 +89,7 @@ lane on the dialog keeps its pass 1 row and gets the recovery row). Env:
 `CM_CODEMODE_SETTLE_S` (2), `CM_CODEMODE_POLLS` (5), `CM_CODEMODE_MAX_ESC` (2), `CM_CODEMODE_BUDGET_S` (300: the pass stops with a `skipped` row and the rest wait for the next tick; one recovery is cut at what is left of the budget, 30 s up to `CM_CODEMODE_LANE_MAX_S` (180), and a cut one is an `unreadable` row), `CM_CODEMODE_RECOVER` (a stub script, tests, `CM_TEST=1` only). A host whose terminal list cannot be read gives each of its in-scope lanes an `unreadable` row (no local pass looks at a remote worker).
 
 ## Test
-`scripts/test/runtime-check.sh`: stubbed orca (live `terminal read` shape), fake transcripts with set
+`scripts/test/runtime-check.sh`: stubbed plugly (live `terminal read` shape), fake transcripts with set
 ages, a fixture ledger, no network. Covers churn and refresh by path, the 1x and 2x limits, per-lane
 intervals, every refusal, the two-nudge episode cap, the 3-in-6 h cap, persistent churn and
 `resume.lock`, and the Code Mode recovery: Esc then nudge, a dialog that survives Esc, a closed dialog into a busy lane,
