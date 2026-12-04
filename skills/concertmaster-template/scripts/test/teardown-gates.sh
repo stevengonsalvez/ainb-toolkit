@@ -90,9 +90,17 @@ G
 cat > "$ROOT/bin/plugly-stub" <<'O'
 #!/usr/bin/env bash
 case "$1 $2" in
+  # STUB_XSTORE=<instance id>: the worktree row carries that instance id, host list adds remote-1, and remote-1 holds a
+  # top-level worktree whose show names that instance as its cross-store parent (STUB_XSTORE_READ_FAIL=1: remote-1 unreadable)
+  "host list") echo '{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"}]}}' ;;
+  "worktree show") [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
+    jq -cn --arg i "${STUB_XSTORE:-}" '{ok:true,result:{worktree:{parentWorktreeId:null,crossStoreLineage:{parent:{installationId:"inst-local",instanceId:$i}}}}}' ;;
   "worktree ps") [ "${STUB_PLUGLY_NONE:-0}" = 1 ] && { echo '{"result":{"worktrees":[]}}'; exit 0; }
-    jq -cn --arg p "$STUB_PATH" --arg n "${STUB_NAME:-x}" --arg id "${STUB_WID:-r::x}" --arg c "${STUB_COMMENT:-}" \
-    '{result:{worktrees:[{path:$p,worktreeId:$id,displayName:$n,comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0}]}}' ;;
+    case " $* " in *" --environment remote-1 "*) if [ -n "${STUB_XSTORE:-}" ]; then   # else remote-1 is the teardown host: the row below
+      [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
+      echo '{"result":{"installationId":"inst-r1","worktrees":[{"worktreeId":"r2::/r1/xchild","parentWorktreeId":null,"isMainWorktree":false}]}}'; exit 0; fi ;; esac
+    jq -cn --arg p "$STUB_PATH" --arg n "${STUB_NAME:-x}" --arg id "${STUB_WID:-r::x}" --arg c "${STUB_COMMENT:-}" --arg x "${STUB_XSTORE:-}" \
+    '{result:{installationId:"inst-local",worktrees:[{path:$p,worktreeId:$id,displayName:$n,comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0} + (if $x != "" then {worktreeInstanceId:$x} else {} end)]}}' ;;
   # STUB_TERM_FILE present = one live claude terminal; close removes it
   # unless STUB_TERM_STICKY=1. Closes are logged to STUB_BD_LOG for ordering.
   "terminal list") if [ -n "${STUB_TERM_FILE:-}" ] && [ -e "$STUB_TERM_FILE" ]; then
@@ -192,6 +200,10 @@ run "no ledger worker for the path"                        3 'standing state unk
 ledger "{\"workers\":{\"w-a\":{\"host\":\"remote-1\",\"path\":\"$W1\",\"standing\":false}}}"
 run "worker on another host does not match"                3 'no live ledger worker' "$W1"
 
+echo "== cross-store children"
+one "$W1" '"standing":false'
+STUB_XSTORE=inst-wt-1 run "a child in another store names this worktree: refused" 3 'has cross-store child worktrees' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_READ_FAIL=1 run "another host unreadable: refused (state unknown)" 3 'could not read every other host' "$W1"
 echo "== standing: ledger only"
 one "$W1" '"standing":false'
 run "standing:false single-task worker: clean"            0 'single-task worker' "$W1"

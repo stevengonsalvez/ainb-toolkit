@@ -457,6 +457,33 @@ plugly_cmd() {
   cm_timeout 30 "$PLUGLY" "$@" ${hsel[@]+"${hsel[@]}"}
 }
 
+# xstore_children <instanceId> <installationId>: prints "<host>:<worktreeId>" for every worktree on another host whose
+# `worktree show` names this one as its cross-store parent. Status 2 when any host, list or show cannot be read (the
+# caller refuses: an unread host may hold a child), or when more than XSTORE_MAX top-level worktrees would need a show.
+# Same-host children are in childWorktreeIds already, so $HOST is skipped; ssh targets and health.ignore_hosts too.
+xstore_children() {
+  local pinst="$1" pinstall="${2:-}" hl h ps wid sh n=0 ign
+  local -a hs
+  ign="$(cm_cfg_json .health.ignore_hosts '[]')"
+  hl="$(cm_timeout 30 "$PLUGLY" host list --json 2>/dev/null)" || return 2
+  while IFS= read -r h; do
+    [ -n "$h" ] && [ "$h" != "$HOST" ] || continue
+    cm_cli_host_into hs "$h" || return 2
+    ps="$(cm_timeout 30 "$PLUGLY" worktree ps --limit 10000 --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
+    while IFS= read -r wid; do
+      [ -n "$wid" ] || continue
+      n=$((n + 1)); [ "$n" -le "${XSTORE_MAX:-300}" ] || return 2
+      sh="$(cm_timeout 30 "$PLUGLY" worktree show --worktree "id:$wid" --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
+      printf '%s' "$sh" | jq -e '.ok == true' >/dev/null 2>&1 || return 2
+      printf '%s' "$sh" | jq -e --arg i "$pinst" --arg n "$pinstall" \
+        '.result.worktree.crossStoreLineage.parent | . != null and .instanceId == $i and ($n == "" or (.installationId // "") == $n)' >/dev/null 2>&1 \
+        && printf '%s:%s\n' "$h" "$wid"
+    done < <(printf '%s' "$ps" | jq -r '.result.worktrees[]? | select((.parentWorktreeId // "") == "" and (.isMainWorktree | not)) | .worktreeId // empty') || return 2
+  done < <(printf '%s' "$hl" | jq -r --argjson ign "$ign" '.result.hosts[]? | select(.kind != "ssh") | (if .kind == "local" then "local" else (.name // .id // empty) end) | select(. as $x | ($ign | index($x)) == null)') || return 2
+  printf '%s' "$hl" | jq -e '.result.hosts | type == "array"' >/dev/null 2>&1 || return 2
+  return 0
+}
+
 # Git-ignored file names the project regenerates (config
 # worktrees.regenerable_ignored, e.g. deno.lock): never counted as precious.
 REGEN_RE=""
@@ -723,6 +750,24 @@ elif PS="$(plugly_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
     if [ "$KIDS" != 0 ]; then
       check children "$KIDS child worktree(s)"
       refuse "has child worktrees: tear those down first"
+    fi
+    # A child in ANOTHER store (another host's Plugly) is not in childWorktreeIds: only the child knows its parent
+    # (crossStoreLineage.parent {installationId, instanceId}). Scan the other hosts for one that names this worktree.
+    # A row with no instance id cannot be named by any lineage, so there is nothing to scan for.
+    XINST="$(printf '%s' "$ROW" | jq -r '.worktreeInstanceId // .identity.instanceId // empty')"
+    if [ -z "$XINST" ]; then
+      check xstore "skipped (row has no instance id)"
+    else
+      XKIDS="$(xstore_children "$XINST" "$(printf '%s' "$PS" | jq -r '.result.installationId // empty')")"; XRC=$?
+      if [ "$XRC" = 2 ]; then
+        check xstore "UNKNOWN (another host could not be read)"
+        refuse "could not read every other host for cross-store children: state unknown"
+      elif [ -n "$XKIDS" ]; then
+        check children "cross-store child worktree(s): $(printf '%s' "$XKIDS" | tr '\n' ' ')"
+        refuse "has cross-store child worktrees: tear those down first"
+      else
+        check xstore "no cross-store children"
+      fi
     fi
     # Per-terminal: an agent terminal closes only when named via --close-handle.
     TLIST="$(plugly_cmd terminal list --worktree "id:$WID" --json 2>/dev/null)" || TLIST=""
