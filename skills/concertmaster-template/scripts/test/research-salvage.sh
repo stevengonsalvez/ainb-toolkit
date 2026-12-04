@@ -243,6 +243,14 @@ OUT="$(research_salvage --apply "$NL" 2>&1)"; RC=$?
 check "NUL-bearing note: blocked (exit 3), nothing pushed" "$RC:$(( $(origin_count) - C9 ))" "3:0"
 check "NUL-bearing note: the value is never printed" "$(printf '%s' "$OUT" | grep -c 'Hunter2xyz9')" "0"
 check "NUL-bearing note: the dry run blocks too" "$(research_salvage "$NL" >/dev/null 2>&1; echo $?)" "3"
+# a control character inside a heading is turned into a space in the INDEX, never deleted: the rendered cell is scanned too
+TB="$ROOT/tablane"; mklane "$TB"; printf '# Password: Example\t123\n\nx\n' > "$TB/.agents/research/tab.md"
+C11="$(origin_count)"
+OUT="$(research_salvage --apply "$TB" 2>&1)"; RC=$?
+check "tab inside a password-like heading: the row keeps the words apart, never joined" "$(( $(origin_count) - C11 ))/$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -c 'Example123')/$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -c 'Password: Example 123')" "1/0/1"
+printf '# Title with a\ttab and bell\a only\n\nx\n' > "$TB/.agents/research/tab.md"
+research_salvage --apply "$TB" >/dev/null 2>&1
+check "control characters in a title become spaces in the INDEX row" "$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -c 'Title with a tab and bell  only')" "1"
 # a failed listing of the commits ahead (git rev-list exits 128) is not an empty list: refuse before any sync or reset
 mkdir -p "$ROOT/revbin"; printf '#!/bin/sh\ncase " $* " in *" rev-list "*--count*) ;; *" rev-list "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$ROOT/revbin/git"; chmod +x "$ROOT/revbin/git"
 RV="$ROOT/revlane"; mklane "$RV"; printf '# Rev note\n\nx\n' > "$RV/.agents/research/rv.md"

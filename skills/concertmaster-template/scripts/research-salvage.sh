@@ -39,7 +39,15 @@ _rs_front() { # <file> <key>: a front matter value (first --- block), quotes str
       gsub(/^["\047]|["\047]$/, "", v); print v; exit }' "$1"
 }
 
-_rs_cell() { local t; t="$(printf '%s' "$1" | tr '\n\r|' '   ' | tr -d '[:cntrl:]')"; printf '%s' "${t:0:200}"; }   # a safe INDEX table cell (cut by characters)
+# a safe INDEX table cell (cut by characters). A control character becomes a space and is never deleted: deleting one could join
+# two harmless words into a credential phrase that the scan of the note never saw.
+_rs_cell() { local t; t="$(printf '%s' "$1" | tr '[:cntrl:]' ' ' | tr '|' ' ')"; printf '%s' "${t:0:200}"; }
+
+# the raw INDEX cells of a note, shared by the scan and the filing so both read the same text
+_rs_title_raw() { local t; t="$(_rs_title "$1")"; [ -n "$t" ] || t="$(_rs_front "$1" title)"; printf '%s' "$t"; }
+_rs_src_raw() { local i; i="$(_rs_front "$1" source)"; [ -n "$i" ] || i="$(_rs_front "$1" issue)"; printf 'branch %s%s' "$2" "${i:+ ($i)}"; }
+_rs_tags_raw() { _rs_front "$1" tags | tr -d '[]'; }
+_rs_render() { _rs_md "$(_rs_cell "$1")"; }
 
 # _rs_md <text>: a table cell safe to place in markdown: backslashes first, then link, image, html and code characters
 _rs_md() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/[][<>`]/\\&/g'; }
@@ -212,6 +220,15 @@ _rs_main() {
   done
   br="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"; [ -n "$br" ] && [ "$br" != HEAD ] || br="detached-$(basename -- "$wt")"
   ! _rs_secret_text "$br" || blocked="$blocked (branch name)"
+  # the INDEX cells as they will be written (control characters, truncation and escaping applied): a credential phrase can appear
+  # only after rendering. The file's own name is not printed, a number is.
+  i=0
+  for f in "${files[@]}"; do
+    i=$((i + 1))
+    for d in "$(_rs_title_raw "$f")" "$(_rs_src_raw "$f" "$br")" "$(_rs_tags_raw "$f")"; do
+      [ -z "$d" ] || ! _rs_secret_text "$(_rs_render "$d")" || { blocked="$blocked (index cell of file $i)"; break; }
+    done
+  done
   if [ -n "$blocked" ]; then
     printf 'RESEARCH %s BLOCKED secret-shaped:%s\n' "$_RS_WT" "$blocked"
     return 3
@@ -277,10 +294,9 @@ _rs_attempt() {
     while [ -e "$dest" ]; do dest="$clone/$dir/${date}_$slug-$k.md"; k=$((k + 1)); done
     cp -- "$f" "$dest" || { _rs_reset "$clone"; _rs_fail "cannot copy $rel"; return 1; }
     want+=("${dest#"$clone"/}"); wsrc+=("$f"); newp+=("${dest#"$clone"/}")
-    title="$(_rs_title "$f")"; [ -n "$title" ] || title="$(_rs_front "$f" title)"; [ -n "$title" ] || title="$slug"
-    issue="$(_rs_front "$f" source)"; [ -n "$issue" ] || issue="$(_rs_front "$f" issue)"
-    src="branch $branch${issue:+ ($issue)}"
-    tags="$(_rs_front "$f" tags | tr -d '[]')"
+    title="$(_rs_title_raw "$f")"; [ -n "$title" ] || title="$slug"
+    src="$(_rs_src_raw "$f" "$branch")"
+    tags="$(_rs_tags_raw "$f")"
     # truncate first, then escape: a cut can never leave a dangling backslash; source and tags are escaped like the title
     rows="$(printf '| %s | [%s](%s/%s) | %s | %s |\n%s' "$date" "$(_rs_md "$(_rs_cell "$title")")" "$dir" "$(_rs_cell "$(basename -- "$dest")")" "$(_rs_md "$(_rs_cell "$src")")" "$(_rs_md "$(_rs_cell "$tags")")" "$rows")"
     n_new=$((n_new + 1))
@@ -322,7 +338,7 @@ _rs_attempt() {
 # _rs_locked <wt> <repo> <clone> <stage> <branch> <staged-files...>: the clone work, run in a subshell by the caller, which holds the
 # lock; the trap here frees the lock when that subshell is killed. Prints the RESEARCH line.
 _rs_locked() {
-  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags issue sha pushed=0 want=() wsrc=() newp=() i=0 st rows="" before pu
+  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags sha pushed=0 want=() wsrc=() newp=() i=0 st rows="" before pu
   shift 5
   _RS_LOCK="$clone.lock"
   trap '_rs_unlock "$_RS_LOCK"' EXIT
