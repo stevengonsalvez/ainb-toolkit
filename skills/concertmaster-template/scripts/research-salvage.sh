@@ -151,35 +151,45 @@ _rs_blob_same() {
 # and the cells BEFORE they were turned into file names and rows; this one reads what actually leaves the host, and it also
 # covers an unpushed commit left behind by an earlier run. Any failed read is a hit.
 _rs_out_scan() {
-  local names patches
-  names="$(git -C "$1" diff --name-only --no-ext-diff origin/main HEAD 2>/dev/null)" || return 2
-  # every commit's own patch and message (not the net diff: a row one commit adds and a later one removes is still pushed), as
-  # text even where git calls the file binary
-  patches="$(git -C "$1" log -m -p -U0 --text --no-color --no-ext-diff --no-textconv --format=%B origin/main..HEAD 2>/dev/null)" || return 2
-  # the date prefix this script adds to a name (2026-12-04_) is cut off first: it is not part of the note's own name, and
-  # it would push a 29 to 39 character mixed-case name over the 40 character long-run rule that the dry run never applied
-  names="$(printf '%s' "$names" | sed -E 's/[0-9]{4}-[0-9]{2}-[0-9]{2}_/ /g')" || return 2
-  patches="$(printf '%s' "$patches" | sed -E 's/[0-9]{4}-[0-9]{2}-[0-9]{2}_/ /g')" || return 2
+  local names raw added idx idx_rows idx_other msgs rr
+  # file names: only the leading date prefix this script adds (2026-12-04_) is cut, so a 31 character mixed-case name keeps the
+  # length the dry run scanned; no other part of a name is touched
+  names="$(git -C "$1" log -m --name-only --format= --no-ext-diff origin/main..HEAD 2>/dev/null)" || return 2
+  names="$(printf '%s' "$names" | sed -E 's#(^|/)[0-9]{4}-[0-9]{2}-[0-9]{2}_#\1#')" || return 2
+  # the content of every commit's own patch, not the net diff (a row one commit adds and a later one removes is still pushed),
+  # read as text even where git calls the file binary, with the diff's own `+` marker taken off: the scanner must see the lines as
+  # the file holds them (`+Rotation` after `Password:` is not a value), and the `diff`/`---`/`+++` header lines are not content
+  raw="$(git -C "$1" log -m -p -U0 --text --no-color --no-ext-diff --no-textconv --format= origin/main..HEAD -- . ':(exclude)INDEX.md' 2>/dev/null)" || return 2
+  added="$(printf '%s' "$raw" | sed -n '/^+++ /d; s/^+//p')" || return 2
+  idx="$(git -C "$1" log -m -p -U0 --text --no-color --no-ext-diff --no-textconv --format= origin/main..HEAD -- INDEX.md 2>/dev/null)" || return 2
+  idx="$(printf '%s' "$idx" | sed -n '/^+++ /d; s/^+//p')" || return 2
+  idx_rows="$(printf '%s' "$idx" | sed -n '/^| /p')" || return 2
+  idx_other="$(printf '%s' "$idx" | sed '/^| /d')" || return 2
+  msgs="$(git -C "$1" log --format=%B origin/main..HEAD 2>/dev/null)" || return 2
   _rs_secret_text "$names" && return 1
-  _rs_secret_text "$patches" && return 1
-  _rs_rows_hit "$patches" && return 1
+  _rs_secret_text "$added" && return 1
+  _rs_secret_text "$idx_other" && return 1
+  _rs_secret_text "$msgs" && return 1
+  _rs_rows_hit "$idx_rows"; rr=$?
+  [ "$rr" -ne 0 ] || return 1   # a credential shape in a row
+  [ "$rr" -eq 1 ] || return 2   # a scanner failure is not a hit: the pending commits are kept
   return 0
 }
 
-# _rs_rows_hit <patch text>: 0 when any added INDEX row holds a credential shape in one of its cells. Each cell is read on its
-# own, with the link target (research/<name>.md, scanned as a file name already) cut off and the markdown glue ( [ ] ( ) | \ )
-# read as spaces: the glue sticks to the words the phrase rules look at, and a link target must not become the "value" that
-# follows a heading such as `Password:`. Split with parameter expansion only (no here-string, no temp file).
+# _rs_rows_hit <added INDEX rows>: 0 when a row holds a credential shape in one of its cells, 1 when clean, 2 when the scan itself
+# failed. Each cell is read on its own, with the link target (research/<name>.md, scanned as a file name already) cut off and the
+# markdown glue ( [ ] ( ) | \ ) read as spaces: the glue sticks to the words the phrase rules look at, and a link target must not
+# become the "value" that follows a heading such as `Password:`. Split with parameter expansion only (no here-string, no temp file).
 _rs_rows_hit() {
   local rest="$1" line cells cell u
   while [ -n "$rest" ]; do
     case "$rest" in *$'\n'*) line="${rest%%$'\n'*}"; rest="${rest#*$'\n'}" ;; *) line="$rest"; rest="" ;; esac
-    case "$line" in '+| '*) ;; *) continue ;; esac
-    cells="${line#+| }"
+    case "$line" in '| '*) ;; *) continue ;; esac
+    cells="${line#| }"
     while [ -n "$cells" ]; do
       case "$cells" in *' | '*) cell="${cells%%' | '*}"; cells="${cells#*' | '}" ;; *) cell="$cells"; cells="" ;; esac
-      u="$(printf '%s' "$cell" | sed 's/([a-z]*\/[^)]*)//g; s/[][()|\\]/ /g')" || return 0
-      ! _rs_secret_text "$u" || return 0
+      u="$(printf '%s' "$cell" | sed 's/([a-z]*\/[^)]*)//g; s/[][()|\\]/ /g')" || return 2
+      if _rs_secret_text "$u"; then return 0; fi
     done
   done
   return 1
@@ -280,7 +290,7 @@ _rs_main() {
   if _rs_secret_text "$repo"; then _rs_fail "the archive repo url carries a credential: use ssh or a git credential helper instead"; return 1; fi
   # the url as git will really use it, after the host's url.<base>.insteadOf rules (no network): checked BEFORE a clone or fetch
   eff="$(git ls-remote --get-url "$repo" 2>/dev/null)"
-  if [ -z "$eff" ] || _rs_url_bad "$eff"; then _rs_fail "the archive repo url, after the host's url rewrite rules, carries a credential or cannot be resolved: use ssh or a git credential helper instead"; return 1; fi
+  if [ -z "$eff" ] || _rs_url_bad "$eff" || _rs_secret_text "$eff"; then _rs_fail "the archive repo url, after the host's url rewrite rules, carries a credential or cannot be resolved: use ssh or a git credential helper instead"; return 1; fi
   if [ "$apply" -eq 0 ]; then printf 'RESEARCH %s would-copy=%s (scan clean)\n' "$_RS_WT" "${#files[@]}"; return 0; fi
 
   # ---- clone, fast-forwarded; a lock keeps two teardowns off one clone ----
@@ -419,7 +429,7 @@ _rs_locked() {
   pu="$(git -C "$clone" remote get-url --push origin 2>/dev/null)"
   [ -n "$pu" ] && [ "$pu" = "$(git -C "$clone" remote get-url origin 2>/dev/null)" ] \
     || { _rs_fail "a pushInsteadOf rule (or an unreadable remote) would send the push elsewhere than the archive repo: remove the rule, or skip the filing on purpose"; return 1; }
-  if _rs_url_bad "$pu"; then _rs_fail "the effective push url (after url rewrite rules) carries a credential: use ssh or a git credential helper instead"; return 1; fi
+  if _rs_url_bad "$pu" || _rs_secret_text "$pu"; then _rs_fail "the effective push url (after url rewrite rules) carries a credential: use ssh or a git credential helper instead"; return 1; fi
   git -C "$clone" config core.autocrlf false   # filed bytes are the staged bytes, whatever the host's git config says
   st="$(git -C "$clone" status --porcelain --untracked-files=all 2>/dev/null)" || { _rs_fail "cannot read the status of $clone"; return 1; }
   [ -z "$st" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }

@@ -300,7 +300,7 @@ C16="$(origin_count)"
 OUT="$(research_salvage --apply "$BN" 2>&1)"; RC=$?
 check "NUL inside an INDEX row (binary diff): refused, dropped, nothing pushed" "$RC:$(( $(origin_count) - C16 )):$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" "1:0:0"
 # an ordinary note headed "Password:" is not a false positive once its row is rendered
-PW="$ROOT/pwlane"; mklane "$PW"; printf '# Password:\n\nrotation notes\n' > "$PW/.agents/research/pw-rotation.md"
+PW="$ROOT/pwlane"; mklane "$PW"; printf '# Password:\nRotation notes\n' > "$PW/.agents/research/pw-rotation.md"
 check "heading 'Password:' on a clean note: files" "$(research_salvage --apply "$PW" 2>&1 | grep -c 'ok new=1')" "1"
 # an insteadOf rule that rewrites the archive url into one with a query string is refused before any clone or fetch
 git config --file "$GIT_CONFIG_GLOBAL" "url.https://h.invalid/r.git?x=1.insteadOf" "$CM_RESEARCH_REPO"
@@ -322,6 +322,40 @@ C17="$(origin_count)"
 OUT="$( (PATH="$ROOT/logbin:$PATH"; research_salvage --apply "$RE" 2>&1; echo "rc=$?") )"
 check "git log fails while scanning the outgoing commits: refused, the commit is kept" "$(printf '%s' "$OUT" | grep -c 'FAILED cannot read what would be pushed')/$(printf '%s' "$OUT" | grep -c 'rc=1')/$(( $(origin_count) - C17 ))/$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" "1/1/0/2"
 check "after the read error a re-run pushes the kept commits (note already in them)" "$(research_salvage --apply "$RE" 2>&1 | grep -c 'ok new=0 skipped=1')/$(( $(origin_count) - C17 ))" "1/2"
+# a pending commit that holds a credential line in a note body: the diff's `+` marker must not hide it
+( cd "$CM_RESEARCH_CLONE" && git checkout -q main && git merge -q --ff-only origin/main \
+  && printf 'Password: Example123\n' > research/2026-12-04_pending-body.md && printf '| 2026-12-04 | [Pending body](research/2026-12-04_pending-body.md) | branch x | |\n' >> INDEX.md \
+  && git add -- INDEX.md research/2026-12-04_pending-body.md && git commit -q -S -m "docs(research): salvage 1 file(s) from lane x" )
+PB="$ROOT/pendbody"; mklane "$PB"; printf '# Pending body fresh\n\nx\n' > "$PB/.agents/research/pb.md"
+C18="$(origin_count)"
+OUT="$(research_salvage --apply "$PB" 2>&1)"; RC=$?
+check "pending commit with a password line in a note: refused, dropped, nothing pushed" "$RC:$(( $(origin_count) - C18 )):$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" "1:0:0"
+# the date substitution must not split a credential-shaped run that holds a date: a pending note with one
+LONG="$(printf 'Qa7Lm9Xk2Zp4Rt6Wv8Yb1Nc3Hd5Jf')2026-12-04_$(printf 'Ge7Ks9Mu2Pq4Tx6Vz8Ab1Cd3Ef5Gh')"
+( cd "$CM_RESEARCH_CLONE" && git checkout -q main && git merge -q --ff-only origin/main \
+  && printf '%s\n' "$LONG" > research/2026-12-04_pending-long.md && printf '| 2026-12-04 | [Pending long](research/2026-12-04_pending-long.md) | branch x | |\n' >> INDEX.md \
+  && git add -- INDEX.md research/2026-12-04_pending-long.md && git commit -q -S -m "docs(research): salvage 1 file(s) from lane x" )
+PL="$ROOT/pendlong"; mklane "$PL"; printf '# Pending long fresh\n\nx\n' > "$PL/.agents/research/pl.md"
+C19="$(origin_count)"
+OUT="$(research_salvage --apply "$PL" 2>&1)"; RC=$?
+check "pending note with a long run that holds a date: refused, dropped, nothing pushed" "$RC:$(( $(origin_count) - C19 )):$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" "1:0:0"
+# an insteadOf rule to a url with a token in its PATH is refused before any clone or fetch
+git config --file "$GIT_CONFIG_GLOBAL" "url.https://h.invalid/ghp_abcdefghijklmnopqrstuvwxyz0123/r.git.insteadOf" "$CM_RESEARCH_REPO"
+IP="$ROOT/iplane"; mklane "$IP"; printf '# Path token lane\n\nx\n' > "$IP/.agents/research/ip.md"
+OUT="$(research_salvage --apply "$IP" 2>&1)"; RC=$?
+git config --file "$GIT_CONFIG_GLOBAL" --unset-all "url.https://h.invalid/ghp_abcdefghijklmnopqrstuvwxyz0123/r.git.insteadOf"
+check "insteadOf to a url with a token in the path: refused, token not printed" "$RC:$(printf '%s' "$OUT" | grep -c 'after the host.s url rewrite rules'):$(printf '%s' "$OUT" | grep -c ghp_abcdef)" "1:1:0"
+# a scanner failure while reading the outgoing rows is not a hit: the pending commit is kept, not dropped
+( cd "$CM_RESEARCH_CLONE" && git checkout -q main && git merge -q --ff-only origin/main \
+  && printf 'fine\n' > research/2026-12-04_pending-fine.md && printf '| 2026-12-04 | [Pending fine](research/2026-12-04_pending-fine.md) | branch x | |\n' >> INDEX.md \
+  && git add -- INDEX.md research/2026-12-04_pending-fine.md && git commit -q -S -m "docs(research): salvage 1 file(s) from lane x" )
+REALSED="$(command -v sed)"; mkdir -p "$ROOT/rowsedbin"
+printf '#!/bin/sh\ncase "$*" in *"([a-z]*"*) exit 2 ;; esac\nexec "%s" "$@"\n' "$REALSED" > "$ROOT/rowsedbin/sed"; chmod +x "$ROOT/rowsedbin/sed"
+RS="$ROOT/rowsed"; mklane "$RS"; printf '# Row sed lane\n\nx\n' > "$RS/.agents/research/rs.md"
+C20="$(origin_count)"
+OUT="$( (PATH="$ROOT/rowsedbin:$PATH"; research_salvage --apply "$RS" 2>&1; echo "rc=$?") )"
+check "scanner failure on the outgoing rows: refused, the commits are kept" "$(printf '%s' "$OUT" | grep -c 'FAILED cannot read what would be pushed')/$(( $(origin_count) - C20 ))/$([ "$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" -ge 1 ] && echo kept || echo dropped)" "1/0/kept"
+check "after the scanner failure a re-run pushes the kept commits" "$(research_salvage --apply "$RS" 2>&1 | grep -c ' ok new=')/$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" "1/0"
 # a failed listing of the commits ahead (git rev-list exits 128) is not an empty list: refuse before any sync or reset
 mkdir -p "$ROOT/revbin"; printf '#!/bin/sh\ncase " $* " in *" rev-list "*--count*) ;; *" rev-list "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$ROOT/revbin/git"; chmod +x "$ROOT/revbin/git"
 RV="$ROOT/revlane"; mklane "$RV"; printf '# Rev note\n\nx\n' > "$RV/.agents/research/rv.md"
