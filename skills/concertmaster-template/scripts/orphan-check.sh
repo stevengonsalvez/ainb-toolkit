@@ -2,10 +2,10 @@
 # orphan-check.sh: every fleet session must sit under the concertmaster tree (D-tree).
 # Prints ORPHAN-WT (fleet worktree with no valid parent chain to the configured root),
 # UNKNOWN-WT (worktree show failed or returned ok:false), ROOT-TERM (live-PTY terminal
-# in a fleet repo main checkout, which cannot be parented), and UNREACHABLE (failed or
-# truncated host read).
+# in a fleet repo main checkout, which cannot be parented), UNREACHABLE (failed or
+# truncated host read), and ROOT-UNRESOLVED (configured root missing/unverified).
 # Exit 0 if clean, 1 if any ORPHAN-WT/UNKNOWN-WT/ROOT-TERM found, 2 on usage/config
-# error, 3 on failed or truncated host read.
+# error, 3 on failed/truncated host read or unresolved root (fail closed).
 #
 #   scripts/orphan-check.sh        # check every reachable host (env CM_ENVS overrides host discovery)
 #   CM_ENVS="local mbp5" scripts/orphan-check.sh
@@ -378,56 +378,61 @@ elif self_name:
     elif len(matches) > 1:
         unreach.append((self_host, "ambiguous-root-worktree"))
 
-# Collect main-checkout IDs/paths and ROOT-TERM hits, plus candidate worktrees to verify.
-for env, hd in host_data.items():
-    main_ids = set()
-    main_paths = set(hd["main_repo_paths"])
-    wt_by_id_host = {wid: rec for (e, wid), rec in all_wt.items() if e == env}
-    wt_by_path_host = {rec["path"]: rec for (e, wid), rec in all_wt.items() if e == env and rec["path"]}
+# Fail closed if the configured root could not be resolved; never emit ORPHAN-WT lines.
+root_unresolved = None
+if root_key is None:
+    root_unresolved = (self_host or "(unset)", self_path or self_name or "(unset)")
+else:
+    # Collect main-checkout IDs/paths and ROOT-TERM hits, plus candidate worktrees to verify.
+    for env, hd in host_data.items():
+        main_ids = set()
+        main_paths = set(hd["main_repo_paths"])
+        wt_by_id_host = {wid: rec for (e, wid), rec in all_wt.items() if e == env}
+        wt_by_path_host = {rec["path"]: rec for (e, wid), rec in all_wt.items() if e == env and rec["path"]}
 
-    for (e, wid), rec in all_wt.items():
-        if e != env or not rec["inScope"] or rec["neverTouch"]:
-            continue
-        if rec["isMain"]:
-            main_ids.add(wid)
-            if rec["path"]:
-                main_paths.add(rec["path"])
-        elif root_key is None or (env, wid) != root_key:
-            base = os.path.basename(rec["path"]) if rec["path"] else wid
-            rlabel = rec["repoNames"][0] if rec["repoNames"] else ""
-            label = f"{rlabel}/{base}" if rlabel and "/" not in base else (rec["path"] or wid)
-            candidates.append((env, wid, label))
+        for (e, wid), rec in all_wt.items():
+            if e != env or not rec["inScope"] or rec["neverTouch"]:
+                continue
+            if rec["isMain"]:
+                main_ids.add(wid)
+                if rec["path"]:
+                    main_paths.add(rec["path"])
+            elif (env, wid) != root_key:
+                base = os.path.basename(rec["path"]) if rec["path"] else wid
+                rlabel = rec["repoNames"][0] if rec["repoNames"] else ""
+                label = f"{rlabel}/{base}" if rlabel and "/" not in base else (rec["path"] or wid)
+                candidates.append((env, wid, label))
 
-    for t in hd["terms"]:
-        if not isinstance(t, dict) or not is_live_pty(t):
-            continue
-        h = t.get("handle") or ""
-        if not h:
-            continue
-        tid = t.get("worktreeId") or ""
-        tpath = norm(t.get("worktreePath") or "")
-        # Honour never_touch on terminals too.
-        t_toks = {s for s in tpath.lower().split("/") if s} if tpath else set()
-        if tid:
-            t_toks.add(tid.lower())
-        if tid in wt_by_id_host and wt_by_id_host[tid]["neverTouch"]:
-            continue
-        if tpath in wt_by_path_host and wt_by_path_host[tpath]["neverTouch"]:
-            continue
-        if t_toks & never_touch_set:
-            continue
+        for t in hd["terms"]:
+            if not isinstance(t, dict) or not is_live_pty(t):
+                continue
+            h = t.get("handle") or ""
+            if not h:
+                continue
+            tid = t.get("worktreeId") or ""
+            tpath = norm(t.get("worktreePath") or "")
+            # Honour never_touch on terminals too.
+            t_toks = {s for s in tpath.lower().split("/") if s} if tpath else set()
+            if tid:
+                t_toks.add(tid.lower())
+            if tid in wt_by_id_host and wt_by_id_host[tid]["neverTouch"]:
+                continue
+            if tpath in wt_by_path_host and wt_by_path_host[tpath]["neverTouch"]:
+                continue
+            if t_toks & never_touch_set:
+                continue
 
-        # Join terminal to worktree row by ID first, then path.
-        matched_rec = wt_by_id_host.get(tid) if tid else None
-        if matched_rec is None and tpath:
-            matched_rec = wt_by_path_host.get(tpath)
+            # Join terminal to worktree row by ID first, then path.
+            matched_rec = wt_by_id_host.get(tid) if tid else None
+            if matched_rec is None and tpath:
+                matched_rec = wt_by_path_host.get(tpath)
 
-        if matched_rec is not None:
-            if matched_rec["inScope"] and matched_rec["isMain"]:
-                root_terms.append((env, h, tpath or matched_rec["path"]))
-        else:
-            if (tid and tid in main_ids) or (tpath and tpath in main_paths):
-                root_terms.append((env, h, tpath))
+            if matched_rec is not None:
+                if matched_rec["inScope"] and matched_rec["isMain"]:
+                    root_terms.append((env, h, tpath or matched_rec["path"]))
+            else:
+                if (tid and tid in main_ids) or (tpath and tpath in main_paths):
+                    root_terms.append((env, h, tpath))
 
 # Emit state for Phase 3 (show fetching + parent chain resolution).
 state = {
@@ -437,6 +442,7 @@ state = {
     "unreach_wl_hosts": sorted(unreach_wl_hosts),
     "self_host": self_host,
     "root_key": list(root_key) if root_key else None,
+    "root_unresolved": list(root_unresolved) if root_unresolved else None,
     "all_wt": {f"{e}\t{wid}": rec for (e, wid), rec in all_wt.items()},
     "candidates": candidates,
 }
@@ -688,6 +694,11 @@ for env, reason in unreach_lines:
         continue
     seen_u.add(key)
     print(f"UNREACHABLE {env} {reason}")
+
+root_unresolved = st.get("root_unresolved")
+if root_unresolved:
+    print(f"ROOT-UNRESOLVED {root_unresolved[0]} {root_unresolved[1]}")
+    sys.exit(3)
 
 for line in found_lines:
     print(line)

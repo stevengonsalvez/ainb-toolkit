@@ -284,7 +284,40 @@ OUT="$(CM_HOST_TIMEOUT=1 STUB_SLEEP_WL_ENV=mac-1 STUB_SLEEP_WL=3 run_check "$FX5
 OUT="$(CM_HOST_TIMEOUT=1 STUB_SLEEP_SHOW_KEY=r1___home_u_plugly_workspaces_alpha_dev-sweeper STUB_SLEEP_SHOW=3 run_check "$FX5")"; rc=$?
 [ "$rc" -eq 1 ] && has "hung worktree show timed out by cm_timeout -> UNKNOWN-WT (ERR)" "UNKNOWN-WT local alpha/dev-sweeper (ERR)" || bad "timeout show" "rc=$rc out=$OUT"
 
-echo "--- 6. usage errors"
+echo "--- 6. unresolved root fails closed (exit 3, ROOT-UNRESOLVED, no ORPHAN-WT)"
+FX6="$ROOT/fx6"; mkdir -p "$FX6"
+cp "$FX2/hosts.json" "$FX6/hosts.json"
+cp "$FX2/repos-local.json" "$FX6/repos-local.json"
+cp "$FX2/repos-mac-1.json" "$FX6/repos-mac-1.json"
+cat > "$FX6/wl-local.json" <<'JSON'
+{"ok":true,"result":{"worktrees":[
+  {"id":"r1::/home/u/plugly/workspaces/alpha/missing-cm","repoId":"r1","path":"/home/u/plugly/workspaces/alpha/missing-cm","isMainWorktree":false,"isArchived":true},
+  {"id":"r1::/home/u/plugly/workspaces/alpha/unparented-task","repoId":"r1","path":"/home/u/plugly/workspaces/alpha/unparented-task","isMainWorktree":false}
+]}}
+JSON
+cat > "$FX6/wl-mac-1.json" <<'JSON'
+{"ok":true,"result":{"worktrees":[
+  {"id":"r2::/home/u/plugly/workspaces/alpha/missing-cm","repoId":"r2","path":"/home/u/plugly/workspaces/alpha/missing-cm","isMainWorktree":false},
+  {"id":"r2::/Users/u/plugly/workspaces/beta/unparented-remote","repoId":"r2","path":"/Users/u/plugly/workspaces/beta/unparented-remote","isMainWorktree":false}
+]}}
+JSON
+echo '{"ok":true,"result":{"terminals":[]}}' > "$FX6/tl-local.json"
+echo '{"ok":true,"result":{"terminals":[]}}' > "$FX6/tl-mac-1.json"
+echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null}}}' > "$FX6/show-r1___home_u_plugly_workspaces_alpha_unparented-task.json"
+echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null}}}' > "$FX6/show-r2___home_u_plugly_workspaces_alpha_missing-cm.json"
+echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null}}}' > "$FX6/show-r2___Users_u_plugly_workspaces_beta_unparented-remote.json"
+OUT="$(CM_SELF_HOST=local CM_SELF_PATH=/home/u/plugly/workspaces/alpha/missing-cm run_check "$FX6")"; rc=$?
+[ "$rc" -eq 3 ] && ok "unresolved root (missing self_path on self_host) exits 3" || bad "unresolved root exit" "rc=$rc out=$OUT"
+has "unresolved root prints ROOT-UNRESOLVED <self_host> <self_path>" "ROOT-UNRESOLVED local /home/u/plugly/workspaces/alpha/missing-cm"
+hasnt "unresolved root prints no ORPHAN-WT" "ORPHAN-WT"
+hasnt "unresolved root prints no UNKNOWN-WT" "UNKNOWN-WT"
+
+OUT="$(CM_SELF_HOST=missing-host CM_SELF_PATH=/home/u/plugly/workspaces/alpha/alpha-cm-1 run_check "$FX2")"; rc=$?
+[ "$rc" -eq 3 ] && ok "unresolved root (missing self_host) exits 3" || bad "missing self_host exit" "rc=$rc out=$OUT"
+has "missing self_host prints ROOT-UNRESOLVED <self_host> <self_path>" "ROOT-UNRESOLVED missing-host /home/u/plugly/workspaces/alpha/alpha-cm-1"
+hasnt "missing self_host prints no ORPHAN-WT" "ORPHAN-WT"
+
+echo "--- 7. usage errors"
 OUT="$(run_check "$FX1" --bogus)"; rc=$?
 [ "$rc" -eq 2 ] && ok "unknown flag exits 2" || bad "unknown flag exit" "rc=$rc"
 
