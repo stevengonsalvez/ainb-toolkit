@@ -192,10 +192,37 @@ fi
 DT="$ROOT/$TOK"; mklane "$DT"; printf '# Detached\n\nx\n' > "$DT/.agents/research/d.md"; git -C "$DT" checkout -q --detach
 OUT="$(research_salvage --apply "$DT" 2>&1)"; RC=$?
 check "detached worktree with a secret-shaped dir name: blocked" "$RC:$(printf '%s' "$OUT" | grep -c '(branch name)')" "3:1"
+check "detached worktree: the secret-shaped dir name is not printed" "$(printf '%s' "$OUT" | grep -c "$TOK")" "0"
 # a title that ends in a backslash cannot close the link label early
 BS="$ROOT/bslane"; mklane "$BS"; printf -- '---\ntitle: A\\](https://example.invalid)\n---\n\nbody\n' > "$BS/.agents/research/bs.md"
 research_salvage --apply "$BS" >/dev/null 2>&1
 check "backslash-bracket title: both escaped in the INDEX row" "$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -cF '[A\\\](https://example.invalid)](research/')" "1"
+
+# a scanner error (grep exits 2) is a hit, never a clean result
+mkdir -p "$ROOT/stubbin"; printf '#!/bin/sh\nexit 2\n' > "$ROOT/stubbin/grep"; chmod +x "$ROOT/stubbin/grep"
+check "grep error during the scan: blocked, not clean" "$( (PATH="$ROOT/stubbin:$PATH"; research_salvage "$P" >/dev/null 2>&1; echo $?) )" "3"
+# two push urls (the first is right, the second elsewhere) are refused
+git -C "$CM_RESEARCH_CLONE" config --add remote.origin.pushurl "$CM_RESEARCH_REPO"; git -C "$CM_RESEARCH_CLONE" config --add remote.origin.pushurl "$ROOT/other.git"
+check "second push url: refused" "$(research_salvage --apply "$IG" 2>&1 | grep -c 'is not a clone of')" "1"
+git -C "$CM_RESEARCH_CLONE" config --unset-all remote.origin.pushurl
+# a fetch mapping that skips main cannot leave a stale origin/main: the note removed upstream is filed again
+SL="$ROOT/stalelane"; mklane "$SL"; printf '# Stale note\n\nx\n' > "$SL/.agents/research/stale.md"
+research_salvage --apply "$SL" >/dev/null 2>&1
+( cd "$ROOT/seed" && git pull -q origin main && git rm -q "research/${TODAY}_stale.md" && git -c commit.gpgsign=false commit -q -m "drop stale" && git push -q origin main )
+git -C "$CM_RESEARCH_CLONE" config remote.origin.fetch '+refs/heads/none:refs/remotes/origin/none'
+check "stale tracking ref: note removed upstream is filed again" "$(research_salvage --apply "$SL" 2>&1 | grep -c 'ok new=1')" "1"
+git -C "$CM_RESEARCH_CLONE" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+# an attributes rule that rewrites the note's bytes on the way in: FAILED, never ok
+( cd "$ROOT/seed" && git pull -q origin main && printf 'research/*.md text eol=lf\n' > .gitattributes && git add .gitattributes && git -c commit.gpgsign=false commit -q -m attrs && git push -q origin main )
+CR="$ROOT/crlane"; mklane "$CR"; printf '# Crlf\r\n\r\nline\r\n' > "$CR/.agents/research/crlf.md"
+OUT="$(research_salvage --apply "$CR" 2>&1)"; RC=$?
+check "bytes rewritten by .gitattributes: FAILED" "$RC:$(printf '%s' "$OUT" | grep -c 'differs from the staged note')" "1:1"
+( cd "$ROOT/seed" && git pull -q origin main && git rm -q .gitattributes && git -c commit.gpgsign=false commit -q -m noattrs && git push -q origin main )
+# a very long file name still gives a whole link target
+LG="$ROOT/longlane"; mklane "$LG"; LONGSLUG="$(printf 'abcdefghi-%.0s' $(seq 1 20))"; printf '# Long\n\nx\n' > "$LG/.agents/research/${LONGSLUG}.md"
+research_salvage --apply "$LG" >/dev/null 2>&1
+LN="$(git -C "$CM_RESEARCH_REPO" ls-tree --name-only main research/ | grep abcdefghi | head -n 1 | sed 's|^research/||')"
+check "long file name: name fits and the INDEX link names it whole" "$([ "${#LN}" -le 125 ] && git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -cF "(research/$LN)")" "1"
 
 # a double-digit -N copy already filed: identical content is still skipped
 ( cd "$ROOT/seed" && git pull -q origin main && printf '# Tenth\n\nsame\n' > "research/${TODAY}_tenth-10.md" && git add -A && git -c commit.gpgsign=false commit -q -m tenth && git push -q origin main )

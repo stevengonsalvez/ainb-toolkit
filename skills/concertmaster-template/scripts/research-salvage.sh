@@ -39,7 +39,7 @@ _rs_front() { # <file> <key>: a front matter value (first --- block), quotes str
       gsub(/^["\047]|["\047]$/, "", v); print v; exit }' "$1"
 }
 
-_rs_cell() { printf '%s' "$1" | tr '\n\r|' '   ' | tr -d '[:cntrl:]' | cut -c 1-200; }   # a safe INDEX table cell
+_rs_cell() { local t; t="$(printf '%s' "$1" | tr '\n\r|' '   ' | tr -d '[:cntrl:]')"; printf '%s' "${t:0:200}"; }   # a safe INDEX table cell (cut by characters)
 
 # _rs_md <text>: a table cell safe to place in markdown: backslashes first, then link, image, html and code characters
 _rs_md() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/[][<>`]/\\&/g'; }
@@ -87,7 +87,8 @@ _rs_secret_text() {
 # _rs_unlock <lock>: remove the lock only while it is still ours (owner = this run's pid and host), so a successor's lock
 # is never deleted by a late cleanup
 _rs_unlock() {
-  [ "$(cat -- "$1/owner" 2>/dev/null)" = "$$ $(hostname 2>/dev/null || echo host)" ] && rm -rf -- "${1:?}"
+  local o h; o="$(cat -- "$1/owner" 2>/dev/null)"; h="$(hostname 2>/dev/null || echo host)"
+  { [ "$o" = "$$ $h" ] || [ "$o" = "${BASHPID:-$$} $h" ]; } && rm -rf -- "${1:?}"
   return 0
 }
 
@@ -118,6 +119,9 @@ _rs_ours_ahead() {
   return 0
 }
 
+# _rs_fetch <clone>: refresh origin/main whatever the clone's own fetch mapping says
+_rs_fetch() { git -C "$1" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1; }
+
 _rs_reset() { git -C "$1" reset -q --hard HEAD >/dev/null 2>&1; git -C "$1" clean -fdq >/dev/null 2>&1; }   # only ever the dedicated clone
 
 research_salvage() {
@@ -143,6 +147,8 @@ _rs_main() {
   done
   [ $# -eq 1 ] && [ -d "$1" ] || { echo "research-salvage: needs one worktree directory" >&2; return 2; }
   wt="$(cd -- "$1" && pwd)"; _RS_WT="$wt"
+  # the path rides on every result line: a secret-shaped directory name is never printed
+  if declare -F secret_shaped >/dev/null && _rs_secret_text "$wt"; then _RS_WT="(redacted-path)"; fi
   declare -F secret_shaped >/dev/null && declare -F secret_shaped_prefix >/dev/null \
     || { _rs_fail "secret-shape.sh is not loaded: no copy without the secret scan"; return 1; }
   local cmh="${CM_HOME:-$HOME/.concertmaster}"
@@ -162,7 +168,7 @@ _rs_main() {
     mkdir -p -- "$stage/$(dirname -- "$rel")" && cp -- "$f" "$stage/$rel" || { _rs_fail "cannot stage $rel"; return 1; }
     files+=("$stage/$rel")
   done
-  if [ ${#files[@]} -eq 0 ]; then printf 'RESEARCH %s none\n' "$wt"; return 0; fi
+  if [ ${#files[@]} -eq 0 ]; then printf 'RESEARCH %s none\n' "$_RS_WT"; return 0; fi
   # the scan reads the staged copy, and so does the filing below: a file rewritten after this point is not filed
   local i=0 br
   for f in "${files[@]}"; do
@@ -173,10 +179,10 @@ _rs_main() {
   br="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"; [ -n "$br" ] && [ "$br" != HEAD ] || br="detached-$(basename -- "$wt")"
   ! _rs_secret_text "$br" || blocked="$blocked (branch name)"
   if [ -n "$blocked" ]; then
-    printf 'RESEARCH %s BLOCKED secret-shaped:%s\n' "$wt" "$blocked"
+    printf 'RESEARCH %s BLOCKED secret-shaped:%s\n' "$_RS_WT" "$blocked"
     return 3
   fi
-  if [ "$apply" -eq 0 ]; then printf 'RESEARCH %s would-copy=%s (scan clean)\n' "$wt" "${#files[@]}"; return 0; fi
+  if [ "$apply" -eq 0 ]; then printf 'RESEARCH %s would-copy=%s (scan clean)\n' "$_RS_WT" "${#files[@]}"; return 0; fi
 
   # ---- clone, fast-forwarded; a lock keeps two teardowns off one clone ----
   local lock="$clone.lock" n=0 rc=0 out own host
@@ -206,20 +212,22 @@ _rs_main() {
 # _rs_locked <wt> <repo> <clone> <stage> <branch> <staged-files...>: the clone work, run in a subshell by the caller, which holds the
 # lock; the trap here frees the lock when that subshell is killed. Prints the RESEARCH line.
 _rs_locked() {
-  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags issue sha pushed=0 want=()
+  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags issue sha pushed=0 want=() wsrc=() i=0
   shift 5
   _RS_LOCK="$clone.lock"
   trap '_rs_unlock "$_RS_LOCK"' EXIT
   trap '_rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
-  _RS_WT="$wt"
+  export GIT_TERMINAL_PROMPT=0   # a credential prompt must fail, not hang a teardown
+  # the owner is this subshell's own pid (bash 4+): killing only the outer shell leaves a live owner, not a stealable lock
+  printf '%s %s\n' "${BASHPID:-$$}" "$(hostname 2>/dev/null || echo host)" > "$clone.lock/owner"
   if [ ! -d "$clone/.git" ]; then
     git clone -q -- "$repo" "$clone" >/dev/null 2>&1 || { _rs_fail "cannot clone $repo"; return 1; }
   fi
-  [ "$(git -C "$clone" remote get-url origin 2>/dev/null)" = "$repo" ] && [ "$(git -C "$clone" remote get-url --push origin 2>/dev/null)" = "$repo" ] \
+  [ "$(git -C "$clone" remote get-url --all origin 2>/dev/null)" = "$repo" ] && [ "$(git -C "$clone" remote get-url --push --all origin 2>/dev/null)" = "$repo" ] \
     || { _rs_fail "$clone is not a clone of $repo (its origin differs): use a dedicated clone"; return 1; }
   git -C "$clone" config core.autocrlf false   # filed bytes are the staged bytes, whatever the host's git config says
   [ -z "$(git -C "$clone" status --porcelain 2>/dev/null)" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }
-  git -C "$clone" fetch -q origin main >/dev/null 2>&1 || { _rs_fail "cannot fetch origin main"; return 1; }
+  _rs_fetch "$clone" || { _rs_fail "cannot fetch origin main"; return 1; }
   git -C "$clone" checkout -q main >/dev/null 2>&1 || git -C "$clone" checkout -q -b main origin/main >/dev/null 2>&1 \
     || { _rs_fail "cannot check out main in $clone"; return 1; }
   _rs_ours_ahead "$clone" || { _rs_fail "clone has a commit ahead of origin/main that this script did not make: use a dedicated clone"; return 1; }
@@ -231,6 +239,7 @@ _rs_locked() {
     case "$rel" in .agents/research/*) dir=research ;; *) dir=specs ;; esac
     base="$(basename -- "$f" .md)"
     slug="$(printf '%s' "$base" | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}[_-]+//' | tr -c 'A-Za-z0-9._-' '-' | sed -E 's/^[-.]+//; s/-+$//')"
+    slug="$(printf '%s' "${slug:0:100}" | sed -E 's/[-.]+$//')"   # a name must fit an INDEX cell whole
     [ -n "$slug" ] || slug=untitled
     mkdir -p -- "$clone/$dir"
     same=""
@@ -239,12 +248,12 @@ _rs_locked() {
       # compared with what HEAD holds, not with a file on disk: an ignored or unstaged copy proves nothing was filed
       git -C "$clone" show "HEAD:${cand#"$clone"/}" 2>/dev/null | cmp -s -- - "$f" && { same="$cand"; break; }
     done
-    if [ -n "$same" ]; then n_skip=$((n_skip + 1)); want+=("${same#"$clone"/}"); continue; fi
+    if [ -n "$same" ]; then n_skip=$((n_skip + 1)); want+=("${same#"$clone"/}"); wsrc+=("$f"); continue; fi
     date="$(_rs_date "$wt" "$rel")"
     dest="$clone/$dir/${date}_$slug.md"; k=2
     while [ -e "$dest" ]; do dest="$clone/$dir/${date}_$slug-$k.md"; k=$((k + 1)); done
     cp -- "$f" "$dest" || { _rs_reset "$clone"; _rs_fail "cannot copy $rel"; return 1; }
-    want+=("${dest#"$clone"/}")
+    want+=("${dest#"$clone"/}"); wsrc+=("$f")
     title="$(_rs_title "$f")"; [ -n "$title" ] || title="$(_rs_front "$f" title)"; [ -n "$title" ] || title="$slug"
     issue="$(_rs_front "$f" source)"; [ -n "$issue" ] || issue="$(_rs_front "$f" issue)"
     src="branch $branch${issue:+ ($issue)}"
@@ -258,7 +267,8 @@ _rs_locked() {
     RS_ROWS="$rows" awk 'BEGIN { done = 0 } { print } !done && /^\|[-| ]+\|[[:space:]]*$/ { print ENVIRON["RS_ROWS"]; done = 1 }
       END { if (!done) exit 3 }' "$clone/INDEX.md" > "$clone/INDEX.md.new" && mv -- "$clone/INDEX.md.new" "$clone/INDEX.md" \
       || { rm -f -- "$clone/INDEX.md.new"; _rs_reset "$clone"; _rs_fail "INDEX.md has no table to add rows to"; return 1; }
-    git -C "$clone" add -A -- research specs INDEX.md || { _rs_reset "$clone"; _rs_fail "git add failed"; return 1; }
+    local addp=(INDEX.md); for c in research specs; do [ ! -d "$clone/$c" ] || addp+=("$c"); done
+    git -C "$clone" add -A -- "${addp[@]}" || { _rs_reset "$clone"; _rs_fail "git add failed"; return 1; }
     # every new note must be in the index: an ignore rule can leave the INDEX update staged alone
     for c in "${want[@]}"; do
       git -C "$clone" cat-file -e ":$c" 2>/dev/null || { _rs_reset "$clone"; _rs_fail "$c did not stage (ignored by the clone's rules?)"; return 1; }
@@ -271,19 +281,21 @@ _rs_locked() {
   # push whatever is ahead of origin/main: a re-run after a failed push finishes it even with nothing new
   if [ "$(git -C "$clone" rev-list --count origin/main..HEAD 2>/dev/null || echo 1)" != 0 ]; then
     if ! git -C "$clone" push -q origin HEAD:main >/dev/null 2>&1; then
-      git -C "$clone" fetch -q origin main >/dev/null 2>&1 && _rs_ours_ahead "$clone" && _rs_sync "$clone" && git -C "$clone" push -q origin HEAD:main >/dev/null 2>&1 \
+      _rs_fetch "$clone" && _rs_ours_ahead "$clone" && _rs_sync "$clone" && git -C "$clone" push -q origin HEAD:main >/dev/null 2>&1 \
         || { _rs_fail "push to origin main failed (commit kept in $clone, a re-run pushes it)"; return 1; }
     fi
     pushed=1
   fi
   # the proof the worktree may go: every note (new or already filed) is on origin/main now, not just on this clone's disk
-  git -C "$clone" fetch -q origin main >/dev/null 2>&1 || { _rs_fail "cannot re-read origin main to verify the push"; return 1; }
+  _rs_fetch "$clone" || { _rs_fail "cannot re-read origin main to verify the push"; return 1; }
+  # origin/main must hold the very bytes that were staged (an attributes rule could have rewritten line endings)
   for c in ${want[@]+"${want[@]}"}; do
-    git -C "$clone" cat-file -e "origin/main:$c" 2>/dev/null || { _rs_fail "$c is not on origin/main after the push"; return 1; }
+    git -C "$clone" show "origin/main:$c" 2>/dev/null | cmp -s -- - "${wsrc[$i]}" || { _rs_fail "$c on origin/main is missing or differs from the staged note"; return 1; }
+    i=$((i + 1))
   done
   sha=none
   [ "$pushed" -eq 0 ] || sha="$(git -C "$clone" rev-parse --short HEAD 2>/dev/null || echo none)"
-  printf 'RESEARCH %s ok new=%s skipped=%s commit=%s\n' "$wt" "$n_new" "$n_skip" "$sha"
+  printf 'RESEARCH %s ok new=%s skipped=%s commit=%s\n' "$_RS_WT" "$n_new" "$n_skip" "$sha"
 }
 
 if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
