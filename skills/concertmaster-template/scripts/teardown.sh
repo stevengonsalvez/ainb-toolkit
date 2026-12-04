@@ -2162,8 +2162,14 @@ research_run() {
   local a=()
   [ -z "${CM_RESEARCH_REPO:-}" ] || a+=(--repo "$CM_RESEARCH_REPO")
   [ -z "${CM_RESEARCH_CLONE:-}" ] || a+=(--clone "$CM_RESEARCH_CLONE")
-  { cat -- "$HERE/secret-shape.sh" "$HERE/research-salvage.sh"; echo 'research_salvage "$@"'; } \
-    | RRUN_SECS="${CM_RESEARCH_SECS:-300}" rrun 'bash -s -- "$@"' "$@" ${a[@]+"${a[@]}"} "$WT"
+  # bounded on this host too (a hung git prompt, a signing agent that waits): rrun times out over ssh only
+  if [ "$HOST" = local ]; then
+    { cat -- "$HERE/secret-shape.sh" "$HERE/research-salvage.sh"; echo 'research_salvage "$@"'; } \
+      | cm_timeout "${CM_RESEARCH_SECS:-300}" bash -s -- "$@" ${a[@]+"${a[@]}"} "$WT"
+  else
+    { cat -- "$HERE/secret-shape.sh" "$HERE/research-salvage.sh"; echo 'research_salvage "$@"'; } \
+      | RRUN_SECS="${CM_RESEARCH_SECS:-300}" rrun 'bash -s -- "$@"' "$@" ${a[@]+"${a[@]}"} "$WT"
+  fi
 }
 if [ "$SALVAGE" -eq 1 ] && [ -n "$NO_RESEARCH_REASON" ]; then
   plan "skip filing research to plugly-research (--no-research-salvage: $NO_RESEARCH_REASON)"
