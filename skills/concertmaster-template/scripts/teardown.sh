@@ -4,10 +4,13 @@
 #   scripts/teardown.sh <host> <worktree-path>            # dry run: checks + plan
 #   scripts/teardown.sh <host> <worktree-path> --apply    # act
 #   add --allow-no-pr for an approved kill-list item that never had a PR
-#   add --salvage to copy precious ignored files out before removal. It also files the worktree's
-#     .agents/research/*.md and .agents/plans/*-spec.md into the private repo plugly-research
-#     (scripts/research-salvage.sh: secret scan first, signed commit, push to main), and the
-#     removal waits for that push. A secret-shaped file or a failed push keeps the worktree.
+#   add --salvage to copy precious ignored files out before removal. It also SCANS the worktree's
+#     .agents/research/*.md and .agents/plans/*-spec.md and reports what it found (report only:
+#     nothing is pushed). Ignored notes are in the salvage copy; tracked ones are in git.
+#   add --research-push (or set CM_RESEARCH_PUSH=1 for the fleet) to also FILE those notes into the
+#     private repo plugly-research (scripts/research-salvage.sh: secret scan, signed commit, push
+#     to main); the removal then waits for that push, and a secret-shaped file or a failed push
+#     keeps the worktree. OFF by default: the filing is still being hardened (ainb-toolkit#233).
 #   add --no-research-salvage <reason> to skip that filing (the reason is printed)
 #   add --close-handle <h> (repeatable) to allow closing that agent terminal
 #   add --force-standing <ask-id> ONLY for a standing-lane removal the owner
@@ -246,6 +249,7 @@ FORCE_STANDING=""
 ACCEPT_BEADS=""
 BEADS_OK_RAW=""
 NO_RESEARCH_RAW=""
+RESEARCH_PUSH_FLAG=0
 RETIRE_CHECK=0
 OWNER=""
 OWNER_HOST=local
@@ -266,6 +270,7 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { cm_warn "--beads-unreadable-ok needs a reason"; usage; }
       case "$2" in ''|-*) cm_warn "--beads-unreadable-ok needs a reason"; usage ;; esac
       BEADS_OK_RAW="$2"; shift ;;
+    --research-push) RESEARCH_PUSH_FLAG=1 ;;
     --no-research-salvage)
       [ $# -ge 2 ] || { cm_warn "--no-research-salvage needs a reason"; usage; }
       case "$2" in ''|-*) cm_warn "--no-research-salvage needs a reason"; usage ;; esac
@@ -300,6 +305,9 @@ if [ -n "$OWNER" ]; then
   fi
 fi
 case "$OWNER_HOST" in "this machine") OWNER_HOST=local ;; esac
+# research filing to plugly-research is opt-in: --research-push, or CM_RESEARCH_PUSH=1 for a fleet. Anything but 1 is off.
+RESEARCH_PUSH=0
+{ [ "${RESEARCH_PUSH_FLAG:-0}" = 1 ] || [ "${CM_RESEARCH_PUSH:-0}" = 1 ]; } && RESEARCH_PUSH=1
 NO_RESEARCH_REASON="$(printf '%s' "$NO_RESEARCH_RAW" | tr -cd 'A-Za-z0-9 ._:,()/=#@-' | cut -c 1-200)"
 if [ -n "$NO_RESEARCH_RAW" ] && [ -z "$(printf '%s' "$NO_RESEARCH_REASON" | tr -d ' ')" ]; then
   cm_warn "--no-research-salvage needs a reason with letters or digits"; usage
@@ -2175,6 +2183,15 @@ research_run() {
 }
 if [ "$SALVAGE" -eq 1 ] && [ -n "$NO_RESEARCH_REASON" ]; then
   plan "skip filing research to plugly-research (--no-research-salvage: $NO_RESEARCH_REASON)"
+elif [ "$SALVAGE" -eq 1 ] && [ "$RESEARCH_PUSH" -ne 1 ]; then
+  # report only: scan and say what was found, push nothing, refuse nothing (--research-push or CM_RESEARCH_PUSH=1 files it)
+  RS_RC=0; RS_OUT="$(research_run 2>&1)" || RS_RC=$?
+  RS_OUT="$(printf '%s\n' "$RS_OUT" | grep '^RESEARCH ' | tail -n 1 | cut -c 1-400)"
+  check research "report only, NOT filed (push is off by default): ${RS_OUT:-no result, exit $RS_RC}"
+  case "$RS_OUT" in
+    "RESEARCH "*" none") ;;
+    *) plan "research and spec notes are NOT filed to plugly-research (report only): ignored ones are in the salvage copy, tracked ones are in git; add --research-push or set CM_RESEARCH_PUSH=1 to file them" ;;
+  esac
 elif [ "$SALVAGE" -eq 1 ]; then
   RS_RC=0; RS_OUT="$(research_run 2>&1)" || RS_RC=$?
   RS_OUT="$(printf '%s\n' "$RS_OUT" | grep '^RESEARCH ' | tail -n 1 | cut -c 1-400)"
@@ -2374,7 +2391,7 @@ done' "$SALVAGE_REL" "$WT" "$@" || fail "salvage copy or verification (nothing r
   printf 'salvaged to %s on %s\n' "$SALVAGE_DIR" "$HOST"
 fi
 # Research and specs go to plugly-research BEFORE anything is removed; a failed push keeps the worktree.
-if [ "$SALVAGE" -eq 1 ] && [ -z "$NO_RESEARCH_REASON" ]; then
+if [ "$SALVAGE" -eq 1 ] && [ -z "$NO_RESEARCH_REASON" ] && [ "$RESEARCH_PUSH" -eq 1 ]; then
   RS_RC=0; RS_OUT="$(research_run --apply 2>&1)" || RS_RC=$?
   RS_OUT="$(printf '%s\n' "$RS_OUT" | grep '^RESEARCH ' | tail -n 1 | cut -c 1-400)"
   [ "$RS_RC" -eq 0 ] || fail "research salvage (nothing removed): ${RS_OUT:-no output, exit $RS_RC}; fix it or re-run with --no-research-salvage <reason>"

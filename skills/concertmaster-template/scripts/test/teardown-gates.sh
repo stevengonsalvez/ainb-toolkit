@@ -1286,16 +1286,16 @@ rfiles() { mkdir -p "$1/.agents/research" "$1/.agents/plans"; printf '# Lane not
 W21="$(mkwt ops-r1)"; W22="$(mkwt ops-r2)"; W23="$(mkwt ops-r3)"
 rfiles "$W21"; one "$W21" '"standing":false'
 printf 'token %s\n' "gh""p_$(printf 'a1B2c3D4e5F6g7H8i9J0%.0s' 1 2)" >> "$W21/.agents/research/lane-note.md"
-STUB_ORCA_NONE=1 run "secret-shaped research: the plan refuses"           3 'research salvage blocked, secret-shaped: .agents/research/lane-note.md' "$W21" --salvage
-STUB_ORCA_NONE=1 run "secret-shaped research: --apply refuses, nothing removed" 3 'research salvage blocked' "$W21" --apply --salvage
+STUB_ORCA_NONE=1 run "secret-shaped research: the plan refuses"           3 'research salvage blocked, secret-shaped: .agents/research/lane-note.md' "$W21" --salvage --research-push
+STUB_ORCA_NONE=1 run "secret-shaped research: --apply refuses, nothing removed" 3 'research salvage blocked' "$W21" --apply --salvage --research-push
 exists "secret-shaped research: worktree kept" "$W21/.agents/research/lane-note.md" yes
 STUB_ORCA_NONE=1 run "--no-research-salvage skips the filing and the block" 0 'skip filing research to plugly-research (--no-research-salvage: owner agreed)' "$W21" --salvage --no-research-salvage "owner agreed"
 rfiles "$W22"; one "$W22" '"standing":false'
-STUB_ORCA_NONE=1 run "clean research: the plan says it will be filed"     0 'file the research and spec files into plugly-research' "$W22" --salvage
+STUB_ORCA_NONE=1 run "clean research: the plan says it will be filed"     0 'file the research and spec files into plugly-research' "$W22" --salvage --research-push
 RC_BEFORE="$(git -C "$RB" rev-list --count main)"
 STUB_ORCA_NONE=1 run "clean research: dry run pushes nothing"             0 'dry-run: nothing changed' "$W22" --salvage
 [ "$(git -C "$RB" rev-list --count main)" = "$RC_BEFORE" ] && { PASS=$((PASS + 1)); echo "PASS dry run left plugly-research untouched"; } || { FAIL=$((FAIL + 1)); echo "FAIL dry run pushed"; }
-out="$(env "${RSENV[@]}" STUB_PATH="$W22" STUB_ORCA_NONE=1 "$TD" local "$W22" --apply --salvage 2>&1)"; rc=$?
+out="$(env "${RSENV[@]}" CM_RESEARCH_PUSH=1 STUB_PATH="$W22" STUB_ORCA_NONE=1 "$TD" local "$W22" --apply --salvage 2>&1)"; rc=$?
 if [ "$rc" = 0 ] && grep -q 'ok new=2 skipped=0' <<<"$out" && grep -q 'done: .* torn down' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS clean research: --apply files both, then removes"; else FAIL=$((FAIL + 1)); echo "FAIL clean research apply rc=$rc: $out"; fi
 exists "clean research: worktree gone" "$W22" no
 check_origin() { git -C "$RB" ls-tree -r --name-only main | grep -c "$1"; }
@@ -1304,11 +1304,22 @@ check_origin() { git -C "$RB" ls-tree -r --name-only main | grep -c "$1"; }
 # a failed push keeps the worktree
 rfiles "$W23"; printf 'different\n' >> "$W23/.agents/research/lane-note.md"; one "$W23" '"standing":false'
 printf '#!/bin/sh\nexit 1\n' > "$RB/hooks/pre-receive"; chmod +x "$RB/hooks/pre-receive"
-out="$(env "${RSENV[@]}" STUB_PATH="$W23" STUB_ORCA_NONE=1 "$TD" local "$W23" --apply --salvage 2>&1)"; rc=$?
+out="$(env "${RSENV[@]}" STUB_PATH="$W23" STUB_ORCA_NONE=1 "$TD" local "$W23" --apply --salvage --research-push 2>&1)"; rc=$?
 if [ "$rc" = 4 ] && grep -q 'APPLY FAILED at: research salvage (nothing removed)' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS failed push: teardown stops, rc=4"; else FAIL=$((FAIL + 1)); echo "FAIL failed push rc=$rc: $out"; fi
 exists "failed push: worktree kept" "$W23/.agents/research/lane-note.md" yes
 rm -f "$RB/hooks/pre-receive"
 run "--no-research-salvage does not swallow the next flag"  2 'needs a reason' "$W23" --no-research-salvage --apply
+# OFF by default: --salvage only reports the research notes; nothing is pushed, a secret-shaped note refuses nothing
+W24="$(mkwt ops-r4)"; W25="$(mkwt ops-r5)"
+rfiles "$W24"; one "$W24" '"standing":false'
+printf 'token %s\n' "gh""p_$(printf 'a1B2c3D4e5F6g7H8i9J0%.0s' 1 2)" >> "$W24/.agents/research/lane-note.md"
+RC_OFF="$(git -C "$RB" rev-list --count main)"
+STUB_ORCA_NONE=1 run "research push off by default: a secret-shaped note only reports" 0 'report only, NOT filed' "$W24" --salvage
+STUB_ORCA_NONE=1 run "research push off by default: the plan says nothing is filed" 0 'NOT filed to plugly-research' "$W24" --salvage
+rfiles "$W25"; one "$W25" '"standing":false'
+out="$(env "${RSENV[@]}" STUB_PATH="$W25" STUB_ORCA_NONE=1 "$TD" local "$W25" --apply --salvage 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && grep -q 'report only, NOT filed' <<<"$out" && ! grep -q 'ok new=' <<<"$out" && grep -q 'done: .* torn down' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS push off by default: --apply --salvage reports, files nothing, then removes"; else FAIL=$((FAIL + 1)); echo "FAIL push-off apply rc=$rc: $out"; fi
+[ "$(git -C "$RB" rev-list --count main)" = "$RC_OFF" ] && { PASS=$((PASS + 1)); echo "PASS push off by default: plugly-research untouched"; } || { FAIL=$((FAIL + 1)); echo "FAIL push-off pushed"; }
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

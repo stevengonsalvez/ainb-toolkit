@@ -255,7 +255,7 @@ check "control characters in a title become spaces in the INDEX row" "$(git -C "
 GN="$ROOT/genname"; mklane "$GN"; printf '# Plain\n\nx\n' > "$GN/.agents/research/glpat+Example123.md"
 C12="$(origin_count)"
 OUT="$(research_salvage --apply "$GN" 2>&1)"; RC=$?
-check "generated file name turns into a credential shape: refused, nothing pushed" "$RC:$(( $(origin_count) - C12 )):$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD):$(printf '%s' "$OUT" | grep -c 'FAILED what would be pushed')" "1:0:0:1"
+check "generated file name turns into a credential shape: refused, nothing pushed" "$RC:$(( $(origin_count) - C12 )):$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD):$(printf '%s' "$OUT" | grep -c 'FAILED a generated file name looks like a credential')" "1:0:0:1"
 check "generated file name: the dropped commit leaves the clone clean" "$(git -C "$CM_RESEARCH_CLONE" status --porcelain | wc -l | tr -d ' ')" "0"
 rm -f "$GN/.agents/research/glpat+Example123.md"
 # a cell extraction that fails at scan time and works at filing time cannot publish an unscanned row
@@ -285,7 +285,7 @@ check "token in the url path: refused, not printed" "$RC:$(printf '%s' "$OUT" | 
 ( cd "$CM_RESEARCH_CLONE" && git checkout -q main && git merge -q --ff-only origin/main \
   && printf 'old\n' > research/2026-12-04_add-remove.md && printf '| 2026-12-04 | [Password: Example123](research/2026-12-04_add-remove.md) | branch x | |\n' >> INDEX.md \
   && git add -- INDEX.md research/2026-12-04_add-remove.md && git commit -q -S -m "docs(research): salvage 1 file(s) from lane x" \
-  && git rm -q research/2026-12-04_add-remove.md && head -n -1 INDEX.md > INDEX.md.t && mv INDEX.md.t INDEX.md && git add -- INDEX.md \
+  && git rm -q research/2026-12-04_add-remove.md && sed '$d' INDEX.md > INDEX.md.t && mv INDEX.md.t INDEX.md && git add -- INDEX.md \
   && git commit -q -S -m "docs(research): salvage 0 file(s) from lane x" )
 AR="$ROOT/addremove"; mklane "$AR"; printf '# Add remove fresh\n\nx\n' > "$AR/.agents/research/ar.md"
 C15="$(origin_count)"
@@ -350,12 +350,37 @@ check "insteadOf to a url with a token in the path: refused, token not printed" 
   && printf 'fine\n' > research/2026-12-04_pending-fine.md && printf '| 2026-12-04 | [Pending fine](research/2026-12-04_pending-fine.md) | branch x | |\n' >> INDEX.md \
   && git add -- INDEX.md research/2026-12-04_pending-fine.md && git commit -q -S -m "docs(research): salvage 1 file(s) from lane x" )
 REALSED="$(command -v sed)"; mkdir -p "$ROOT/rowsedbin"
-printf '#!/bin/sh\ncase "$*" in *"([a-z]*"*) exit 2 ;; esac\nexec "%s" "$@"\n' "$REALSED" > "$ROOT/rowsedbin/sed"; chmod +x "$ROOT/rowsedbin/sed"
+printf '#!/bin/sh\ncase "$*" in *"(research|specs)"*) exit 2 ;; esac\nexec "%s" "$@"\n' "$REALSED" > "$ROOT/rowsedbin/sed"; chmod +x "$ROOT/rowsedbin/sed"
 RS="$ROOT/rowsed"; mklane "$RS"; printf '# Row sed lane\n\nx\n' > "$RS/.agents/research/rs.md"
 C20="$(origin_count)"
 OUT="$( (PATH="$ROOT/rowsedbin:$PATH"; research_salvage --apply "$RS" 2>&1; echo "rc=$?") )"
 check "scanner failure on the outgoing rows: refused, the commits are kept" "$(printf '%s' "$OUT" | grep -c 'FAILED cannot read what would be pushed')/$(( $(origin_count) - C20 ))/$([ "$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" -ge 1 ] && echo kept || echo dropped)" "1/0/kept"
 check "after the scanner failure a re-run pushes the kept commits" "$(research_salvage --apply "$RS" 2>&1 | grep -c ' ok new=')/$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" "1/0"
+# an added line that itself starts with '++ ' is content, not a diff header
+( cd "$CM_RESEARCH_CLONE" && git checkout -q main && git merge -q --ff-only origin/main \
+  && printf '++ Password: Example123\n' > research/2026-12-04_plusplus.md && printf '| 2026-12-04 | [Plusplus](research/2026-12-04_plusplus.md) | branch x | |\n' >> INDEX.md \
+  && git add -- INDEX.md research/2026-12-04_plusplus.md && git commit -q -S -m "docs(research): salvage 1 file(s) from lane x" )
+PP="$ROOT/pluslane"; mklane "$PP"; printf '# Plus fresh\n\nx\n' > "$PP/.agents/research/pp.md"
+C21="$(origin_count)"
+OUT="$(research_salvage --apply "$PP" 2>&1)"; RC=$?
+check "pending note line starting with '++ ': refused, dropped, nothing pushed" "$RC:$(( $(origin_count) - C21 )):$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" "1:0:0"
+# two clean notes are scanned apart: one ends with a bare 'Password:', the next starts with a word that has a digit
+TW2="$ROOT/twonotes"; mklane "$TW2"; printf '# Alpha\n\nPassword:\n' > "$TW2/.agents/research/alpha.md"; printf 'Rotation2026 starts in January.\n' > "$TW2/.agents/research/beta.md"
+check "two clean notes, the first ends in 'Password:': both file" "$(research_salvage --apply "$TW2" 2>&1 | grep -c 'ok new=2')" "1"
+# a parenthetical title that looks like a link target does not hide its text from the row scan
+( cd "$CM_RESEARCH_CLONE" && git checkout -q main && git merge -q --ff-only origin/main \
+  && printf 'p\n' > research/2026-12-04_paren.md && printf '| 2026-12-04 | [Note (a/ Password: Example123)](research/2026-12-04_paren.md) | branch x | |\n' >> INDEX.md \
+  && git add -- INDEX.md research/2026-12-04_paren.md && git commit -q -S -m "docs(research): salvage 1 file(s) from lane x" )
+PA="$ROOT/parenlane"; mklane "$PA"; printf '# Paren fresh\n\nx\n' > "$PA/.agents/research/pa.md"
+C22="$(origin_count)"
+OUT="$(research_salvage --apply "$PA" 2>&1)"; RC=$?
+check "title with an '(a/ ...)' parenthetical holding a password: refused, dropped, nothing pushed" "$RC:$(( $(origin_count) - C22 )):$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" "1:0:0"
+# a space in a file name that becomes a credential shape once it is a slug is refused before git sees the path
+SK="$ROOT/sklane"; mklane "$SK"; printf '# Plain\n\nx\n' > "$SK/.agents/research/sk ant-FakeValue123.md"
+C23="$(origin_count)"
+OUT="$(research_salvage --apply "$SK" 2>&1)"; RC=$?
+check "generated name sk-ant-...: refused before git, nothing pushed, clone clean" "$RC:$(( $(origin_count) - C23 )):$(git -C "$CM_RESEARCH_CLONE" status --porcelain | wc -l | tr -d ' '):$(printf '%s' "$OUT" | grep -c 'FAILED a generated file name')" "1:0:0:1"
+rm -f "$SK/.agents/research/sk ant-FakeValue123.md"
 # a failed listing of the commits ahead (git rev-list exits 128) is not an empty list: refuse before any sync or reset
 mkdir -p "$ROOT/revbin"; printf '#!/bin/sh\ncase " $* " in *" rev-list "*--count*) ;; *" rev-list "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$ROOT/revbin/git"; chmod +x "$ROOT/revbin/git"
 RV="$ROOT/revlane"; mklane "$RV"; printf '# Rev note\n\nx\n' > "$RV/.agents/research/rv.md"
@@ -482,6 +507,13 @@ check "after the fix: exactly one commit more" "$(( $(origin_count) - C3 ))" "1"
 # salv3.sh: research=filed, none, blocked (exit 1), skipped
 mkdir -p "$ROOT/wts"; mv "$W" "$ROOT/wts/lane"; mv "$E" "$ROOT/wts/empty"; mv "$S" "$ROOT/wts/secretlane"
 printf 'two\n' >> "$ROOT/wts/lane/.agents/research/notes-a.md"
+# OFF by default: salv3 scans and reports, files nothing
+C3="$(origin_count)"
+OUT="$(CM_WORKTREE_BASE="$ROOT/wts" bash "$SD/salv3.sh" lane 2>&1)"; RC=$?
+check "salv3 default: research=reported, exit 0, nothing pushed" "$RC:$(printf '%s' "$OUT" | grep -c ' research=reported '):$(( $(origin_count) - C3 ))" "0:1:0"
+OUT="$(CM_WORKTREE_BASE="$ROOT/wts" bash "$SD/salv3.sh" secretlane 2>&1)"; RC=$?
+check "salv3 default: a secret-shaped note is reported, not refused, never printed" "$RC:$(printf '%s' "$OUT" | grep -c ' research=reported '):$(printf '%s' "$OUT" | grep -c "$TOK")" "0:1:0"
+export CM_RESEARCH_PUSH=1   # the cases below exercise the filing itself
 OUT="$(CM_WORKTREE_BASE="$ROOT/wts" bash "$SD/salv3.sh" empty 2>&1)"; RC=$?
 check "salv3: no research files: research=none" "$RC:$(printf '%s' "$OUT" | grep -c ' research=none ')" "0:1"
 C4="$(origin_count)"

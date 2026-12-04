@@ -127,6 +127,25 @@ for w in "$@"; do
   rs="unavailable"
   if [ -n "${CM_NO_RESEARCH_SALVAGE:-}" ]; then
     rs="skipped"
+  elif [ "${CM_RESEARCH_PUSH:-0}" != 1 ]; then
+    # report only (the default): scan when the helper is here, push nothing, never fail on it
+    rs="none"
+    if ! declare -F research_salvage >/dev/null && [ "$(basename "$0")" = salv3.sh ] \
+       && [ -f "$HERE/research-salvage.sh" ] && [ -f "$HERE/secret-shape.sh" ]; then
+      # shellcheck source=/dev/null
+      . "$HERE/secret-shape.sh" && . "$HERE/research-salvage.sh"
+    fi
+    if declare -F research_salvage >/dev/null; then
+      rs_rc=0; rs_out="$(research_salvage "$d" 2>&1)" || rs_rc=$?
+      rs_line="$(printf '%s\n' "$rs_out" | grep '^RESEARCH ' | tail -n 1)"
+      case "$rs_rc:$rs_out" in
+        0:*" none"|0:*" none"$'\n'*) rs="none" ;;
+        0:*|3:*) rs="reported"; printf '%s\n' "$rs_line" ;;
+        *) rs="reported-unscanned" ;;
+      esac
+    else
+      for rf in "$d"/.agents/research/*.md "$d"/.agents/plans/*-spec.md; do { [ -e "$rf" ] || [ -L "$rf" ]; } && { rs="reported-unscanned"; break; }; done
+    fi
   else
     if ! declare -F research_salvage >/dev/null && [ "$(basename "$0")" = salv3.sh ] \
        && [ -f "$HERE/research-salvage.sh" ] && [ -f "$HERE/secret-shape.sh" ]; then

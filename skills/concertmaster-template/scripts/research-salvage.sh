@@ -160,9 +160,9 @@ _rs_out_scan() {
   # read as text even where git calls the file binary, with the diff's own `+` marker taken off: the scanner must see the lines as
   # the file holds them (`+Rotation` after `Password:` is not a value), and the `diff`/`---`/`+++` header lines are not content
   raw="$(git -C "$1" log -m -p -U0 --text --no-color --no-ext-diff --no-textconv --format= origin/main..HEAD -- . ':(exclude)INDEX.md' 2>/dev/null)" || return 2
-  added="$(printf '%s' "$raw" | sed -n '/^+++ /d; s/^+//p')" || return 2
+  added="$(printf '%s' "$raw" | _rs_added)" || return 2
   idx="$(git -C "$1" log -m -p -U0 --text --no-color --no-ext-diff --no-textconv --format= origin/main..HEAD -- INDEX.md 2>/dev/null)" || return 2
-  idx="$(printf '%s' "$idx" | sed -n '/^+++ /d; s/^+//p')" || return 2
+  idx="$(printf '%s' "$idx" | _rs_added)" || return 2
   idx_rows="$(printf '%s' "$idx" | sed -n '/^| /p')" || return 2
   idx_other="$(printf '%s' "$idx" | sed '/^| /d')" || return 2
   msgs="$(git -C "$1" log --format=%B origin/main..HEAD 2>/dev/null)" || return 2
@@ -174,6 +174,14 @@ _rs_out_scan() {
   [ "$rr" -ne 0 ] || return 1   # a credential shape in a row
   [ "$rr" -eq 1 ] || return 2   # a scanner failure is not a hit: the pending commits are kept
   return 0
+}
+
+# _rs_added: stdin is `git log -p -U0` output; prints the ADDED content only, by position (the header lines between `diff --git` and
+# the first `@@` are skipped, so an added line that itself starts with `++ ` is kept), without the diff's `+` marker. Every file and
+# every hunk is separated by a `@@` line (a character the kebab blanking leaves alone), so the last words of one note can never combine with the first words of the next into a
+# phrase such as `Password:` then a value.
+_rs_added() {
+  awk '/^diff --git /{h=1; print "@@"; next} h && /^@@/{h=0; print "@@"; next} h{next} /^@@/{print "@@"; next} /^\+/{print substr($0,2)}'
 }
 
 # _rs_rows_hit <added INDEX rows>: 0 when a row holds a credential shape in one of its cells, 1 when clean, 2 when the scan itself
@@ -188,7 +196,7 @@ _rs_rows_hit() {
     cells="${line#| }"
     while [ -n "$cells" ]; do
       case "$cells" in *' | '*) cell="${cells%%' | '*}"; cells="${cells#*' | '}" ;; *) cell="$cells"; cells="" ;; esac
-      u="$(printf '%s' "$cell" | sed 's/([a-z]*\/[^)]*)//g; s/[][()|\\]/ /g')" || return 2
+      u="$(printf '%s' "$cell" | sed -E 's#\]\((research|specs)/[^)]*\)#]#g; s/[][()|\\]/ /g')" || return 2
       if _rs_secret_text "$u"; then return 0; fi
     done
   done
@@ -340,6 +348,8 @@ _rs_attempt() {
     slug="$(printf '%s' "$base" | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}[_-]+//' | tr -c 'A-Za-z0-9._-' '-' | sed -E 's/^[-.]+//; s/-+$//')"
     slug="$(printf '%s' "${slug:0:100}" | sed -E 's/[-.]+$//')"   # a name must fit an INDEX cell whole
     [ -n "$slug" ] || slug=untitled
+    # the generated name (a '+' or a space in the original became '-') is scanned before it reaches a path, a git argument or a row
+    if _rs_secret_text "$slug"; then _rs_reset "$clone"; _rs_fail "a generated file name looks like a credential (the original name did not): rename the note"; return 1; fi
     mkdir -p -- "$clone/$dir"
     same=""
     for cand in "$clone/$dir"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_"$slug".md "$clone/$dir"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_"$slug"-[0-9]*.md; do
