@@ -54,20 +54,27 @@ _ss_grep() {
 # _ss_phrase <text>: 0 when a phrase shape is present. bash 3.2 safe (no ${x,,}, no empty "${a[@]}").
 _ss_phrase() {
   _ss_grep "$_SS_RAW" "$1" && return 0
-  local bt bts rc cr lc
+  local bt bts rc cr lc rest noglob=0
   bts="$(printf '%s' "$1" | grep -Eo -- "$_SS_BEARER")"; rc=$?
   [ "$rc" -le 1 ] || return 0   # a grep error is a hit, never "no Bearer"
-  while IFS= read -r bt; do   # `Bearer <token>`: a 20+ character token that carries a digit (else it is hyphenated words)
+  # No here-string, here-document or read from here on: each needs a temp file, and a failed redirection skips the command
+  # silently, which would read as "no match". Splitting is done with parameter expansion only.
+  rest="$bts"
+  while [ -n "$rest" ]; do   # `Bearer <token>`: a 20+ character token that carries a digit (else it is hyphenated words)
+    case "$rest" in *$'\n'*) bt="${rest%%$'\n'*}"; rest="${rest#*$'\n'}" ;; *) bt="$rest"; rest="" ;; esac
     [ -n "$bt" ] && [[ "${bt##*[[:space:]]}" =~ [0-9] ]] && return 0
-  done <<EOF_BT
-$bts
-EOF_BT
+  done
   cr="$(printf '%s' "$1" | tr '\r' ' ')" || return 0   # a failed tr would leave no words to check: a hit
   lc="$(printf '%s' "$cr" | tr '[:upper:]' '[:lower:]')" || return 0
   local IFS=$' \t\n' i j n k
   local -a w l
-  read -r -d '' -a w <<< "$cr" || true
-  read -r -d '' -a l <<< "$lc" || true
+  case $- in *f*) noglob=1 ;; esac
+  set -f   # the words are split unquoted: no pathname expansion
+  # shellcheck disable=SC2206  # both splits are on purpose: globbing is off and IFS is local
+  w=($cr)
+  # shellcheck disable=SC2206
+  l=($lc)
+  [ "$noglob" -eq 1 ] || set +f
   n=${#w[@]}
   for ((i = 0; i < n; i++)); do
     k="${l[$i]}"; k="${k#[\"\'\`]}"

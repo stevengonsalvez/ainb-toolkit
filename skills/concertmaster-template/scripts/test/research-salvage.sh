@@ -224,6 +224,28 @@ TW="$ROOT/termlane"; mklane "$TW"; printf '# Term note\n\nx\n' > "$TW/.agents/re
 check "TERM before the clone is proven clean: the user's file survives" "$([ -f "$CM_RESEARCH_CLONE/user-notes.txt" ] && echo kept || echo wiped)" "kept"
 check "TERM before the clone is proven clean: the lock is freed" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "free"
 rm -f "$CM_RESEARCH_CLONE/user-notes.txt"
+# a scan that cannot make a temp file (a read-only or missing TMPDIR) must not read a 200 KB phrase as clean
+# The scan predicates read no here-string, here-document or process substitution: each needs a temp file or fd, and a failed
+# redirection skips the command silently (read as "no match"). Static check, because bash falls back to /tmp when TMPDIR is
+# read-only, so the runtime cases below only bite on a host whose /tmp is unwritable.
+check "scan scripts: no here-string, here-document or process substitution" "$(cat "$SD/secret-shape.sh" "$SD/research-salvage.sh" | grep -v '^[[:space:]]*#' | grep -c '<<\|< <(')" "0"
+mkdir -p "$ROOT/ro-tmp"; chmod 555 "$ROOT/ro-tmp"
+BIG="$(printf 'password: Hunter2xyz9\n'; yes 'plain filler words here' | head -c 200000)"
+check "read-only temp dir, password phrase in a big text: a hit" "$( (TMPDIR="$ROOT/ro-tmp"; secret_shaped_prefix "$BIG" && echo hit || echo clean) )" "hit"
+BIGB="$(printf 'Bearer abcdefghij0123456789abcdef\n'; yes 'plain filler words here' | head -c 200000)"
+check "read-only temp dir, Bearer token in a big text: a hit" "$( (TMPDIR="$ROOT/ro-tmp"; secret_shaped_prefix "$BIGB" && echo hit || echo clean) )" "hit"
+BIGC="$(yes 'plain filler words here' | head -c 200000)"
+check "read-only temp dir, a big clean text stays clean" "$( (TMPDIR="$ROOT/ro-tmp"; secret_shaped_prefix "$BIGC" && echo hit || echo clean) )" "clean"
+# a host-wide pushInsteadOf rule must not send the push to another repo: refused before anything is filed or pushed
+PI="$ROOT/pilane"; mklane "$PI"; printf '# Push redirect note\n\nx\n' > "$PI/.agents/research/pi.md"
+C8="$(origin_count)"
+git -C "$CM_RESEARCH_CLONE" config "url.$ROOT/pi-other.git.pushInsteadOf" "$CM_RESEARCH_REPO"
+OUT="$(research_salvage --apply "$PI" 2>&1)"; RC=$?
+check "pushInsteadOf rule: refused, worktree kept (exit 1)" "$RC:$(printf '%s' "$OUT" | grep -c 'FAILED a pushInsteadOf rule')" "1:1"
+check "pushInsteadOf rule: nothing sent to the other repo" "$([ -e "$ROOT/pi-other.git" ] && echo created || echo untouched)" "untouched"
+check "pushInsteadOf rule: archive repo unchanged" "$(( $(origin_count) - C8 ))" "0"
+git -C "$CM_RESEARCH_CLONE" config --unset-all "url.$ROOT/pi-other.git.pushInsteadOf"
+check "pushInsteadOf rule removed: the note files" "$(research_salvage --apply "$PI" 2>&1 | grep -c 'ok new=1')" "1"
 # two push urls (the first is right, the second elsewhere) are refused
 git -C "$CM_RESEARCH_CLONE" config --add remote.origin.pushurl "$CM_RESEARCH_REPO"; git -C "$CM_RESEARCH_CLONE" config --add remote.origin.pushurl "$ROOT/other.git"
 check "second push url: refused" "$(research_salvage --apply "$IG" 2>&1 | grep -c 'is not a clone of')" "1"

@@ -316,7 +316,7 @@ _rs_attempt() {
 # _rs_locked <wt> <repo> <clone> <stage> <branch> <staged-files...>: the clone work, run in a subshell by the caller, which holds the
 # lock; the trap here frees the lock when that subshell is killed. Prints the RESEARCH line.
 _rs_locked() {
-  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags issue sha pushed=0 want=() wsrc=() newp=() i=0 st rows="" before
+  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags issue sha pushed=0 want=() wsrc=() newp=() i=0 st rows="" before pu
   shift 5
   _RS_LOCK="$clone.lock"
   trap '_rs_unlock "$_RS_LOCK"' EXIT
@@ -334,6 +334,10 @@ _rs_locked() {
   # the raw config, not `remote get-url`: a host-wide url.<base>.insteadOf rule rewrites the latter and would never match
   [ "$(git -C "$clone" config --get-all remote.origin.url 2>/dev/null)" = "$repo" ] && [ -z "$(git -C "$clone" config --get-all remote.origin.pushurl 2>/dev/null)" ] \
     || { _rs_fail "$clone is not a clone of the configured archive repo (its fetch or push url differs): use a dedicated clone"; return 1; }
+  # a host-wide url.<base>.pushInsteadOf rule would send the push to another repo: the push url must be the fetch url
+  pu="$(git -C "$clone" remote get-url --push origin 2>/dev/null)"
+  [ -n "$pu" ] && [ "$pu" = "$(git -C "$clone" remote get-url origin 2>/dev/null)" ] \
+    || { _rs_fail "a pushInsteadOf rule (or an unreadable remote) would send the push elsewhere than the archive repo: remove the rule, or skip the filing on purpose"; return 1; }
   git -C "$clone" config core.autocrlf false   # filed bytes are the staged bytes, whatever the host's git config says
   st="$(git -C "$clone" status --porcelain --untracked-files=all 2>/dev/null)" || { _rs_fail "cannot read the status of $clone"; return 1; }
   [ -z "$st" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }
