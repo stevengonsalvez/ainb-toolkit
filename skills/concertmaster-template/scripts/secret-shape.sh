@@ -39,9 +39,21 @@ _ss_value() {
   fi
 }
 
+# _ss_grep <ERE> <text>: 0 on a match, 1 only on a clean "no match". A grep error, or a pipe that broke before grep read
+# the text, is read as a match (fail closed). A pipe, not a here-string: no temp file to fail, and under pipefail a match
+# that closes the pipe early still counts, because grep's own status is read from PIPESTATUS.
+_ss_grep() {
+  local rc
+  printf '%s' "$2" | grep -Eq -- "$1"
+  rc=("${PIPESTATUS[@]}")
+  [ "${rc[1]}" -eq 0 ] && return 0
+  [ "${rc[1]}" -eq 1 ] && [ "${rc[0]}" -eq 0 ] && return 1
+  return 0
+}
+
 # _ss_phrase <text>: 0 when a phrase shape is present. bash 3.2 safe (no ${x,,}, no empty "${a[@]}").
 _ss_phrase() {
-  grep -Eq -- "$_SS_RAW" <<<"$1" && return 0   # a here-string, not a pipe: under pipefail a match that closes the pipe early reads as no match
+  _ss_grep "$_SS_RAW" "$1" && return 0
   local bt
   while IFS= read -r bt; do   # `Bearer <token>`: a 20+ character token that carries a digit (else it is hyphenated words)
     [ -n "$bt" ] && [[ "${bt##*[[:space:]]}" =~ [0-9] ]] && return 0
@@ -85,11 +97,11 @@ _ss_blank40() {
 # commit id is removed first, for the token shapes only.
 secret_shaped() {
   _ss_phrase "$1" && return 0
-  grep -Eq "($_SS_PREFIX|$_SS_LONG)" <<<"$(_ss_blank40 "$1")"
+  _ss_grep "($_SS_PREFIX|$_SS_LONG)" "$(_ss_blank40 "$1")"
 }
 
 # secret_shaped_prefix <text>: 0 when a phrase shape or a named credential shape is present (no long-run rule).
 secret_shaped_prefix() {
   _ss_phrase "$1" && return 0
-  grep -Eq "($_SS_PREFIX)" <<<"$(_ss_blank40 "$1")"
+  _ss_grep "($_SS_PREFIX)" "$(_ss_blank40 "$1")"
 }
