@@ -90,7 +90,7 @@ cm_fleet_worktrees() {
   plugly="$(cm_cli)" || return 2
   # shellcheck disable=SC2154  # _cm_lib_dir is set by lib.sh, which every caller sources first
   san="$_cm_lib_dir/jsanitize"
-  repo="${CM_PLUGLY_REPO:-$(cm_cfg .worktrees.plugly_repo)}"
+  repo="$(cm_plugly_repo)"
   timeout="${CM_HOST_TIMEOUT:-30}"
   : > "$out/hosts.ndjson"; : > "$out/unreach.ndjson"
   # The exit code of `plugly ... | $san` is plugly's only under pipefail: turn it on for this reader and restore the

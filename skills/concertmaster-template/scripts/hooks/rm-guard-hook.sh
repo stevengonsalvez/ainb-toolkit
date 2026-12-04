@@ -169,7 +169,15 @@ bad=""; rawwt=""; rm_n=0; heavy_n=0; over=""
 # The CLI is plugly, plugly-dev, plugly-ide, or the basename of $PLUGLY_CLI_COMMAND.
 plugly_base="${PLUGLY_CLI_COMMAND:-}"; plugly_base="${plugly_base##*/}"
 case "$plugly_base" in *[!A-Za-z0-9._-]*) plugly_base="" ;; esac
-is_plugly_bin() { local b="${1##*/}"; b="${b#\\}"; case "$1" in '$'*|'`'*) return 0 ;; esac; case "$b" in plugly|plugly-dev|plugly-ide|cm_cli) return 0 ;; esac; [ -n "$plugly_base" ] && [ "$b" = "$plugly_base" ]; }
+is_plugly_bin() {
+  local b="${1##*/}"; b="${b#\\}"
+  case "$1" in '$'*|'`'*) return 0 ;; esac
+  case "$b" in
+    plugly|plugly-dev|plugly-ide|cm_cli) return 0 ;;
+    orca|orca-ide|orca-dev|cm_orca) return 0 ;;   # legacy Orca compat (D-orca-compat)
+  esac
+  [ -n "$plugly_base" ] && [ "$b" = "$plugly_base" ]
+}
 # $1 = text; true when it starts (after wrappers) with <plugly> [flags] worktree rm|remove|delete
 starts_wt_rm() {
   local t="$1" i=0 n nx x wd; local -a w

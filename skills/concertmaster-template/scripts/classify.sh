@@ -48,6 +48,11 @@ else
   LEDGER_ARGS=(--argjson ledger '[]')
 fi
 
+PLUGLY_REPO="$(cm_plugly_repo)"
+if [ -n "${CM_CONFIG_FILE:-}" ] && [ -z "${CM_PLUGLY_REPO:-}" ] && [ -z "$(cm_cfg .worktrees.plugly_repo)" ] && [ -n "$PLUGLY_REPO" ]; then
+  printf 'classify.sh: WARNING: worktrees.plugly_repo missing, using legacy repo key fallback from config; rename to worktrees.plugly_repo\n' >&2
+fi
+
 FORBIDDEN="$(jq -nc --arg s "$CM_FORBIDDEN_AGENTS" '$s | split(" ") | map(select(length > 0))')"
 OWN=null
 OWN_ERR=""
@@ -57,10 +62,10 @@ if [ -n "${CM_CONFIG:-}" ] && [ ! -r "$CM_CONFIG" ]; then
 elif [ -z "${CM_CONFIG_FILE:-}" ]; then
   OWN_ERR="no config.yaml found"
   printf 'classify.sh: %s: ownership accounting skipped\n' "$OWN_ERR" >&2
-elif OWN="$(printf '%s' "$CM_CFG_JSON" | jq -ce '
+elif OWN="$(printf '%s' "$CM_CFG_JSON" | jq -ce --arg repo "$PLUGLY_REPO" '
         def strs: type == "array" and all(.[]; type == "string");
         def lanes: type == "object" and length > 0 and all(.[]; type == "string" and length > 0);
-        {repo: .worktrees.plugly_repo, self: .worktrees.self_name, neverTouch: (.worktrees.never_touch // []),
+        {repo: $repo, self: .worktrees.self_name, neverTouch: (.worktrees.never_touch // []),
          leads: (.ownership.leads // {}), prefixes: (.ownership.prefixes // {}),
          markers: (.ownership.comment_markers // []), stopWords: (.ownership.comment_stop_words // []),
          scratchPathRegex: ((.ownership.scratch_path_regex // null) as $r
@@ -80,7 +85,7 @@ fi
 
 # Project scope for class other-project: the one Plugly repo this project owns and the names of
 # other projects that share the hosts (worktrees.plugly_repo, worktrees.never_touch). Unset: null.
-SCOPE="$(printf '%s' "$CM_CFG_JSON" | jq -c '{repo: .worktrees.plugly_repo, neverTouch: ((.worktrees.never_touch // []) | map(select(type == "string" and length > 0)))}
+SCOPE="$(printf '%s' "$CM_CFG_JSON" | jq -c --arg repo "$PLUGLY_REPO" '{repo: $repo, neverTouch: ((.worktrees.never_touch // []) | map(select(type == "string" and length > 0)))}
   | select(.repo | type == "string" and length > 0)' 2>/dev/null || true)"
 [ -n "$SCOPE" ] || SCOPE=null
 

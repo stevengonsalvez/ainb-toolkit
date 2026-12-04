@@ -59,7 +59,13 @@ req "project.owner.name"                        ".project.owner.name | $nonempty
 req "project.owner.id"                          ".project.owner.id | $nonempty_str"
 req "github.org"                                ".github.org | $nonempty_str"
 req "github.main_repo"                          ".github.main_repo | $nonempty_str"
-req "worktrees.plugly_repo"                     ".worktrees.plugly_repo | $nonempty_str"
+if printf '%s' "$JSON" | jq -e ".worktrees.plugly_repo | $nonempty_str" >/dev/null 2>&1; then
+  ok "worktrees.plugly_repo"
+elif printf '%s' "$JSON" | jq -e ".worktrees.orca_repo | $nonempty_str" >/dev/null 2>&1; then   # legacy Orca compat (D-orca-compat)
+  bad "worktrees.plugly_repo missing: only legacy worktrees.orca_repo is set; rename to worktrees.plugly_repo"   # legacy Orca compat (D-orca-compat)
+else
+  bad "worktrees.plugly_repo"
+fi
 req "worktrees.self_name"                       ".worktrees.self_name | $nonempty_str"
 req "hosts.home"                                ".hosts.home | $nonempty_str"
 # The off-host copy is the only way back for a ledger whose host is lost: an empty peer means no copy at all.

@@ -795,7 +795,7 @@ HOST_ALIASES="$(jq -c --arg me "$(hostname -s 2>/dev/null | tr '[:upper:]' '[:lo
   '((.hosts // {}) | to_entries | map({key: (.key | ascii_downcase), value: .key}, (select((.value.hostname | type) == "string") | {key: (.value.hostname | ascii_downcase | split(".")[0]), value: .key})))
    + (if $me != "" then [{key: $me, value: "local"}] else [] end) | from_entries' "$TMP/store.json" 2>/dev/null || echo '{}')"
 if [ "${CM_HEALTH_NO_COMMENTS:-}" != 1 ] && CLI0="$(cm_cli)"; then
-  REPO_SEL=(); PLUGLY_REPO="$(cm_cfg .worktrees.plugly_repo)"; [ -z "$PLUGLY_REPO" ] || REPO_SEL=(--repo "name:$PLUGLY_REPO")
+  REPO_SEL=(); PLUGLY_REPO="$(cm_plugly_repo)"; [ -z "$PLUGLY_REPO" ] || REPO_SEL=(--repo "name:$PLUGLY_REPO")
   while IFS= read -r h; do
     cm_cli_host_into HS "$h" || continue
     cm_timeout 30 "$CLI0" worktree list --json ${REPO_SEL[@]+"${REPO_SEL[@]}"} --limit 500 ${HS[@]+"${HS[@]}"} </dev/null > "$TMP/wl.$$.json" 2>/dev/null || continue

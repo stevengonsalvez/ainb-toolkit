@@ -72,7 +72,7 @@ if [ -z "$REPO" ]; then REPO="${CM_SELF_PATH:-$(cm_cfg .worktrees.self_path "")}
 # worktrees.path_match alone is not enough: it also covers the extra repos, and a same-named worktree there would be synced instead.
 find_self_worktree() {
   local cli prepo
-  prepo="${CM_PLUGLY_REPO:-$(cm_cfg .worktrees.plugly_repo)}"; [ -n "$prepo" ] || return 1
+  prepo="$(cm_plugly_repo)"; [ -n "$prepo" ] || return 1
   cli="$(cm_cli 2>/dev/null)" || return 1
   cm_timeout "${CM_SYNC_LOOKUP_TIMEOUT:-15}" "$cli" worktree list --limit 500 --json </dev/null 2>/dev/null | cm_wt_dedupe 2>/dev/null \
     | jq -r --arg n "$(cm_lower "$CM_SELF_WORKTREE")" --arg re "$CM_PATH_MATCH" --arg prepo "$(cm_lower "$prepo")" '

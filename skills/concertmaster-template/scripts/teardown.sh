@@ -944,17 +944,26 @@ if [ -n "$WT" ]; then
 pick() {
   case "$1" in
     PLUGLY_TERMINAL_HANDLE=*) if [ "$sp" = 0 ]; then sp=1; hp="${1#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
+    ORCA_TERMINAL_HANDLE=*)   if [ "$so" = 0 ]; then so=1; ho="${1#ORCA_TERMINAL_HANDLE=}"; fi ;;   # legacy Orca compat (D-orca-compat)
   esac
 }
+tok() { case "$1" in ""|-*|*[!A-Za-z0-9._:-]*) printf "%s" "<invalid>" ;; *) printf "%s" "$1" ;; esac; }
 handle_of() {
-  local hp="" sp=0 kv e h
+  local hp="" ho="" sp=0 so=0 kv e h
   if [ -r "/proc/$1/environ" ]; then
     while IFS= read -r -d "" kv || [ -n "$kv" ]; do pick "$kv"; done < "/proc/$1/environ"
   else
     e=$(ps eww -o command= -p "$1" 2>/dev/null)
     while IFS= read -r -d "" kv || [ -n "$kv" ]; do pick "$kv"; done < <(printf "%s" "$e" | tr " " "\000")
   fi
-  h="$hp"
+  if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then
+    printf "?plugly=%s,orca=%s\n" "$(tok "$hp")" "$(tok "$ho")"; return 0   # legacy Orca compat (D-orca-compat)
+  fi
+  if [ -n "$hp" ]; then
+    h="$hp"
+  elif [ -n "$ho" ]; then
+    printf "?orca=%s\n" "$(tok "$ho")"; return 0   # legacy Orca compat (D-orca-compat)
+  fi
   case "$h" in -*|*[!A-Za-z0-9._:-]*) h="" ;; esac
   printf "%s\n" "$h"
 }
@@ -973,20 +982,30 @@ list | while read -r pid comm; do printf "%s\t%s\t%s\n" "$pid" "$comm" "$(handle
   EXEMPT=""
   TAB=$'\t'
   if PROCS="$(rrun "$SCAN" "$WT" 2>/dev/null)"; then
-    NONSHELL=""
+    NONSHELL=""; AMBIG=0; LEGACY_PROC=0
     while IFS= read -r pl; do
       [ -n "$pl" ] || continue
       # one line per process, TAB separated: pid, comm, handle. A handle is a plain token that cannot hold a TAB, and the
       # pid comes first, so a ":" in the handle (or in comm) cannot move the fields.
       pp="${pl%%"$TAB"*}"; ph="${pl##*"$TAB"}"; pc="${pl#*"$TAB"}"; pc="${pc%"$TAB"*}"
+      pa=""; case "$ph" in "?"*) pa="${ph#\?}"; ph="" ;; esac
       case "$pc" in bash|zsh|sh|dash|fish|login|tmux|-bash|-zsh|-sh) continue ;; esac
       # a leftover codex process (or its child) is stopped by pid on --apply, so it does not block
-      # unless it still belongs to a LIVE terminal of this worktree that --close-handle does not name: that is
-      # a running session, not a leftover, and it refuses like any other process.
+      # unless it still belongs to a LIVE terminal of this worktree that --close-handle does not name (or carries a
+      # legacy terminal handle that Plugly cannot rule out): that is a running session, not a leftover, and it refuses.
       case " $CODEX_PIDS " in *" $pp "*)
-        if [ -z "$ph" ] || ! printf '%s\n' "${HANDLES:-}" | grep -qxF -- "$ph"; then continue; fi
-        case "$CLOSE_HANDLES" in *" $ph "*) continue ;; esac ;;
+        if [ -z "$pa" ]; then
+          if [ -z "$ph" ] || ! printf '%s\n' "${HANDLES:-}" | grep -qxF -- "$ph"; then continue; fi
+          case "$CLOSE_HANDLES" in *" $ph "*) continue ;; esac
+        fi ;;
       esac
+      if [ -n "$pa" ]; then
+        case "$pa" in
+          plugly=*) NONSHELL="$NONSHELL $pp:$pc@ambiguous($pa)"; AMBIG=1 ;;
+          *) NONSHELL="$NONSHELL $pp:$pc@$pa"; LEGACY_PROC=1 ;;
+        esac
+        continue
+      fi
       if [ -n "$ph" ]; then
         case "$CLOSE_HANDLES" in *" $ph "*) EXEMPT="$EXEMPT $pp:$pc@$ph"; continue ;; esac
       fi
@@ -995,7 +1014,7 @@ list | while read -r pid comm; do printf "%s\t%s\t%s\n" "$pid" "$comm" "$(handle
 $PROCS
 EOF_PROCS
   else
-    NONSHELL="scan-failed"
+    NONSHELL="scan-failed"; AMBIG=0; LEGACY_PROC=0
   fi
   [ -z "$EXEMPT" ] || check processes "closing with named terminals:$EXEMPT"
   if [ -z "$NONSHELL" ]; then
@@ -1003,6 +1022,8 @@ EOF_PROCS
   else
     check processes "BLOCKING:$NONSHELL"
     refuse "non-shell processes run in the worktree:$NONSHELL (stop them first)"
+    [ "$AMBIG" = 0 ] || refuse "a process carries two different terminal handles (PLUGLY_TERMINAL_HANDLE and ORCA_TERMINAL_HANDLE): close its terminal by hand"   # legacy Orca compat (D-orca-compat)
+    [ "$LEGACY_PROC" = 0 ] || refuse "a process carries a legacy Orca terminal handle (ORCA_TERMINAL_HANDLE): close its terminal by hand"   # legacy Orca compat (D-orca-compat)
   fi
 fi
 
@@ -1209,7 +1230,7 @@ if [ "$OWNER_MODE" -eq 1 ] && [ -n "$WT" ]; then
   [ -n "$RIVAL_STOP" ] || RIVAL_STOP='[]'
   # Only this project's worktrees can prove ownership: the lead list is cut to the configured Plugly repo, so a
   # lead of another project on the same host never authorizes a teardown here.
-  OREPO="${CM_PLUGLY_REPO:-$(cm_cfg .worktrees.plugly_repo)}"
+  OREPO="$(cm_plugly_repo)"
   OLARGS=(worktree list --json --limit 500)
   [ -z "$OREPO" ] || OLARGS+=(--repo "name:$OREPO")
   if ! OL="$(owner_plugly "${OLARGS[@]}" 2>/dev/null)" \

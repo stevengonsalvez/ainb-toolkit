@@ -94,7 +94,7 @@ read_host() { # <n> <host>
   fi
   # shellcheck disable=SC2016  # the jq program is single-quoted on purpose
   jq -c --arg host "$host" --arg re "$CM_PATH_MATCH" --arg self "$(cm_lower "$CM_SELF_WORKTREE")" \
-        --arg prepo "$(cm_lower "${CM_PLUGLY_REPO:-$(cm_cfg .worktrees.plugly_repo)}")" \
+        --arg prepo "$(cm_lower "$(cm_plugly_repo)")" \
         --slurpfile neverf "$TMP/never.json" --slurpfile lanesf "$TMP/lanes.json" --slurpfile standf "$TMP/stand.json" '
     ($neverf[0]) as $never | ($lanesf[0]) as $lanes | ($standf[0]) as $stand |
     def linked: (((.linkedIssue | type) == "number") and .linkedIssue > 0)

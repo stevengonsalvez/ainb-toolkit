@@ -36,7 +36,7 @@ SAN="$HERE/jsanitize"
 L="$CM_HOME/ledger.json"
 [ -r "$L" ] || { cm_warn "queue-audit.sh: no ledger at $L"; exit 2; }
 STALL_MIN="${CM_QUEUE_STALL_MIN:-30}"
-PLUGLY_REPO="${CM_PLUGLY_REPO:-$(cm_cfg .worktrees.plugly_repo)}"   # same override as fleet-read.sh
+PLUGLY_REPO="$(cm_plugly_repo)"   # same override as fleet-read.sh
 
 now=$(date -u +%s)
 # Portable ISO-8601 to epoch (no GNU date): jq parses it, fractions dropped.

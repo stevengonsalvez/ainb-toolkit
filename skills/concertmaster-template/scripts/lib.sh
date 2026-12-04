@@ -97,6 +97,14 @@ cm_cfg_json() {
   printf '%s' "${v:-${2:-null}}"
 }
 
+# cm_plugly_repo [default]: project repo name (CM_PLUGLY_REPO, else worktrees.plugly_repo, else legacy fallback).
+cm_plugly_repo() {
+  local v="${CM_PLUGLY_REPO:-}"
+  [ -n "$v" ] || v="$(cm_cfg .worktrees.plugly_repo)"
+  [ -n "$v" ] || v="$(cm_cfg .worktrees.orca_repo)"   # legacy Orca compat (D-orca-compat)
+  printf '%s' "${v:-${1:-}}"
+}
+
 # state_dir (config) moves CM_HOME unless CM_HOME came from the environment.
 if [ -z "$_cm_home_env" ]; then
   _cm_sd="$(cm_cfg .state_dir)"

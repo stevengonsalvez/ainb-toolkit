@@ -473,4 +473,10 @@ t0=$(date +%s); o="$(run "$ssh20")"; t1=$(date +%s)
 # the deny output is valid hook JSON with a reason
 out="$(run 'rm -rf $S/x')"
 [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')" = deny ] && echo "ok   deny JSON shape" || { echo "FAIL deny JSON shape"; fail=1; }
+# legacy Orca compat (D-orca-compat)
+want deny 'orca worktree rm --worktree id:abc'   # legacy Orca compat (D-orca-compat)
+want deny 'orca-ide worktree remove --worktree id:abc'   # legacy Orca compat (D-orca-compat)
+want deny 'orca-dev worktree delete --worktree id:abc'   # legacy Orca compat (D-orca-compat)
+want deny 'cm_orca worktree rm --worktree id:abc'   # legacy Orca compat (D-orca-compat)
+want allow 'orca worktree list --json'   # legacy Orca compat (D-orca-compat)
 exit $fail
