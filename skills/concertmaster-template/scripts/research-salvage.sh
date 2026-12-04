@@ -92,12 +92,12 @@ _rs_unlock() {
   return 0
 }
 
-# _rs_sync <clone>: main onto origin/main, fast-forward, else a signed rebase of our unpushed commits (aborted on conflict)
+# _rs_sync <clone>: main onto origin/main: a fast-forward keeps our unpushed commits, else the clone is reset to origin/main.
+# Never a rebase: two hosts that each add an INDEX row in the same hunk conflict for ever. Run only after _rs_ours_ahead, so
+# what is dropped is this script's own unpushed commit; the worktree behind it was kept (its run FAILED), so a later run files it again.
 _rs_sync() {
   git -C "$1" merge -q --ff-only origin/main >/dev/null 2>&1 && return 0
-  git -C "$1" rebase -q -S origin/main >/dev/null 2>&1 && return 0
-  git -C "$1" rebase --abort >/dev/null 2>&1
-  return 1
+  git -C "$1" reset -q --hard origin/main >/dev/null 2>&1
 }
 
 _rs_fail() { printf 'RESEARCH %s FAILED %s\n' "$_RS_WT" "$1"; return 1; }
@@ -161,6 +161,8 @@ _rs_main() {
   if declare -F secret_shaped >/dev/null && _rs_secret_text "$wt"; then _RS_WT="(redacted-path)"; fi
   declare -F secret_shaped >/dev/null && declare -F secret_shaped_prefix >/dev/null \
     || { _rs_fail "secret-shape.sh is not loaded: no copy without the secret scan"; return 1; }
+  # a credential in the url would sit in process arguments (ssh command line, git clone): refuse it, never print it
+  case "$repo" in *://*:*@*) _rs_fail "the archive repo url carries a credential: use ssh or a git credential helper instead"; return 1 ;; esac
   local cmh="${CM_HOME:-$HOME/.concertmaster}"
   [ -n "$clone" ] || clone="${CM_RESEARCH_CLONE:-$cmh/plugly-research}"
 
@@ -172,10 +174,11 @@ _rs_main() {
     # a directory that cannot be listed would read as "no files" (the glob stays literal): fail instead
     [ ! -d "$wt/$d" ] || { [ -r "$wt/$d" ] && [ -x "$wt/$d" ]; } || { _rs_fail "$d cannot be read: fix its permissions, or skip the filing on purpose"; return 1; }
   done
+  local nstage=0
   for f in "$wt"/.agents/research/*.md "$wt"/.agents/plans/*-spec.md; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
-    rel="${f#"$wt"/}"
-    mkdir -p -- "$stage/$(dirname -- "$rel")" && cp -- "$f" "$stage/$rel" || { _rs_fail "cannot stage $rel"; return 1; }
+    rel="${f#"$wt"/}"; nstage=$((nstage + 1))
+    mkdir -p -- "$stage/$(dirname -- "$rel")" && cp -- "$f" "$stage/$rel" || { _rs_fail "cannot stage note number $nstage (a file name is not printed before it is scanned)"; return 1; }
     files+=("$stage/$rel")
   done
   if [ ${#files[@]} -eq 0 ]; then printf 'RESEARCH %s none\n' "$_RS_WT"; return 0; fi
@@ -210,44 +213,27 @@ _rs_main() {
         continue
       fi
     fi
-    n=$((n + 1)); [ "$n" -lt 60 ] || { _rs_fail "clone locked for 60s ($lock, owner ${own:-unknown}): remove it if no teardown is running"; return 1; }
+    n=$((n + 1)); [ "$n" -lt 60 ] || { _rs_fail "clone locked for 60s ($lock, owner ${own:-unknown}): if no salvage is running, remove $lock and $lock.takeover"; return 1; }
     sleep 1
   done
   printf '%s %s\n' "$$" "$host" > "$lock/owner"
   out="$(_rs_locked "$wt" "$repo" "$clone" "$stage" "$br" "${files[@]}")" || rc=$?
   _rs_unlock "$lock"
+  if [ "$rc" -eq 0 ]; then   # a note saved again while we filed: what reached origin is the older bytes, so say so (the worktree stays)
+    for f in "${files[@]}"; do
+      cmp -s -- "$f" "$wt/${f#"$stage"/}" || { _rs_fail "a note changed while it was being filed: re-run so the latest bytes are filed"; return 1; }
+    done
+  fi
   printf '%s\n' "$out"
   return "$rc"
 }
 
-# _rs_locked <wt> <repo> <clone> <stage> <branch> <staged-files...>: the clone work, run in a subshell by the caller, which holds the
-# lock; the trap here frees the lock when that subshell is killed. Prints the RESEARCH line.
-_rs_locked() {
-  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags issue sha pushed=0 want=() wsrc=() newp=() i=0 st
-  shift 5
-  _RS_LOCK="$clone.lock"
-  trap '_rs_unlock "$_RS_LOCK"' EXIT
-  trap '_rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
-  export GIT_NO_REPLACE_OBJECTS=1   # verification reads real objects, never a replacement ref
-  export GIT_TERMINAL_PROMPT=0   # a credential prompt must fail, not hang a teardown
-  # the owner is this subshell's own pid (bash 4+): killing only the outer shell leaves a live owner, not a stealable lock
-  # a third word "exact" says the pid is this working subshell's own (bash 4+); without it a takeover is never automatic
-  printf '%s %s%s\n' "${BASHPID:-$$}" "$(hostname 2>/dev/null || echo host)" "${BASHPID:+ exact}" > "$clone.lock/owner"
-  if [ ! -d "$clone/.git" ]; then
-    git clone -q -- "$repo" "$clone" >/dev/null 2>&1 || { _rs_fail "cannot clone the archive repo (url not shown: it may carry a credential)"; return 1; }
-  fi
-  [ "$(git -C "$clone" remote get-url --all origin 2>/dev/null)" = "$repo" ] && [ "$(git -C "$clone" remote get-url --push --all origin 2>/dev/null)" = "$repo" ] \
-    || { _rs_fail "$clone is not a clone of the configured archive repo (its fetch or push url differs): use a dedicated clone"; return 1; }
-  git -C "$clone" config core.autocrlf false   # filed bytes are the staged bytes, whatever the host's git config says
-  st="$(git -C "$clone" status --porcelain --untracked-files=all 2>/dev/null)" || { _rs_fail "cannot read the status of $clone"; return 1; }
-  [ -z "$st" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }
-  _rs_fetch "$clone" || { _rs_fail "cannot fetch origin main"; return 1; }
-  git -C "$clone" checkout -q main >/dev/null 2>&1 || git -C "$clone" checkout -q -b main origin/main >/dev/null 2>&1 \
-    || { _rs_fail "cannot check out main in $clone"; return 1; }
+# _rs_attempt: one filing pass; shares _rs_locked's variables (bash dynamic scope). 0 done, 1 failed (reported), 10 origin moved
+_rs_attempt() {
+  n_new=0; n_skip=0; want=(); wsrc=(); newp=(); pushed=0; rows=""; i=0
   _rs_ours_ahead "$clone" || { _rs_fail "clone has a commit ahead of origin/main that this script did not make: use a dedicated clone"; return 1; }
-  _rs_sync "$clone" || { _rs_fail "clone main cannot be brought onto origin/main (conflict): fix $clone by hand"; return 1; }
+  _rs_sync "$clone" || { _rs_fail "clone main cannot be brought onto origin/main: fix $clone by hand"; return 1; }
   [ -f "$clone/INDEX.md" ] || { _rs_fail "no INDEX.md in $clone"; return 1; }
-  local rows=""
   for f in "$@"; do
     rel="${f#"$stage"/}"
     case "$rel" in .agents/research/*) dir=research ;; *) dir=specs ;; esac
@@ -299,11 +285,51 @@ _rs_locked() {
   # push whatever is ahead of origin/main: a re-run after a failed push finishes it even with nothing new
   if [ "$(git -C "$clone" rev-list --count origin/main..HEAD 2>/dev/null || echo 1)" != 0 ]; then
     if ! git -C "$clone" push -q origin HEAD:main >/dev/null 2>&1; then
-      _rs_fetch "$clone" && _rs_ours_ahead "$clone" && _rs_sync "$clone" && git -C "$clone" push -q origin HEAD:main >/dev/null 2>&1 \
-        || { _rs_fail "push to origin main failed (commit kept in $clone, a re-run pushes it)"; return 1; }
+      before="$(git -C "$clone" rev-parse origin/main 2>/dev/null)"
+      _rs_fetch "$clone" || { _rs_fail "push to origin main failed (commit kept in $clone, a re-run pushes it)"; return 1; }
+      # origin moved while we worked (another host filed): file again on top of it; otherwise the push itself was refused
+      [ "$(git -C "$clone" rev-parse origin/main 2>/dev/null)" != "$before" ] && return 10
+      _rs_fail "push to origin main failed (commit kept in $clone, a re-run pushes it)"; return 1
     fi
     pushed=1
   fi
+  return 0
+}
+
+# _rs_locked <wt> <repo> <clone> <stage> <branch> <staged-files...>: the clone work, run in a subshell by the caller, which holds the
+# lock; the trap here frees the lock when that subshell is killed. Prints the RESEARCH line.
+_rs_locked() {
+  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags issue sha pushed=0 want=() wsrc=() newp=() i=0 st rows="" before
+  shift 5
+  _RS_LOCK="$clone.lock"
+  trap '_rs_unlock "$_RS_LOCK"' EXIT
+  trap '_rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
+  export GIT_NO_REPLACE_OBJECTS=1   # verification reads real objects, never a replacement ref
+  export GIT_TERMINAL_PROMPT=0   # a credential prompt must fail, not hang a teardown
+  # the owner is this subshell's own pid (bash 4+): killing only the outer shell leaves a live owner, not a stealable lock
+  # a third word "exact" says the pid is this working subshell's own (bash 4+); without it a takeover is never automatic
+  printf '%s %s%s\n' "${BASHPID:-$$}" "$(hostname 2>/dev/null || echo host)" "${BASHPID:+ exact}" > "$clone.lock/owner"
+  if [ ! -d "$clone/.git" ]; then
+    git clone -q -- "$repo" "$clone" >/dev/null 2>&1 || { _rs_fail "cannot clone the archive repo (url not shown: it may carry a credential)"; return 1; }
+  fi
+  # the raw config, not `remote get-url`: a host-wide url.<base>.insteadOf rule rewrites the latter and would never match
+  [ "$(git -C "$clone" config --get-all remote.origin.url 2>/dev/null)" = "$repo" ] && [ -z "$(git -C "$clone" config --get-all remote.origin.pushurl 2>/dev/null)" ] \
+    || { _rs_fail "$clone is not a clone of the configured archive repo (its fetch or push url differs): use a dedicated clone"; return 1; }
+  git -C "$clone" config core.autocrlf false   # filed bytes are the staged bytes, whatever the host's git config says
+  st="$(git -C "$clone" status --porcelain --untracked-files=all 2>/dev/null)" || { _rs_fail "cannot read the status of $clone"; return 1; }
+  [ -z "$st" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }
+  _rs_fetch "$clone" || { _rs_fail "cannot fetch origin main"; return 1; }
+  git -C "$clone" checkout -q main >/dev/null 2>&1 || git -C "$clone" checkout -q -b main origin/main >/dev/null 2>&1 \
+    || { _rs_fail "cannot check out main in $clone"; return 1; }
+  local attempt rc=0
+  for attempt in 1 2 3; do
+    : "attempt $attempt"
+    _rs_attempt "$@"; rc=$?
+    [ "$rc" -eq 10 ] || break
+    _rs_fetch "$clone" || { _rs_fail "cannot fetch origin main"; return 1; }
+  done
+  [ "$rc" -ne 10 ] || { _rs_fail "origin main moved on 3 attempts in a row: re-run"; return 1; }
+  [ "$rc" -eq 0 ] || return 1
   # the proof the worktree may go: every note (new or already filed) is on origin/main now, not just on this clone's disk
   _rs_fetch "$clone" || { _rs_fail "cannot re-read origin main to verify the push"; return 1; }
   # origin/main must hold the very bytes that were staged (an attributes rule could have rewritten line endings)

@@ -167,7 +167,7 @@ check "large file, token first: blocked" "$(research_salvage "$BG" >/dev/null 2>
 git -C "$CM_RESEARCH_CLONE" remote set-url --push origin "$ROOT/other.git"
 OUT="$(research_salvage --apply "$IG" 2>&1)"; RC=$?
 check "different push url: refused" "$RC:$(printf '%s' "$OUT" | grep -c 'is not a clone of')" "1:1"
-git -C "$CM_RESEARCH_CLONE" remote set-url --push origin "$CM_RESEARCH_REPO"
+git -C "$CM_RESEARCH_CLONE" config --unset-all remote.origin.pushurl
 # an unsigned commit with our subject and a body line that starts with gpgsig is still foreign
 git -C "$CM_RESEARCH_CLONE" -c commit.gpgsign=false commit -q --allow-empty -m "docs(research): salvage 1 file(s) from lane x" -m "gpgsig fake"
 OUT="$(research_salvage --apply "$IG" 2>&1)"; RC=$?
@@ -231,6 +231,29 @@ rm -f "$CM_RESEARCH_CLONE/research/draft.md"; git -C "$CM_RESEARCH_CLONE" config
 # a credential in the repo url is never printed
 OUT="$(research_salvage --apply --repo 'https://user:hunter2pw@example.invalid/r.git' --clone "$ROOT/cred-clone" "$SL" 2>&1)"; RC=$?
 check "failing clone: url (credential) not printed" "$RC:$(printf '%s' "$OUT" | grep -c 'hunter2pw')" "1:0"
+
+# two hosts filing at once: the second host's clone is never wedged by an INDEX conflict (reset to origin and file again)
+mkdir -p "$ROOT/hooks-flag"; HK="$CM_RESEARCH_REPO/hooks/pre-receive"
+printf '#!/bin/sh\n[ -e "%s/reject" ] && exit 1\nexit 0\n' "$ROOT/hooks-flag" > "$HK"; chmod +x "$HK"
+HA="$ROOT/hostA"; mklane "$HA"; printf '# Host A note\n\nx\n' > "$HA/.agents/research/hosta.md"
+HB="$ROOT/hostB"; mklane "$HB"; printf '# Host B note\n\nx\n' > "$HB/.agents/research/hostb.md"
+: > "$ROOT/hooks-flag/reject"
+check "host A, push rejected: FAILED, commit kept" "$(research_salvage --apply "$HA" 2>&1 | grep -c 'FAILED push to origin main failed')" "1"
+rm -f "$ROOT/hooks-flag/reject"
+check "host B (own clone) files and pushes" "$( (CM_RESEARCH_CLONE="$ROOT/clone-b"; research_salvage --apply "$HB" 2>&1) | grep -c 'ok new=1')" "1"
+OUT="$(research_salvage --apply "$HA" 2>&1)"; RC=$?
+check "host A re-run after host B filed: not wedged, filed on top" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1')" "0:1"
+check "both notes are on origin and in INDEX" "$(git -C "$CM_RESEARCH_REPO" ls-tree -r --name-only main | grep -c -e hosta -e hostb):$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -c -e 'Host A note' -e 'Host B note')" "2:2"
+rm -f "$HK"
+# a host-wide insteadOf rule does not make the clone look foreign
+git config --global "url.$ROOT/.insteadOf" "rsalias:"
+IO="$ROOT/iolane"; mklane "$IO"; printf '# Alias\n\nx\n' > "$IO/.agents/research/alias.md"
+OUT="$(research_salvage --apply --repo "rsalias:research-origin.git" --clone "$ROOT/clone-io" "$IO" 2>&1)"; RC=$?
+git config --global --unset "url.$ROOT/.insteadOf"
+check "insteadOf on the host: filed" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1')" "0:1"
+# a url that carries a credential is refused before anything runs, and never printed
+OUT="$(research_salvage --apply --repo 'https://user:hunter2pw@example.invalid/r.git' "$IO" 2>&1)"; RC=$?
+check "credential in the url: refused, not printed" "$RC:$(printf '%s' "$OUT" | grep -c 'carries a credential'):$(printf '%s' "$OUT" | grep -c hunter2pw)" "1:1:0"
 
 # a very long file name still gives a whole link target
 LG="$ROOT/longlane"; mklane "$LG"; LONGSLUG="$(printf 'abcdefghi-%.0s' $(seq 1 20))"; printf '# Long\n\nx\n' > "$LG/.agents/research/${LONGSLUG}.md"
