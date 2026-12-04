@@ -126,6 +126,50 @@ printf '%s' "{\"tool_name\":\"SendMessage\",\"cwd\":\"$PWD\",\"tool_input\":{\"t
 It takes effect for sessions started after the change; running standing lanes need a restart to pick
 it up. Rollback: restore `settings.json.bak-msgguard`.
 
+## The Agent model guard
+Owner rule: no working session or helper runs on Opus; Opus is for the final code review, once per PR head. A
+seven-day log scan of one fleet showed 72 percent of the Opus spend came from Opus subagents spawned by sessions that
+were themselves on Sonnet: review round after review round on one PR, plus general-purpose, Plan and engineer
+subagents started with `model=opus`. Moving a session to Sonnet does not change what it spawns.
+`scripts/hooks/agent-model-guard-hook.sh` (PreToolUse, matcher `Agent|Task`) enforces it:
+
+| call | verdict |
+|---|---|
+| Opus subagent that is not a reviewer (`code-reviewer`, `review-opus`, `security-agent`) | denied, says to use `model sonnet` |
+| a type pinned to Opus in its definition (`deep-reasoner`, `distinguished-engineer`) with no model | denied the same way |
+| Opus review of a PR | allowed once per `<repo>#<pr>@<sha7>` (7 days), or `<repo>#<pr>` when the prompt names no sha (12 hours) |
+| a second Opus review of the same key | denied, points at the earlier one and says a new head is the only reason to re-run |
+| review prompt that names no PR, no model, a non-Opus model, another tool | allowed, not tracked |
+
+Only an explicit model is judged: a subagent that inherits a Sonnet session is never touched. Ledger:
+`$CM_HOME/opus-reviews.tsv` (default `~/.concertmaster`). Escapes: `CM_ALLOW_OPUS_AGENT=1` (any Opus agent),
+`CM_ALLOW_OPUS_REVIEW_AGAIN=1` (a repeated review); `CM_OPUS_REVIEW_TYPES` and `CM_OPUS_PINNED_TYPES` change the type
+lists. Same scope as the rm-guard (`worktrees.path_match` or a git origin in `github.org`). Always exits 0; the
+verdict is the JSON. Claude only. Test: `scripts/test/agent-model-guard-hook.sh`.
+
+Install, per host. Idempotent; keeps every other hook (the rm-guard and msg-guard entries too):
+```bash
+command -v jq >/dev/null || { echo "install jq first"; exit 1; }
+SRC="$(git rev-parse --show-toplevel)/.agents/skills/concertmaster/scripts/hooks/agent-model-guard-hook.sh"
+mkdir -p ~/.concertmaster/bin
+cp "$SRC" "$(dirname "$SRC")/../lib.sh" ~/.concertmaster/bin/ && chmod +x ~/.concertmaster/bin/agent-model-guard-hook.sh
+[ -f ~/.concertmaster/config.yaml ] || cp "$(dirname "$SRC")/../../config.yaml" ~/.concertmaster/config.yaml
+SETTINGS="$(readlink -f ~/.claude/settings.json 2>/dev/null || echo ~/.claude/settings.json)"
+[ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
+[ -f "$SETTINGS.bak-agentguard" ] || cp "$SETTINGS" "$SETTINGS.bak-agentguard"
+HOOK="$HOME/.concertmaster/bin/agent-model-guard-hook.sh"
+jq --arg h "$HOOK" '
+  .hooks.PreToolUse = ((.hooks.PreToolUse // [])
+    | map(.hooks = ((.hooks // []) | map(select(.command != $h))))
+    | map(select((.hooks | length) > 0))
+    + [{"matcher":"Agent|Task","hooks":[{"type":"command","command":$h,"timeout":5}]}])' \
+  "$SETTINGS" > "$SETTINGS.new" && mv "$SETTINGS.new" "$SETTINGS"
+# verify: must print "deny" (use a cwd that matches your worktrees.path_match)
+printf '%s' "{\"tool_name\":\"Agent\",\"cwd\":\"$PWD\",\"tool_input\":{\"subagent_type\":\"general-purpose\",\"model\":\"opus\",\"prompt\":\"survey\"}}" | "$HOOK" | jq -r .hookSpecificOutput.permissionDecision
+```
+It takes effect for sessions started after the change; running standing lanes need a restart. Rollback: restore
+`settings.json.bak-agentguard`.
+
 ## The autocompact prompt
 Claude Code's "We recommend compacting earlier" dialog (an "Autocompact at <N> tokens" size
 picker, footer ending "esc not now") blocks an idle session until someone dismisses it, and
