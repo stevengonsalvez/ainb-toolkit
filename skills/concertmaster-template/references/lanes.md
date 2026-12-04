@@ -209,7 +209,7 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - Every wait is bounded and polls failure states too. Kill processes and tmux
   sessions by exact name only.
 - Production data: {{production_data_rule}}.
-- Spawn every worktree with --parent-worktree active (never --no-parent); successors are created by the concertmaster.
+- If you spawn a worktree, pass --parent-worktree active (never --no-parent; folder workspaces take no parent flags, link them with plugly reference add); successors are created by the concertmaster.
 ```
 
 <!-- project-local: brief-footer -->
@@ -460,7 +460,6 @@ its ticker does each tick).
 - Never run `rm`: a harness `rm` inside `bash -c` or a heredoc raises a "Dangerous rm operation"
   approval prompt that nobody answers, and the lane stalls for hours. `mktemp -d` under your
   scratchpad and leave it there.
-- Spawn every worktree with --parent-worktree active (never --no-parent); successors are created by the concertmaster.
 ```
 
 ## pr-sweeper (lead, persistent)
@@ -581,7 +580,6 @@ next step.
 Report: comment "cm:running <n> open, <m> merge-ready, <k> merged today" each
 tick, "cm:merged #<pr> <sha12>" after each merge, "cm:blocked <question>" for
 anything the gate says to ask. Boundary: merged on main. Nothing after that.
-Spawn every worktree with --parent-worktree active (never --no-parent); successors are created by the concertmaster.
 ```
 
 ## dev-sweeper (lead, persistent, runs /dev-flow itself)
@@ -620,7 +618,6 @@ concertmaster hands them to you. Open beads remain: follow the status order in
 the standing lane rules; beads that wait only on a merge count as
 "cm:idle <n> open beads, all waiting on merge". Boundary per item: PR at the
 merge gate. The lane itself never ends.
-Spawn every worktree with --parent-worktree active (never --no-parent); successors are created by the concertmaster.
 ```
 
 ## ops-sweeper (lead, spawned at `spawn_at` items, persistent)
@@ -644,7 +641,6 @@ becomes a PR driven to the merge gate (then cm:merge-ready). Each item ends with
 an incident note in the issue or PR: symptom, cause (fact vs inference), fix,
 follow-ups. Boundary per item: fixed or escalated. When the queue is empty, set
 "cm:idle <n> open beads <summary>" and wait for more items; never cm:done.
-Spawn every worktree with --parent-worktree active (never --no-parent); successors are created by the concertmaster.
 ```
 
 ## research-sweeper (lead, standing, spawned at boot)
@@ -704,7 +700,6 @@ Never `SendMessage`, cc-socks or any agent-specific messaging (worktree comment 
 30 minutes when idle and 15 when working. Boundary per question: answered,
 or marked unanswerable with what would settle it. An empty queue means idle;
 never cm:done.
-Spawn every worktree with --parent-worktree active (never --no-parent); successors are created by the concertmaster.
 ```
 
 ## In-session review (every PR, before cm:merge-ready)
@@ -917,7 +912,6 @@ Then go idle (cm:idle) and wait for the next release.
 Loop: self-paced /loop, 30 minutes when idle. Standing: you are never torn
 down. Boundary: the report for the release you were sent, nothing else. No code
 changes except evidence commits on the evidence branch.
-Spawn every worktree with --parent-worktree active (never --no-parent); successors are created by the concertmaster.
 ```
 
 ## epic:{{name}} (lead, persistent)
@@ -941,7 +935,6 @@ Boundary: every planned PR merged or explicitly dropped AND every bead under
 {{beads_epic}} closed. Then "cm:idle 0 open beads, epic {{name}}: #a #b #c" and
 wait; the concertmaster or {{owner}} hands follow-up work. Never cm:done while a
 bead in the epic is open.
-Spawn every worktree with --parent-worktree active (never --no-parent); successors are created by the concertmaster.
 ```
 
 ## single-task worker
@@ -996,7 +989,6 @@ your worktree comment, after the first-line `cm:<state>`. A goal instruction (`s
 session goal ...`) also needs the goal itself: `/goal` where your runtime has it, AND a comment with
 the goal text (the criteria) on the named issue; an ack alone is not enough.
 Boundary: {{boundary, usually "PR at the merge gate"}}. Stop there.
-Spawn every worktree with --parent-worktree active (never --no-parent); successors are created by the concertmaster.
 ```
 
 ## deploy worker (single task, per window)
@@ -1027,5 +1019,4 @@ Report "cm:running staging", "cm:running validating", "cm:running prod <run>",
 and finally "cm:done <tag> production verified <published evidence links>" or
 "cm:failed <reason>".
 Boundary: production verified, or stopped.
-Spawn every worktree with --parent-worktree active (never --no-parent); successors are created by the concertmaster.
 ```
