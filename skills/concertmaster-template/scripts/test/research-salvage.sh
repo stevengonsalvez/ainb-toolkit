@@ -201,6 +201,29 @@ check "backslash-bracket title: both escaped in the INDEX row" "$(git -C "$CM_RE
 # a scanner error (grep exits 2) is a hit, never a clean result
 mkdir -p "$ROOT/stubbin"; printf '#!/bin/sh\nexit 2\n' > "$ROOT/stubbin/grep"; chmod +x "$ROOT/stubbin/grep"
 check "grep error during the scan: blocked, not clean" "$( (PATH="$ROOT/stubbin:$PATH"; research_salvage "$P" >/dev/null 2>&1; echo $?) )" "3"
+# a failed sed in the scan preprocessing (the 40-hex blanking, the kebab blanking) is a hit, never an empty clean text
+mkdir -p "$ROOT/sedbin"; printf '#!/bin/sh\nexit 2\n' > "$ROOT/sedbin/sed"; chmod +x "$ROOT/sedbin/sed"
+check "sed failure during the scan: blocked, not clean" "$( (PATH="$ROOT/sedbin:$PATH"; research_salvage "$P" >/dev/null 2>&1; echo $?) )" "3"
+check "sed failure: secret_shaped reads plain text as a hit" "$( (PATH="$ROOT/sedbin:$PATH"; secret_shaped 'plain words' && echo hit || echo clean) )" "hit"
+check "sed failure: secret_shaped_prefix reads plain text as a hit" "$( (PATH="$ROOT/sedbin:$PATH"; secret_shaped_prefix 'plain words' && echo hit || echo clean) )" "hit"
+mkdir -p "$ROOT/trbin"; printf '#!/bin/sh\nexit 2\n' > "$ROOT/trbin/tr"; chmod +x "$ROOT/trbin/tr"
+check "tr failure in the phrase check: a hit, not clean" "$( (PATH="$ROOT/trbin:$PATH"; secret_shaped_prefix 'plain words' && echo hit || echo clean) )" "hit"
+# an empty first listing: a note that shows up before the second listing is not "none"
+E2="$ROOT/empty2"; mklane "$E2"
+OUT="$( (eval "$(declare -f _rs_count_notes | sed '1s/_rs_count_notes/_rs_real_count/')"
+  _rs_count_notes() { printf '# Late\n\nx\n' > "$E2/.agents/research/late.md"; _rs_real_count "$@"; }
+  research_salvage --apply "$E2" 2>&1; echo "rc=$?") )"
+check "note appears after an empty first listing: FAILED, not none" "$(printf '%s' "$OUT" | grep -c 'FAILED a note appeared')/$(printf '%s' "$OUT" | grep -c ' none')/$(printf '%s' "$OUT" | grep -c 'rc=1')" "1/0/1"
+# a TERM while the clone is still being validated must not reset a clone this run has not yet proven clean
+research_salvage --apply "$W" >/dev/null 2>&1   # make sure the clone exists
+printf 'user work\n' > "$CM_RESEARCH_CLONE/user-notes.txt"
+mkdir -p "$ROOT/termbin"; REALGIT="$(command -v git)"
+printf '#!/bin/sh\ncase " $* " in *" status "*) kill -TERM "$(cut -d" " -f1 "$CM_RESEARCH_CLONE.lock/owner")"; sleep 2 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$ROOT/termbin/git"; chmod +x "$ROOT/termbin/git"
+TW="$ROOT/termlane"; mklane "$TW"; printf '# Term note\n\nx\n' > "$TW/.agents/research/term.md"
+( PATH="$ROOT/termbin:$PATH"; research_salvage --apply "$TW" >/dev/null 2>&1 )
+check "TERM before the clone is proven clean: the user's file survives" "$([ -f "$CM_RESEARCH_CLONE/user-notes.txt" ] && echo kept || echo wiped)" "kept"
+check "TERM before the clone is proven clean: the lock is freed" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "free"
+rm -f "$CM_RESEARCH_CLONE/user-notes.txt"
 # two push urls (the first is right, the second elsewhere) are refused
 git -C "$CM_RESEARCH_CLONE" config --add remote.origin.pushurl "$CM_RESEARCH_REPO"; git -C "$CM_RESEARCH_CLONE" config --add remote.origin.pushurl "$ROOT/other.git"
 check "second push url: refused" "$(research_salvage --apply "$IG" 2>&1 | grep -c 'is not a clone of')" "1"

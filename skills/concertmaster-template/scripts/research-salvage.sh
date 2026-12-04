@@ -61,7 +61,7 @@ _rs_blank_kebab() {
   t="$1"
   while :; do
     prev="$t"
-    t="$(printf '%s' "$t" | sed -E 's/(^|[^A-Za-z0-9_-])([a-z0-9_]*-+)+[a-z0-9_]*([^A-Za-z0-9_-]|$)/\1 \3/g')"
+    t="$(printf '%s' "$t" | sed -E 's/(^|[^A-Za-z0-9_-])([a-z0-9_]*-+)+[a-z0-9_]*([^A-Za-z0-9_-]|$)/\1 \3/g')" || return 1   # failed sed: caller reads it as a hit
     [ "$t" != "$prev" ] || break
   done
   printf '%s' "$t"
@@ -72,16 +72,19 @@ _rs_blank_kebab() {
 # shortcut: an all-lowercase dashed token of 40+ characters passes as a slug; upgrade to a word-list check if one ever shows up.
 # A file that cannot be read counts as a hit (never as clean).
 _rs_secret() {
-  local t
+  local t k
   t="$(cat -- "$1")" || return 0
   secret_shaped_prefix "$t" && return 0
-  secret_shaped "$(_rs_blank_kebab "$t")"
+  k="$(_rs_blank_kebab "$t")" || return 0
+  secret_shaped "$k"
 }
 
 # _rs_secret_text <text>: the same predicate on a short string (a file name, a branch)
 _rs_secret_text() {
+  local k
   secret_shaped_prefix "$1" && return 0
-  secret_shaped "$(_rs_blank_kebab "$1")"
+  k="$(_rs_blank_kebab "$1")" || return 0
+  secret_shaped "$k"
 }
 
 # _rs_unlock <lock>: remove the lock only while it is still ours (owner = this run's pid and host), so a successor's lock
@@ -131,6 +134,13 @@ _rs_blob_same() {
 
 # _rs_fetch <clone>: refresh origin/main whatever the clone's own fetch mapping says
 _rs_fetch() { git -C "$1" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1; }
+
+# _rs_count_notes <worktree>: how many eligible notes (regular, non-symlink) the worktree holds right now
+_rs_count_notes() {
+  local f c=0
+  for f in "$1"/.agents/research/*.md "$1"/.agents/plans/*-spec.md; do { [ -f "$f" ] && [ ! -L "$f" ]; } && c=$((c + 1)); done
+  printf '%s' "$c"
+}
 
 _rs_reset() { git -C "$1" reset -q --hard HEAD >/dev/null 2>&1; git -C "$1" clean -fdq >/dev/null 2>&1; }   # only ever the dedicated clone
 
@@ -182,7 +192,11 @@ _rs_main() {
     mkdir -p -- "$stage/$(dirname -- "$rel")" 2>/dev/null && cp -- "$f" "$stage/$rel" 2>/dev/null || { _rs_fail "cannot stage note number $nstage (a file name is not printed before it is scanned)"; return 1; }
     files+=("$stage/$rel")
   done
-  if [ ${#files[@]} -eq 0 ]; then printf 'RESEARCH %s none\n' "$_RS_WT"; return 0; fi
+  if [ ${#files[@]} -eq 0 ]; then
+    # "none" is only true if a second listing agrees: a note written since the first glob must not slip past an empty list
+    [ "$(_rs_count_notes "$wt")" -eq 0 ] || { _rs_fail "a note appeared while the first listing was read: re-run so every note is filed"; return 1; }
+    printf 'RESEARCH %s none\n' "$_RS_WT"; return 0
+  fi
   # the scan reads the staged copy, and so does the filing below: a file rewritten after this point is not filed
   local i=0 br
   for f in "${files[@]}"; do
@@ -225,9 +239,7 @@ _rs_main() {
       cmp -s -- "$f" "$wt/${f#"$stage"/}" 2>/dev/null || { _rs_fail "a note changed while it was being filed: re-run so the latest bytes are filed"; return 1; }
     done
     # and no eligible note appeared meanwhile (an empty first listing included)
-    local now=0
-    for f in "$wt"/.agents/research/*.md "$wt"/.agents/plans/*-spec.md; do { [ -f "$f" ] && [ ! -L "$f" ]; } && now=$((now + 1)); done
-    [ "$now" -eq "${#files[@]}" ] || { _rs_fail "a note appeared or vanished while filing: re-run so every note is filed"; return 1; }
+    [ "$(_rs_count_notes "$wt")" -eq "${#files[@]}" ] || { _rs_fail "a note appeared or vanished while filing: re-run so every note is filed"; return 1; }
   fi
   printf '%s\n' "$out"
   return "$rc"
@@ -309,8 +321,8 @@ _rs_locked() {
   _RS_LOCK="$clone.lock"
   trap '_rs_unlock "$_RS_LOCK"' EXIT
   _RS_CLONE="$clone"
-  # on a signal (a timeout while a signing prompt hangs) drop this run's uncommitted changes, keep any finished commit, free the lock
-  trap '_rs_reset "$_RS_CLONE"; _rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
+  # until the clone is proven ours and clean, a signal only frees the lock: a reset here would wipe a stranger's or the user's changes
+  trap '_rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
   export GIT_NO_REPLACE_OBJECTS=1   # verification reads real objects, never a replacement ref
   export GIT_TERMINAL_PROMPT=0   # a credential prompt must fail, not hang a teardown
   # the owner is this subshell's own pid (bash 4+): killing only the outer shell leaves a live owner, not a stealable lock
@@ -325,6 +337,9 @@ _rs_locked() {
   git -C "$clone" config core.autocrlf false   # filed bytes are the staged bytes, whatever the host's git config says
   st="$(git -C "$clone" status --porcelain --untracked-files=all 2>/dev/null)" || { _rs_fail "cannot read the status of $clone"; return 1; }
   [ -z "$st" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }
+  # from here every uncommitted change in the clone is this run's own: on a signal (a timeout while a signing prompt hangs) drop
+  # them, keep any finished commit, free the lock
+  trap '_rs_reset "$_RS_CLONE"; _rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
   _rs_fetch "$clone" || { _rs_fail "cannot fetch origin main"; return 1; }
   git -C "$clone" checkout -q main >/dev/null 2>&1 || git -C "$clone" checkout -q -b main origin/main >/dev/null 2>&1 \
     || { _rs_fail "cannot check out main in $clone"; return 1; }

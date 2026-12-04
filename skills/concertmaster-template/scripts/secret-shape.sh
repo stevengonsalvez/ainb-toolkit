@@ -54,14 +54,20 @@ _ss_grep() {
 # _ss_phrase <text>: 0 when a phrase shape is present. bash 3.2 safe (no ${x,,}, no empty "${a[@]}").
 _ss_phrase() {
   _ss_grep "$_SS_RAW" "$1" && return 0
-  local bt
+  local bt bts rc cr lc
+  bts="$(printf '%s' "$1" | grep -Eo -- "$_SS_BEARER")"; rc=$?
+  [ "$rc" -le 1 ] || return 0   # a grep error is a hit, never "no Bearer"
   while IFS= read -r bt; do   # `Bearer <token>`: a 20+ character token that carries a digit (else it is hyphenated words)
     [ -n "$bt" ] && [[ "${bt##*[[:space:]]}" =~ [0-9] ]] && return 0
-  done < <(printf '%s' "$1" | grep -Eo -- "$_SS_BEARER")
+  done <<EOF_BT
+$bts
+EOF_BT
+  cr="$(printf '%s' "$1" | tr '\r' ' ')" || return 0   # a failed tr would leave no words to check: a hit
+  lc="$(printf '%s' "$cr" | tr '[:upper:]' '[:lower:]')" || return 0
   local IFS=$' \t\n' i j n k
   local -a w l
-  read -r -d '' -a w < <(printf '%s' "$1" | tr '\r' ' ') || true
-  read -r -d '' -a l < <(printf '%s' "$1" | tr '\r' ' ' | tr '[:upper:]' '[:lower:]') || true
+  read -r -d '' -a w <<< "$cr" || true
+  read -r -d '' -a l <<< "$lc" || true
   n=${#w[@]}
   for ((i = 0; i < n; i++)); do
     k="${l[$i]}"; k="${k#[\"\'\`]}"
@@ -87,7 +93,7 @@ _ss_blank40() {
   t="$1"
   while :; do
     prev="$t"
-    t="$(printf '%s' "$t" | sed -E 's/(^|[^A-Za-z0-9_-])[0-9a-f]{40}([^A-Za-z0-9_-]|$)/\1 \2/g')"
+    t="$(printf '%s' "$t" | sed -E 's/(^|[^A-Za-z0-9_-])[0-9a-f]{40}([^A-Za-z0-9_-]|$)/\1 \2/g')" || return 1   # a failed sed is not "no text"
     [ "$t" != "$prev" ] || break
   done
   printf '%s' "$t"
@@ -96,12 +102,16 @@ _ss_blank40() {
 # secret_shaped <text>: 0 when it looks like a credential (a phrase shape, a prefix shape or a long run). A 40-hex
 # commit id is removed first, for the token shapes only.
 secret_shaped() {
+  local b
   _ss_phrase "$1" && return 0
-  _ss_grep "($_SS_PREFIX|$_SS_LONG)" "$(_ss_blank40 "$1")"
+  b="$(_ss_blank40 "$1")" || return 0   # preprocessing failed: fail closed, never scan an empty string as clean
+  _ss_grep "($_SS_PREFIX|$_SS_LONG)" "$b"
 }
 
 # secret_shaped_prefix <text>: 0 when a phrase shape or a named credential shape is present (no long-run rule).
 secret_shaped_prefix() {
+  local b
   _ss_phrase "$1" && return 0
-  _ss_grep "($_SS_PREFIX)" "$(_ss_blank40 "$1")"
+  b="$(_ss_blank40 "$1")" || return 0
+  _ss_grep "($_SS_PREFIX)" "$b"
 }
