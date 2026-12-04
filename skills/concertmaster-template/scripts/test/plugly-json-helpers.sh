@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # the bash -c bodies are single-quoted on purpose
-# orca-json-helpers.sh: tests for jsanitize and jstrings, the helpers that let jq read remote
-# Orca JSON carrying lone UTF-16 surrogates. No Orca, no network.
+# plugly-json-helpers.sh: tests for jsanitize and jstrings, the helpers that let jq read remote
+# Plugly JSON carrying lone UTF-16 surrogates. No Plugly, no network.
 #
-#   scripts/test/orca-json-helpers.sh     # exit 0 when every case passes
+#   scripts/test/plugly-json-helpers.sh   # exit 0 when every case passes
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/.."

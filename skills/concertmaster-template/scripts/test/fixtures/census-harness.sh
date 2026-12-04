@@ -1,15 +1,15 @@
 # shellcheck shell=bash
 # Sourced by the census tests (census-*.sh). Hermetic harness: a temp CM_HOME, fixture git repos,
-# a stubbed `orca` and `ssh` on PATH. Synthetic names only: lane-a, lane-b, host-a, host-b.
+# a stubbed `plugly` and `ssh` on PATH. Synthetic names only: lane-a, lane-b, host-a, host-b.
 #
 #   census_init <label>            temp dir, env, org cache, stub dirs; sets ROOT STUB BIN
 #   census_repo <dir>              a clone of a fresh bare origin with one pushed commit on main
 #   census_worktree <repo> <dir> <branch>   a linked worktree on a new branch (equal to origin/main)
-#   census_hosts <name>...         `orca host list` answer: local plus the named environments
-#   census_ps <host|local> <json-row>...    `orca worktree ps` answer for a host (rows built by census_row)
-#   census_row <repo> <path> <branch> [main] one Orca worktree row
+#   census_hosts <name>...         `plugly host list` answer: local plus the named environments
+#   census_ps <host|local> <json-row>...    `plugly worktree ps` answer for a host (rows built by census_row)
+#   census_row <repo> <path> <branch> [main] one Plugly worktree row
 #   census_discover [args]         run discover.sh --no-prs, document on stdout
-# The stub orca `terminal create` runs the --command text in a shell (what a remote host would do),
+# The stub plugly `terminal create` runs the --command text in a shell (what a remote host would do),
 # writes the echoed command line plus its output to a file, and `terminal read` answers from it.
 # Switches (touch the file under $STUB): create-fail-<host>, hang-<host>, close-fail-<host>,
 # lose-handle-<host> (the terminal is made but the create call reports failure, as after a timeout).
@@ -35,9 +35,9 @@ census_init() {
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
   export STUB
   export CM_HOST_TIMEOUT=10 CM_GIT_TIMEOUT=6
-  cat > "$BIN/orca" <<'STUBEOF'
+  cat > "$BIN/plugly" <<'STUBEOF'
 #!/usr/bin/env bash
-# stub orca: answers from $STUB, runs a created terminal's command locally.
+# stub plugly: answers from $STUB, runs a created terminal's command locally.
 set -uo pipefail
 host=local; args=("$@"); cmd=""; handle=""; title=""
 i=0
@@ -62,7 +62,7 @@ case "$1 $2" in
       b="$(basename "$f" .open)"; printf '%s\t%s\n' "$b" "$(cat "$STUB/$b.title" 2>/dev/null)"
     done | jq -Rsc '{ok:true, result:{terminals:(split("\n") | map(select(. != "") | split("\t") | {handle: .[0], title: (.[1] // "")})), truncated:false}}' ;;
   "terminal create")
-    if [ -f "$STUB/create-fail-$host" ]; then echo '{"ok":false,"error":{"message":"orca runtime for host not reachable"}}'; exit 1; fi
+    if [ -f "$STUB/create-fail-$host" ]; then echo '{"ok":false,"error":{"message":"plugly runtime for host not reachable"}}'; exit 1; fi
     n=$(( $(cat "$STUB/term.seq" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/term.seq"
     h="term_${host}_$n"
     {
@@ -81,7 +81,7 @@ case "$1 $2" in
   *) echo '{"ok":false,"error":{"message":"stub: unhandled"}}'; exit 1 ;;
 esac
 STUBEOF
-  chmod +x "$BIN/orca"
+  chmod +x "$BIN/plugly"
   # ssh stub: fails like an unreachable Mac unless $STUB/ssh-ok-<target> exists, then runs the stdin script locally.
   cat > "$BIN/ssh" <<'STUBEOF'
 #!/usr/bin/env bash
@@ -93,7 +93,7 @@ target="$1"; shift
 exec sh -c "$*"   # real ssh joins the words and the remote shell parses them again
 STUBEOF
   chmod +x "$BIN/ssh"
-  export PATH="$BIN:$PATH" ORCA_CLI_COMMAND="$BIN/orca"
+  export PATH="$BIN:$PATH" PLUGLY_CLI_COMMAND="$BIN/plugly"
   : > "$STUB/calls.log"
 }
 

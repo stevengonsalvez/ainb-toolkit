@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
-# fleet-state.sh (test): the shared `cm:state` line, hermetic. Stub orca (synthetic concertmaster, lane-a, host-a,
+# fleet-state.sh (test): the shared `cm:state` line, hermetic. Stub plugly (synthetic concertmaster, lane-a, host-a,
 # an unreachable host-b), a temp CM_HOME, a fixed clock (CM_NOW). The stub keeps one comment file per worktree;
-# `orca worktree list` on the local host is built from those files, so write and read always see the same text.
+# `plugly worktree list` on the local host is built from those files, so write and read always see the same text.
 # Covers: first write; replace keeps every other line, the state line goes last and a leading cm:merge-ready stays
 # first; a pipe-embedded old line is replaced not duplicated; unchanged fields keep their value; ledger fallback;
 # freeze unknown refused; bad token refused; --dry-run; read-back; --push (freeze on only, Claude terminals of
@@ -26,7 +26,7 @@ fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
 FX="$ROOT/fx"; mkdir -p "$FX/own" "$FX/term"
 BIN="$ROOT/bin"; mkdir -p "$BIN"
-cat > "$BIN/orca" <<STUB
+cat > "$BIN/plugly" <<STUB
 #!/usr/bin/env bash
 FX="$FX"
 env=""; wt=""; comment=""; term=""; text=""
@@ -56,15 +56,15 @@ case "\$1 \$2" in
   "terminal send") printf '%s\t%s\n' "\$term" "\$text" >> "\$FX/sent.log"; echo '{"ok":true}' ;;
 esac
 STUB
-chmod +x "$BIN/orca"
+chmod +x "$BIN/plugly"
 cat > "$ROOT/config.yaml" <<'CFG'
 schema: concertmaster.config/v1
 github: { org: Acme, main_repo: app }
-worktrees: { path_match: "/acme/", orca_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
 CFG
-export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" ORCA_CLI_COMMAND="$BIN/orca" PATH="$BIN:$PATH"
+export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" PLUGLY_CLI_COMMAND="$BIN/plugly" PATH="$BIN:$PATH"
 export CM_NOW="2026-11-01T10:00:00Z"
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_ORCA_REPO CM_NEVER_TOUCH CM_LEDGER CM_STATE_STALE_MIN CM_STATE_WORKTREE
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO CM_NEVER_TOUCH CM_LEDGER CM_STATE_STALE_MIN CM_STATE_WORKTREE
 mkdir -p "$CM_HOME"
 F="$S/fleet-state.sh"
 CMF="$FX/own/concertmaster.comment"
@@ -124,11 +124,11 @@ OUT="$("$F" write --freeze off --dry-run 2>&1)"
 [ "$(cat "$CMF")" = "cm:running" ] && grep -q '^cm:state freeze=off' <<<"$OUT" && pass "--dry-run prints the new comment and sets nothing" || fail "dry" "$OUT"
 touch "$FX/set-fails"
 "$F" write --freeze off >/dev/null 2>&1; RC=$?
-[ "$RC" = 1 ] && pass "a refused orca worktree set exits 1" || fail "set refused" "rc=$RC"
+[ "$RC" = 1 ] && pass "a refused plugly worktree set exits 1" || fail "set refused" "rc=$RC"
 rm -f "$FX/set-fails"
 : > "$FX/set.log"
 "$F" write --freeze off >/dev/null 2>&1
-[ "$(wc -l < "$FX/set.log" | tr -d ' ')" = 1 ] && pass "one write is ONE orca worktree set call" || fail "one call" "$(cat "$FX/set.log")"
+[ "$(wc -l < "$FX/set.log" | tr -d ' ')" = 1 ] && pass "one write is ONE plugly worktree set call" || fail "one call" "$(cat "$FX/set.log")"
 
 # ---- push ----
 cat > "$FX/own/pr-sweeper.comment" <<<"cm:running"
@@ -362,7 +362,7 @@ rm -f "$FX/hl-kindless"
 # ---- review fixes: stale limit from the tick delays, ledger beats the old comment, override lifts STALE only, \n kept ----
 cat > "$ROOT/config-quiet.yaml" <<'CFG'
 schema: concertmaster.config/v1
-worktrees: { path_match: "/acme/", orca_repo: app, self_name: concertmaster }
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster }
 schedule: { tick_delays_s: { busy: 600, running: 1200, quiet: 1800 } }
 CFG
 setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:20:00Z)"   # 40 minutes old

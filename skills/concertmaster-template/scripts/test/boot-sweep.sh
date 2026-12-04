@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
-# boot-sweep.sh test: STUBBED orca, fake Claude transcripts with set mtimes, fake boot time.
+# boot-sweep.sh test: STUBBED plugly, fake Claude transcripts with set mtimes, fake boot time.
 # Asserts which lanes get a nudge (no turn since boot) and which are left alone (active since
 # boot, menu, mid-turn, shell, no Claude, duplicates), that a nudge only counts when the
 # transcript advances, the two-attempt cap, the failure paths, and that --dry-run writes nothing.
 # The concertmaster session (path ending /<worktrees.self_name>, or the ledger row
 # workers.<worktrees.self_name>) is nudged with the exact text "/loop /concertmaster tick", with or
 # without a ledger; a concertmaster that cannot be re-armed is flagged for a human.
-# Touches nothing outside a mktemp dir. No real orca, no network.
+# Touches nothing outside a mktemp dir. No real plugly, no network.
 #
 #   scripts/test/boot-sweep.sh         # exit 0 when every case passes
 set -uo pipefail
@@ -59,7 +59,7 @@ LIST="$ROOT/terminals.json"
 } > "$LIST"
 export LIST
 
-cat > "$ROOT/orca" <<'S'
+cat > "$ROOT/plugly" <<'S'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/calls.log"
 cmd="$1 $2"; shift 2; h=""
@@ -86,10 +86,10 @@ case "$cmd" in
     echo '{"ok":true}' ;;
 esac
 S
-chmod +x "$ROOT/orca"
+chmod +x "$ROOT/plugly"
 TOUCH_STALE="$(tdir stale)/s.jsonl"
 TOUCH_CM="$(tdirp "$CMWT")/s.jsonl"; TOUCH_CMROW="$(tdir cmrow)/s.jsonl"
-export ORCA_CLI_COMMAND="$ROOT/orca" TOUCH_STALE TOUCH_CM TOUCH_CMROW
+export PLUGLY_CLI_COMMAND="$ROOT/plugly" TOUCH_STALE TOUCH_CM TOUCH_CMROW
 
 # cm-worktree-sync.sh (run at boot) must never touch the real worktree this test runs from: a stand-in that prints
 # $STUB_SYNC_OUT, exits $STUB_SYNC_RC (default 0) and records its arguments
@@ -139,7 +139,7 @@ check "shell prompt reported only" "$(res shell)" "report"
 check "no sign of Claude left alone" "$(res noclaude)" "unreadable"
 check "duplicate terminals reported, not nudged" "$(printf '%s\n' "$OUT" | awk -F'\t' '$1=="dup"{print $3}' | sort -u)" "report"
 check "send accepted but no turn is reported unconfirmed" "$(res unconf)" "unconfirmed"
-check "send refused by orca is reported" "$(res failsend)" "send-failed"
+check "send refused by plugly is reported" "$(res failsend)" "send-failed"
 check "a non-standing dev worker is never nudged" "$(res nonstanding)" "not-standing"
 check "standing lane with no transcript dir is unknown, not nudged" "$(res nodir)" "unknown"
 check "other projects and codex terminals are ignored" "$(printf '%s\n' "$OUT" | grep -cE 'otherproject|t_other|t_codex' || true)" "0"

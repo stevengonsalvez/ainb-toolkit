@@ -2,7 +2,7 @@
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # teardown-owner.sh: behaviour tests for teardown.sh lead mode (--owner) and for the beads
 # old-schema excuse. Hermetic: a throwaway repo whose origin is a local bare repo, linked
-# worktrees as children, a stubbed orca (worktree ps / worktree list / terminal), gh and bd.
+# worktrees as children, a stubbed plugly (worktree ps / worktree list / terminal), gh and bd.
 # Synthetic names only (lane-a, host-b). Nothing outside a mktemp dir is touched; there is NO
 # ledger in lead-mode cases, and the tests prove none is created.
 #
@@ -58,7 +58,7 @@ case "\${STUB_GH:-}" in
   *) echo '[{"number":1,"state":"MERGED","headRefOid":"$SHA"}]' ;;
 esac
 G
-cat > "$ROOT/bin/orca-stub" <<'O'
+cat > "$ROOT/bin/plugly-stub" <<'O'
 #!/usr/bin/env bash
 [ -z "${STUB_LOG:-}" ] || printf '%s\n' "$*" >> "$STUB_LOG"
 case "$1 $2" in
@@ -94,8 +94,8 @@ case "$1 $2" in
   "terminal close") [ -z "${STUB_CLOSED:-}" ] || : > "$STUB_CLOSED"
     # a rival claim that appears while the terminals are being closed
     [ -z "${STUB_FLIP_ENV_LIST:-}" ] || cp -- "$STUB_FLIP_ENV_LIST" "$STUB_LIST_ENV" ;;
-  "worktree rm") [ -n "${STUB_ORCA_RM_MAIN:-}" ] || exit 0
-    exec git -C "$STUB_ORCA_RM_MAIN" worktree remove "$STUB_PATH" ;;
+  "worktree rm") [ -n "${STUB_PLUGLY_RM_MAIN:-}" ] || exit 0
+    exec git -C "$STUB_PLUGLY_RM_MAIN" worktree remove "$STUB_PATH" ;;
 esac
 O
 cat > "$ROOT/bin/bd-stub" <<'B'
@@ -115,8 +115,8 @@ if [ -n "${STUB_BD_ERR:-}" ]; then printf 'Warning: noise\n%s\n' "$STUB_BD_ERR" 
 [ "${STUB_BD_FAIL:-0}" = 1 ] && exit 1
 cat "${STUB_BD_JSON:-/dev/null}"
 B
-chmod +x "$ROOT/bin/gh" "$ROOT/bin/orca-stub" "$ROOT/bin/bd-stub"
-export PATH="$ROOT/bin:$PATH" ORCA_CLI_COMMAND="$ROOT/bin/orca-stub"
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/plugly-stub" "$ROOT/bin/bd-stub"
+export PATH="$ROOT/bin:$PATH" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly-stub"
 
 # lists <lead comment> [other lead comment]: the worktree list of the lead's host.
 LIST="$ROOT/list.json"
@@ -251,7 +251,7 @@ if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'unreachable or its worktree li
 OUT="$(STUB_ENV_DOWN=1 STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a --owner-host host-b 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'owner host host-b unreachable'; then ok "--owner-host down: refused"; else bad "owner host down" "$OUT"; fi
 OUT="$(STUB_PS_FAIL=1 STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'unreachable'; then ok "child's Orca host down: refused"; else bad "child host down" "$OUT"; fi
+if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'unreachable'; then ok "child's Plugly host down: refused"; else bad "child host down" "$OUT"; fi
 lists $'cm:running\ncm:child kid-1@local'
 echo '{"result":{"worktrees":[]}}' > "$ROOT/empty.json"
 STUB_HOSTS=host-b STUB_LIST_LOCAL="$ROOT/empty.json" run "--owner-host given and reachable: listed child ok" 0 'listed in the comment of lane-a on host-b' "$K1" --owner lane-a --owner-host host-b
@@ -283,7 +283,7 @@ if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census truncated and this work
 
 echo "== lead mode: only this project's leads prove ownership; cut-off lists prove nothing"
 jq -cn --arg k "$K1" '{result:{worktrees:[{path:"/lead/other-proj",displayName:"lane-f",repoName:"other-proj",comment:"cm:running\ncm:child kid-1"}]}}' > "$LIST"
-OUT="$(CM_ORCA_REPO=acme-app STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-f 2>&1)"; rc=$?
+OUT="$(CM_PLUGLY_REPO=acme-app STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-f 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'not found, or not unique'; then ok "a lead of another repo does not prove ownership"; else bad "foreign lead accepted" "$OUT"; fi
 OUT="$(STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-f 2>&1)"; rc=$?
 if [ "$rc" = 0 ]; then ok "no configured repo: the list is not filtered (unchanged)"; else bad "unfiltered list refused" "$OUT"; fi
@@ -336,9 +336,9 @@ run "--epic without --owner is a usage error"                 2 'only for --owne
 run "--epic with a bad id is a usage error"                   2 'needs a bead id' "$E3" --owner lane-a --epic '-x'
 run "an undeclared epic leaves only the unmerged-beads check" 0 'no unmerged open beads' "$E3" --owner lane-a
 
-echo "== lead mode: apply tears down through Orca, leaves no ledger"
+echo "== lead mode: apply tears down through Plugly, leaves no ledger"
 lists $'cm:running\ncm:child kid-9'
-OUT="$(STUB_ORCA_RM_MAIN="$M" STUB_PATH="$K9" STUB_NAME=kid-9 "$TD" local "$K9" --owner lane-a --apply 2>&1)"; rc=$?
+OUT="$(STUB_PLUGLY_RM_MAIN="$M" STUB_PATH="$K9" STUB_NAME=kid-9 "$TD" local "$K9" --owner lane-a --apply 2>&1)"; rc=$?
 if [ "$rc" = 0 ] && [ ! -d "$K9" ]; then ok "apply removed the listed child's worktree"; else bad "apply failed" "rc=$rc $OUT"; fi
 # the comment archive lives under CM_HOME/salvage (host-local); the ledger and its backup ring must not exist
 if [ ! -e "$CM_HOME/ledger.json" ] && [ ! -e "$CM_HOME/ledger.bak" ] && [ ! -e "$CM_HOME/ledger.json.lock" ]; then ok "apply wrote no ledger, no backup ring, no ledger lock"; else bad "apply touched the ledger" "$(ls -A "$CM_HOME")"; fi
@@ -376,23 +376,23 @@ if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census of all hosts is incompl
 OUT="$(STUB_HOSTS=host-b STUB_ENV_TRUNC=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'truncated'; then ok "a host list cut off at the limit: refused"; else bad "truncated host accepted" "rc=$rc $OUT"; fi
 OUT="$(STUB_HOSTS=host-b STUB_HOSTS_FAIL=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'orca host list failed'; then ok "the host list itself failing: refused"; else bad "host list failure accepted" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'plugly host list failed'; then ok "the host list itself failing: refused"; else bad "host list failure accepted" "rc=$rc $OUT"; fi
 echo "-- a host with no repo of this project (repo_not_found) is complete only when proven; the dry run of a child does not refuse because of it"
 envlist 'cm:running'
-# CM_ORCA_REPO=acme-app on each case below scopes every list to the project repo, as production does (config worktrees.orca_repo)
+# CM_PLUGLY_REPO=acme-app on each case below scopes every list to the project repo, as production does (config worktrees.plugly_repo)
 LOGNR="$ROOT/norepo.log"; : > "$LOGNR"
-OUT="$(CM_ORCA_REPO=acme-app STUB_LOG="$LOGNR" STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
+OUT="$(CM_PLUGLY_REPO=acme-app STUB_LOG="$LOGNR" STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 0 ] && printf '%s' "$OUT" | grep -q 'census complete' && ! printf '%s' "$OUT" | grep -q 'incomplete' \
    && grep -E -q -- '^repo list .*host-b' "$LOGNR" && grep -E -- '^worktree list .*host-b' "$LOGNR" | grep -q -v -- '--repo'; then ok "host-b has no repo (proven): census complete, the child's dry run is not refused"; else bad "repo_not_found host refused or not complete" "rc=$rc $OUT"; fi
 jq -cn '{ok:true,result:{repos:[{id:"r9",displayName:"renamed-app",path:"/w/acme/main",kind:"git"}]}}' > "$ROOT/repos-match.json"
-OUT="$(CM_ORCA_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_REPOS="$ROOT/repos-match.json" STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
+OUT="$(CM_PLUGLY_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_REPOS="$ROOT/repos-match.json" STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census of all hosts is incomplete' && printf '%s' "$OUT" | grep -q '/w/acme/main'; then ok "repo_not_found but the repo exists under another name: refused, reason names its path"; else bad "renamed repo not caught" "rc=$rc $OUT"; fi
 jq -cn '{result:{worktrees:[{path:"/w/acme/lane-q",displayName:"lane-q",comment:"cm:running"}]}}' > "$ROOT/env-match.json"
-OUT="$(CM_ORCA_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_LIST_ENV="$ROOT/env-match.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
+OUT="$(CM_PLUGLY_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_LIST_ENV="$ROOT/env-match.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census of all hosts is incomplete' && printf '%s' "$OUT" | grep -q '/w/acme/lane-q'; then ok "repo_not_found but a worktree matches path_match: refused, reason names its path"; else bad "matching worktree not caught" "rc=$rc $OUT"; fi
-OUT="$(CM_ORCA_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_REPOS_FAIL=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
+OUT="$(CM_PLUGLY_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_REPOS_FAIL=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census of all hosts is incomplete'; then ok "repo_not_found and the repo list fails: refused (fail closed)"; else bad "failed repo list accepted" "rc=$rc $OUT"; fi
-OUT="$(CM_ORCA_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_ERRCODE=unauthorized STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
+OUT="$(CM_PLUGLY_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_ERRCODE=unauthorized STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census of all hosts is incomplete'; then ok "a different error code (unauthorized) on a host: refused"; else bad "other error code accepted" "rc=$rc $OUT"; fi
 echo "-- no destructive call after a refusal; the scan repeats after the terminals are closed"
 OUT="$(STUB_HOSTS=host-b STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
@@ -401,12 +401,12 @@ OUT="$(STUB_TERMS=1 STUB_HOSTS=host-b STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="
 if [ "$rc" = 0 ] && printf '%s' "$OUT" | grep -q 'repeats on the re-run'; then ok "terminals to close: the plan says the scan repeats after they close"; else bad "plan lacks the re-run scan note" "rc=$rc $OUT"; fi
 envlist $'cm:running\ncm:child rv-1'
 LOG1="$ROOT/log-refused"
-OUT="$(STUB_LOG="$LOG1" STUB_ORCA_RM_MAIN="$M" STUB_HOSTS=host-b STUB_LIST_ENV="$ROOT/env.json" STUB_TERMS=1 STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a --apply 2>&1)"; rc=$?
+OUT="$(STUB_LOG="$LOG1" STUB_PLUGLY_RM_MAIN="$M" STUB_HOSTS=host-b STUB_LIST_ENV="$ROOT/env.json" STUB_TERMS=1 STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a --apply 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && [ -d "$RV1" ] && ! grep -q 'worktree rm\|terminal close' "$LOG1" 2>/dev/null; then ok "apply after a rival refusal closes no terminal and removes nothing"; else bad "destructive call after a refusal" "rc=$rc $OUT $(cat "$LOG1" 2>/dev/null)"; fi
 envlist 'cm:running'
 printf '%s\n' '{"result":{"worktrees":[{"path":"/rival/lane-z","displayName":"lane-z","comment":"cm:running\ncm:child rv-2"}]}}' > "$ROOT/env-claim.json"
 LOG2="$ROOT/log-flip"
-OUT="$(STUB_LOG="$LOG2" STUB_CLOSED="$ROOT/closed-flip" STUB_FLIP_ENV_LIST="$ROOT/env-claim.json" STUB_ORCA_RM_MAIN="$M" STUB_HOSTS=host-b STUB_LIST_ENV="$ROOT/env.json" STUB_TERMS=1 STUB_PATH="$RV2" STUB_NAME=rv-2 "$TD" local "$RV2" --owner lane-a --apply 2>&1)"; rc=$?
+OUT="$(STUB_LOG="$LOG2" STUB_CLOSED="$ROOT/closed-flip" STUB_FLIP_ENV_LIST="$ROOT/env-claim.json" STUB_PLUGLY_RM_MAIN="$M" STUB_HOSTS=host-b STUB_LIST_ENV="$ROOT/env.json" STUB_TERMS=1 STUB_PATH="$RV2" STUB_NAME=rv-2 "$TD" local "$RV2" --owner lane-a --apply 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && [ -d "$RV2" ] && printf '%s' "$OUT" | grep -q 'closed terminals' && printf '%s' "$OUT" | grep -q 'RIVAL: claimed by lane-z@host-b' \
    && grep -q 'terminal close' "$LOG2" && ! grep -q 'worktree rm' "$LOG2"; then
   ok "a claim that appears while terminals close is caught by the re-run: nothing removed"
@@ -450,11 +450,11 @@ STUB_COMMENT="$GOOD" run "a merged PR: --allow-no-pr changes nothing, plan ok"  
 STUB_COMMENT='cm:done no retire marker needed' run "a merged PR needs no cm:retire request" 0 'MERGED' "$NP11" --owner lane-a --allow-no-pr
 STUB_COMMENT="$GOOD" STUB_GH=closed run "a closed PR: --allow-no-pr changes nothing"  0 'CLOSED' "$NP11" --owner lane-a --allow-no-pr
 LOG3="$ROOT/log-nopr-refused"
-OUT="$(STUB_LOG="$LOG3" STUB_GH=none STUB_COMMENT='cm:done x' STUB_ORCA_RM_MAIN="$M" STUB_PATH="$NP12" STUB_NAME=np-12 "$TD" local "$NP12" --owner lane-a --allow-no-pr --apply 2>&1)"; rc=$?
+OUT="$(STUB_LOG="$LOG3" STUB_GH=none STUB_COMMENT='cm:done x' STUB_PLUGLY_RM_MAIN="$M" STUB_PATH="$NP12" STUB_NAME=np-12 "$TD" local "$NP12" --owner lane-a --allow-no-pr --apply 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && [ -d "$NP12" ] && ! grep -q 'worktree rm\|terminal close' "$LOG3" 2>/dev/null; then ok "apply with no cm:retire request: nothing removed, no destructive call"; else bad "destructive call after a no-PR refusal" "rc=$rc $OUT"; fi
 LOG4="$ROOT/log-nopr-apply"
-OUT="$(STUB_LOG="$LOG4" STUB_GH=none STUB_COMMENT="$GOOD" STUB_ORCA_RM_MAIN="$M" STUB_PATH="$NP13" STUB_NAME=np-13 "$TD" local "$NP13" --owner lane-a --allow-no-pr --apply 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && [ ! -d "$NP13" ] && grep -q 'worktree rm' "$LOG4"; then ok "apply retires the no-PR child through Orca"; else bad "no-PR apply failed" "rc=$rc $OUT"; fi
+OUT="$(STUB_LOG="$LOG4" STUB_GH=none STUB_COMMENT="$GOOD" STUB_PLUGLY_RM_MAIN="$M" STUB_PATH="$NP13" STUB_NAME=np-13 "$TD" local "$NP13" --owner lane-a --allow-no-pr --apply 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && [ ! -d "$NP13" ] && grep -q 'worktree rm' "$LOG4"; then ok "apply retires the no-PR child through Plugly"; else bad "no-PR apply failed" "rc=$rc $OUT"; fi
 if [ ! -e "$CM_HOME/ledger.json" ]; then ok "no-PR retirement wrote no ledger"; else bad "ledger created" "$(ls -A "$CM_HOME")"; fi
 
 echo "== lead mode: detached HEAD (a review worktree) is accepted only on the full fail-closed rule"
@@ -544,11 +544,11 @@ OUT="$(STUB_PATH="$DTB" STUB_NAME=dt-branch STUB_COMMENT='cm:done x' "$TD" local
 if [ "$rc" = 0 ] && ! printf '%s' "$OUT" | grep -q 'detach-'; then ok "a branch worktree is unchanged: merged PR, no cm:retire needed, no detach-* lines"; else bad "branch worktree changed" "rc=$rc $OUT"; fi
 # apply
 LOG5="$ROOT/log-detached-refused"
-OUT="$(STUB_LOG="$LOG5" STUB_COMMENT='cm:done x' STUB_ORCA_RM_MAIN="$M" STUB_PATH="$DT12" STUB_NAME=dt-12 "$TD" local "$DT12" --owner lane-a --apply 2>&1)"; rc=$?
+OUT="$(STUB_LOG="$LOG5" STUB_COMMENT='cm:done x' STUB_PLUGLY_RM_MAIN="$M" STUB_PATH="$DT12" STUB_NAME=dt-12 "$TD" local "$DT12" --owner lane-a --apply 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && [ -d "$DT12" ] && ! grep -q 'worktree rm\|terminal close' "$LOG5" 2>/dev/null; then ok "apply with no cm:retire: nothing removed, no destructive call"; else bad "destructive call after a detached refusal" "rc=$rc $OUT"; fi
 LOG6="$ROOT/log-detached-apply"
-OUT="$(STUB_LOG="$LOG6" STUB_COMMENT="$DGOOD" STUB_ORCA_RM_MAIN="$M" STUB_PATH="$DT13" STUB_NAME=dt-13 "$TD" local "$DT13" --owner lane-a --apply 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && [ ! -d "$DT13" ] && grep -q 'worktree rm' "$LOG6"; then ok "apply removes an accepted detached worktree through Orca"; else bad "detached apply failed" "rc=$rc $OUT"; fi
+OUT="$(STUB_LOG="$LOG6" STUB_COMMENT="$DGOOD" STUB_PLUGLY_RM_MAIN="$M" STUB_PATH="$DT13" STUB_NAME=dt-13 "$TD" local "$DT13" --owner lane-a --apply 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && [ ! -d "$DT13" ] && grep -q 'worktree rm' "$LOG6"; then ok "apply removes an accepted detached worktree through Plugly"; else bad "detached apply failed" "rc=$rc $OUT"; fi
 if [ ! -e "$CM_HOME/ledger.json" ]; then ok "detached retirement wrote no ledger"; else bad "ledger created" "$(ls -A "$CM_HOME")"; fi
 
 echo "== beads store at an old schema (bd cannot read it)"

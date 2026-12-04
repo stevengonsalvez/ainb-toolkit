@@ -34,7 +34,7 @@ worktrees: { self_name: concertmaster }
 skill_sync: { path: .agents/skills/concertmaster }
 CFG
 export CM_CONFIG="$ROOT/config.yaml"
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_ORCA_REPO CM_NEVER_TOUCH CM_SELF_PATH CM_IGNORE_UNTRACKED CM_PROC_ROOT
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO CM_NEVER_TOUCH CM_SELF_PATH CM_IGNORE_UNTRACKED CM_PROC_ROOT
 SK=".agents/skills/concertmaster"
 X="$S/cm-worktree-sync.sh"
 
@@ -214,10 +214,10 @@ case "$1 $2" in
 esac
 E
 chmod +x "$ROOT/inst/cli"
-export STUB_WT="$ROOT/inst/stub/wt.json" ORCA_CLI_COMMAND="$ROOT/inst/cli" PLUGLY_CLI_COMMAND="$ROOT/inst/cli" CM_CLI_KIND=orca
+export STUB_WT="$ROOT/inst/stub/wt.json" PLUGLY_CLI_COMMAND="$ROOT/inst/cli" CM_CLI_KIND=plugly
 wtrows() { printf '%s\n' "$@" | jq -R -s -c '{ok: true, result: {worktrees: (split("\n") | map(select(length > 0)) | map({path: ., displayName: (split("/") | last), isMainWorktree: false, isArchived: false})), totalCount: 1, truncated: false}}' > "$STUB_WT"; }
 # shellcheck disable=SC2119,SC2120  # inst takes optional extra arguments
-inst() { OUT="$(env CM_ORCA_REPO=acme-app CM_ORG="$(basename "$ROOT")" CM_REPO="${INST_REPO-a}" CM_PATH_MATCH='/acme-app/|/Extra-Repo/' CM_SYNC_LOOKUP_TIMEOUT=10 "${INST_BIN:-$ROOT/inst/bin}/cm-worktree-sync.sh" "$@" 2>&1)"; RC=$?; }
+inst() { OUT="$(env CM_PLUGLY_REPO=acme-app CM_ORG="$(basename "$ROOT")" CM_REPO="${INST_REPO-a}" CM_PATH_MATCH='/acme-app/|/Extra-Repo/' CM_SYNC_LOOKUP_TIMEOUT=10 "${INST_BIN:-$ROOT/inst/bin}/cm-worktree-sync.sh" "$@" 2>&1)"; RC=$?; }
 CMW="$ROOT/wt/acme-app/concertmaster"; mkdir -p "$ROOT/wt/acme-app"
 git clone -q "$ROOT/a.git" "$CMW"
 wtrows "$CMW" "$ROOT/wt/acme-app/dev-1"
@@ -377,29 +377,29 @@ if cmp -s "$X" "$M"; then fail "mutant INFO downgrade" "the edit changed nothing
   if [ "$RC" = 0 ]; then fail "mutant INFO downgrade" "still exit 0"; else pass "mutant INFO downgrade (exit 1 instead of 0) is caught"; fi
 fi
 # lookup, remote and budget mutants: each guard removed must make the bad case happen
-lookup_mutant() { # <label> <perl> <case: orca|repoName|remote|norepo>
+lookup_mutant() { # <label> <perl> <case: prepo|repoName|remote|norepo>
   cp "$X" "$M"; perl -0pi -e "$2" "$M"
   if cmp -s "$X" "$M"; then fail "mutant $1" "the edit changed nothing"; return; fi
   local w old
   case "$3" in
-    orca) w="$SLW" ;; repoName) w="$ROOT/wt/acme-app/other/concertmaster" ;; remote|norepo) w="$WRW" ;;
+    prepo) w="$SLW" ;; repoName) w="$ROOT/wt/acme-app/other/concertmaster" ;; remote|norepo) w="$WRW" ;;
   esac
   git -C "$w" fetch -q 2>/dev/null; git -C "$w" reset -q --hard "$(git -C "$w" rev-list --max-parents=0 HEAD | tail -1)" 2>/dev/null
   old="$(head_of "$w")"
   case "$3" in
     repoName) jq -n --arg p "$w" '{ok:true,result:{worktrees:[{path:$p,displayName:"concertmaster",repoName:"Extra-Repo",isArchived:false}]}}' > "$STUB_WT" ;;
-    orca) wtrows "$w" ;;
+    prepo) wtrows "$w" ;;
     *) wtrows "$w" ;;
   esac
   # the origin of that checkout is its own repo, so the repo under test is told to be THAT one: only the guard under test stands in the way
   case "$3" in
-    orca) INST_REPO=sl INST_BIN="$ROOT/mut" inst ;;
+    prepo) INST_REPO=sl INST_BIN="$ROOT/mut" inst ;;
     remote) INST_REPO=a INST_BIN="$ROOT/mut" inst ;;
     repoName) INST_REPO=a INST_BIN="$ROOT/mut" inst ;;
   esac
   if [ "$(head_of "$w")" != "$old" ]; then pass "mutant $1 is caught (the other repo's worktree was moved)"; else fail "mutant $1" "the mutated script still left it alone"; fi
 }
-lookup_mutant "orca_repo path rule removed" 's/          \| select\(\(\$seg\[:-1\] \| map\(ascii_downcase\) \| index\(\$orca\)\) != null\)\n//' orca
+lookup_mutant "plugly_repo path rule removed" 's/          \| select\(\(\$seg\[:-1\] \| map\(ascii_downcase\) \| index\(\$prepo\)\) != null\)\n//' prepo
 lookup_mutant "repoName rule removed" 's/          \| select\(\(\(\(\.repoName[^\n]*\n//' repoName
 lookup_mutant "origin check removed" 's/ \|\| ! remote_is_this_repo "\$REPO" "\$REMOTE"//' remote
 # resolved-path verification removed: a stale CM_SELF_PATH at another repo's checkout must now be moved

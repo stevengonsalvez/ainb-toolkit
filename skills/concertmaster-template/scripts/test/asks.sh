@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
-# asks.sh (test): every cm:ask, cm:blocked and cm:waiting-owner in every lane's Orca comment is found on
+# asks.sh (test): every cm:ask, cm:blocked and cm:waiting-owner in every lane's Plugly comment is found on
 # every host, wherever it sits in the comment: line 1, line 2 or later, after " | ", after a literal \n.
 # Root cause pinned: the old scan read only lines starting cm:ask, so a cm:blocked on line 2 or after a
 # " | " sat unseen for hours. Also: a comment with no tag, a tag quoted mid-sentence, a malformed comment
 # (number, object, null), an unreachable host and a host that answers garbage are listed or ignored, never
 # a crash and never "no blockers". Ages: new, then "older than 1 tick" on the second consecutive run.
-# Stub Orca, synthetic names (lane-a, host-a), a mktemp dir; touches nothing else.
+# Stub Plugly, synthetic names (lane-a, host-a), a mktemp dir; touches nothing else.
 #
 #   scripts/test/asks.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -21,7 +21,7 @@ pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
 BIN="$ROOT/bin"; mkdir -p "$BIN"
-cat > "$BIN/orca" <<'STUB'
+cat > "$BIN/plugly" <<'STUB'
 #!/usr/bin/env bash
 env=""
 for ((i = 1; i <= $#; i++)); do [ "${!i}" = "--environment" ] && { j=$((i + 1)); env="${!j}"; }; done
@@ -52,14 +52,14 @@ case "$1 $2" in
     esac ;;
 esac
 STUB
-chmod +x "$BIN/orca"
+chmod +x "$BIN/plugly"
 cat > "$ROOT/config.yaml" <<'CFG'
 schema: concertmaster.config/v1
 github: { org: Acme, main_repo: app }
-worktrees: { path_match: "/acme/", orca_repo: app, never_touch: [NEVERid] }
+worktrees: { path_match: "/acme/", plugly_repo: app, never_touch: [NEVERid] }
 CFG
-export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" ORCA_CLI_COMMAND="$BIN/orca" PATH="$BIN:$PATH"
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_ORCA_REPO CM_NEVER_TOUCH CM_ASKS_SEEN
+export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" PLUGLY_CLI_COMMAND="$BIN/plugly" PATH="$BIN:$PATH"
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO CM_NEVER_TOUCH CM_ASKS_SEEN
 mkdir -p "$CM_HOME"
 
 J1="$("$S/asks.sh" --json 2>"$ROOT/err1")"
@@ -115,39 +115,39 @@ J4="$("$S/asks.sh" --json 2>/dev/null)"
 jq -e '.count == 7 and .olderThanOneTick == 0' <<<"$J4" >/dev/null 2>&1 && pass "a damaged first-seen file starts over, no crash" || fail "damaged seen" "$(jq -c '.count' <<<"$J4")"
 "$S/asks.sh" --bogus >/dev/null 2>&1; [ $? -eq 2 ] && pass "unknown arg: exit 2" || fail "usage" "rc"
 
-# orca host list failing: the local host is still read and the failure is listed
-cat > "$BIN/orca-down" <<'STUB'
+# plugly host list failing: the local host is still read and the failure is listed
+cat > "$BIN/plugly-down" <<'STUB'
 #!/usr/bin/env bash
 case "$1 $2" in
-  "host list") echo "orca down" >&2; exit 1 ;;
+  "host list") echo "plugly down" >&2; exit 1 ;;
   "worktree list") printf '%s' '{"ok":true,"result":{"worktrees":[{"path":"/w/acme/lane-a","displayName":"lane-a","comment":"cm:blocked still found"}]}}' ;;
 esac
 STUB
-chmod +x "$BIN/orca-down"
-J5="$(ORCA_CLI_COMMAND="$BIN/orca-down" CM_ASKS_SEEN="$ROOT/seen5.json" "$S/asks.sh" --json 2>/dev/null)"
+chmod +x "$BIN/plugly-down"
+J5="$(PLUGLY_CLI_COMMAND="$BIN/plugly-down" CM_ASKS_SEEN="$ROOT/seen5.json" "$S/asks.sh" --json 2>/dev/null)"
 jq -e '.count == 1 and (.unreachable | length == 1) and (.unreachable[0].error | contains("host list failed"))' <<<"$J5" >/dev/null 2>&1 \
   && pass "host list down: local host still read, failure listed" || fail "host list down" "$J5"
 
 # host list down must not erase the ages of items on hosts that were not read this run
 jq -n '{("host-b\u0001lane-r\u0001cm:blocked\u0001old question"): {host:"host-b", worktree:"lane-r", tag:"cm:blocked", firstSeen:"2026-10-30T00:00:00Z", lastSeen:"2026-10-31T00:00:00Z", runs:4}}' > "$ROOT/seen6.json"
-ORCA_CLI_COMMAND="$BIN/orca-down" CM_ASKS_SEEN="$ROOT/seen6.json" "$S/asks.sh" >/dev/null 2>&1
+PLUGLY_CLI_COMMAND="$BIN/plugly-down" CM_ASKS_SEEN="$ROOT/seen6.json" "$S/asks.sh" >/dev/null 2>&1
 jq -e 'to_entries | any(.value.host == "host-b" and .value.runs == 4)' "$ROOT/seen6.json" >/dev/null 2>&1 \
   && pass "host list down: a remote item's age is kept, not reset" || fail "host list down erased a remote age" "$(cat "$ROOT/seen6.json")"
 jq -e 'to_entries | any(.value.host == "local")' "$ROOT/seen6.json" >/dev/null 2>&1 \
   && pass "host list down: the local host's fresh item is recorded" || fail "local item missing" "$(cat "$ROOT/seen6.json")"
 
 # a worktree list cut off at the limit is a partial read: reported, rows used, unseen blockers keep their age
-cat > "$BIN/orca-trunc" <<'STUB'
+cat > "$BIN/plugly-trunc" <<'STUB'
 #!/usr/bin/env bash
 case "$1 $2" in
   "host list") printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}]}}' ;;
   "worktree list") printf '%s' '{"ok":true,"result":{"truncated":true,"totalCount":900,"worktrees":[{"path":"/w/acme/lane-a","displayName":"lane-a","comment":"cm:blocked returned row"}]}}' ;;
 esac
 STUB
-chmod +x "$BIN/orca-trunc"
+chmod +x "$BIN/plugly-trunc"
 jq -n '{("local\u0001lane-a\u0001/w/acme/lane-a\u0001cm:blocked\u0001returned row"): {host:"local", worktree:"lane-a", tag:"cm:blocked", firstSeen:"2026-10-30T00:00:00Z", lastSeen:"2026-10-31T00:00:00Z", runs:3},
         ("local\u0001lane-q\u0001cm:blocked\u0001beyond the limit"): {host:"local", worktree:"lane-q", tag:"cm:blocked", firstSeen:"2026-10-30T00:00:00Z", lastSeen:"2026-10-31T00:00:00Z", runs:4}}' > "$ROOT/seen7.json"
-J7="$(ORCA_CLI_COMMAND="$BIN/orca-trunc" CM_ASKS_SEEN="$ROOT/seen7.json" "$S/asks.sh" --json 2>/dev/null)"
+J7="$(PLUGLY_CLI_COMMAND="$BIN/plugly-trunc" CM_ASKS_SEEN="$ROOT/seen7.json" "$S/asks.sh" --json 2>/dev/null)"
 jq -e '.count == 1 and (.unreachable | length == 1) and (.unreachable[0].error | contains("truncated"))' <<<"$J7" >/dev/null 2>&1 \
   && pass "truncated list: rows used and the host reported incomplete" || fail "truncated report" "$J7"
 jq -e 'to_entries | any(.value.worktree == "lane-q" and .value.runs == 4)' "$ROOT/seen7.json" >/dev/null 2>&1 \
@@ -155,32 +155,32 @@ jq -e 'to_entries | any(.value.worktree == "lane-q" and .value.runs == 4)' "$ROO
 jq -e 'to_entries | any(.value.worktree == "lane-a" and .value.runs == 4)' "$ROOT/seen7.json" >/dev/null 2>&1 \
   && pass "truncated list: a returned blocker still ages" || fail "truncated aging stuck" "$(cat "$ROOT/seen7.json")"
 
-# orca prints a valid list and then fails: not a successful read, the saved ages stay
-cat > "$BIN/orca-late" <<'STUB'
+# plugly prints a valid list and then fails: not a successful read, the saved ages stay
+cat > "$BIN/plugly-late" <<'STUB'
 #!/usr/bin/env bash
 case "$1 $2" in
   "host list") printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}]}}' ;;
   "worktree list") printf '%s' '{"ok":true,"result":{"worktrees":[{"path":"/w/acme/lane-a","displayName":"lane-a","comment":"cm:blocked partial"}]}}'; exit 3 ;;
 esac
 STUB
-chmod +x "$BIN/orca-late"
+chmod +x "$BIN/plugly-late"
 jq -n '{("local\u0001lane-q\u0001cm:blocked\u0001saved question"): {host:"local", worktree:"lane-q", tag:"cm:blocked", firstSeen:"2026-10-30T00:00:00Z", lastSeen:"2026-10-31T00:00:00Z", runs:6}}' > "$ROOT/seen8.json"
-J8="$(ORCA_CLI_COMMAND="$BIN/orca-late" CM_ASKS_SEEN="$ROOT/seen8.json" "$S/asks.sh" --json 2>/dev/null)"
+J8="$(PLUGLY_CLI_COMMAND="$BIN/plugly-late" CM_ASKS_SEEN="$ROOT/seen8.json" "$S/asks.sh" --json 2>/dev/null)"
 jq -e '.count == 0 and (.unreachable | length == 1) and (.unreachable[0].error | contains("failed"))' <<<"$J8" >/dev/null 2>&1 \
-  && pass "orca fails after printing a list: host unreachable, nothing read" || fail "late failure accepted" "$J8"
+  && pass "plugly fails after printing a list: host unreachable, nothing read" || fail "late failure accepted" "$J8"
 jq -e 'to_entries | any(.value.worktree == "lane-q" and .value.runs == 6)' "$ROOT/seen8.json" >/dev/null 2>&1 \
-  && pass "orca fails after printing a list: saved ages are kept" || fail "late failure erased ages" "$(cat "$ROOT/seen8.json")"
+  && pass "plugly fails after printing a list: saved ages are kept" || fail "late failure erased ages" "$(cat "$ROOT/seen8.json")"
 
 # two worktrees on one host with the same display name and the same blocker text are two blockers
-cat > "$BIN/orca-dup" <<'STUB'
+cat > "$BIN/plugly-dup" <<'STUB'
 #!/usr/bin/env bash
 case "$1 $2" in
   "host list") printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}]}}' ;;
   "worktree list") printf '%s' '{"ok":true,"result":{"worktrees":[{"path":"/w/acme/one/lane-z","displayName":"lane-z","comment":"cm:blocked same words"},{"path":"/w/acme/two/lane-z","displayName":"lane-z","comment":"cm:blocked same words"}]}}' ;;
 esac
 STUB
-chmod +x "$BIN/orca-dup"
-J9="$(ORCA_CLI_COMMAND="$BIN/orca-dup" CM_ASKS_SEEN="$ROOT/seen9.json" "$S/asks.sh" --json 2>/dev/null)"
+chmod +x "$BIN/plugly-dup"
+J9="$(PLUGLY_CLI_COMMAND="$BIN/plugly-dup" CM_ASKS_SEEN="$ROOT/seen9.json" "$S/asks.sh" --json 2>/dev/null)"
 jq -e '.count == 2 and ([.asks[].path] | unique | length == 2)' <<<"$J9" >/dev/null 2>&1 \
   && pass "same display name and text on two paths: both blockers kept" || fail "duplicate blockers collapsed" "$J9"
 

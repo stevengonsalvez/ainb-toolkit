@@ -5,7 +5,7 @@
 # recommend compacting earlier", "Autocompact at <N> tokens", footer ending "esc not now") as a
 # blocked prompt, keep listing AskUserQuestion menus, and NOT report a status line, quoted text,
 # a repo doc shown mid-session or a dialog on a session that was active under 2 minutes ago.
-# Stub Orca CLI, one pane screen per terminal handle; touches nothing outside a mktemp dir.
+# Stub Plugly CLI, one pane screen per terminal handle; touches nothing outside a mktemp dir.
 #
 #   scripts/test/waiting-autocompact.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -20,7 +20,7 @@ pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
 BIN="$ROOT/bin"; mkdir -p "$BIN"
-cat > "$BIN/orca" <<'STUB'
+cat > "$BIN/plugly" <<'STUB'
 #!/usr/bin/env bash
 # terminal read answers per handle (--terminal <handle>), everything else is fixed.
 handle=""
@@ -43,13 +43,13 @@ case "$1 $2" in
     esac ;;
 esac
 STUB
-chmod +x "$BIN/orca"
+chmod +x "$BIN/plugly"
 cat > "$ROOT/config.yaml" <<'CFG'
 schema: concertmaster.config/v1
 github: { org: Acme, main_repo: app }
-worktrees: { path_match: "/acme/", orca_repo: app }
+worktrees: { path_match: "/acme/", plugly_repo: app }
 CFG
-export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" ORCA_CLI_COMMAND="$BIN/orca" PATH="$BIN:$PATH"
+export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" PLUGLY_CLI_COMMAND="$BIN/plugly" PATH="$BIN:$PATH"
 mkdir -p "$CM_HOME"
 
 out="$("$S/waiting.sh" 2>/dev/null)"; rc=$?
