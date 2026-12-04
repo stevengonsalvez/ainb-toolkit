@@ -3,7 +3,7 @@
 #
 #   scripts/live-agent.sh <worktree-path> [--host <h>]
 #
-# The respawn guard. A ledger terminal handle and Orca's census can both be stale after a restart: a
+# The respawn guard. A ledger terminal handle and Plugly's census can both be stale after a restart: a
 # stale handle made a live standing lane look dead, and a second agent was started in the same worktree.
 # A process whose cwd is the worktree cannot be stale. lane-handles.sh runs this for every worker; a
 # caller about to respawn a lane runs it first and never respawns when it exits 0.
@@ -11,13 +11,11 @@
 # Per match one line on stdout, tab separated: pid, handle, agent.
 #   pid     the process id on the host that was scanned
 #   handle  the REAL terminal handle from the process environment: PLUGLY_TERMINAL_HANDLE when
-#           present and non-empty, else ORCA_TERMINAL_HANDLE. EMPTY when the process was not
-#           started by a Plugly or Orca terminal, its environ is unreadable, or the handle is
-#           AMBIGUOUS: both names set, non-empty and different (an agent in an Orca terminal can
-#           carry a Plugly handle it inherited, or the reverse, and either could be its terminal)
+#           present and non-empty. EMPTY when the process was not started by a Plugly terminal
+#           or its environ is unreadable.
 #   agent   the configured agent name the command line matched (claude, codex, agy, ...)
 #
-# A match is a process of this user that is not a zombie, runs on a terminal (an Orca agent
+# A match is a process of this user that is not a zombie, runs on a terminal (a Plugly agent
 # always does; a tty-less daemon such as the Codex app-server broker is not a lane), whose
 # cwd is the worktree or inside it (never a sibling that only shares a path prefix: /w/dev
 # does not match /w/dev2), and whose command basename (argv[0], or the first non-option
@@ -151,21 +149,18 @@ agent_of() {
   for a in $AGENTS; do [ "$b" = "$a" ] && { printf '%s' "$a"; return; }; done
 }
 
-# cm_environ_handle <environ-file>: sets CM_EH_HANDLE from PLUGLY_TERMINAL_HANDLE (non-empty) else
-# ORCA_TERMINAL_HANDLE; returns 1, with no handle, when both are set, non-empty and different. A byte for byte
+# cm_environ_handle <environ-file>: sets CM_EH_HANDLE from PLUGLY_TERMINAL_HANDLE (non-empty). A byte for byte
 # copy of lib.sh cm_environ_handle (the rule is documented there): this script is streamed to a remote bash
 # that has no lib.sh. test/live-agent.sh fails when the two copies differ.
 cm_environ_handle() {
-  local kv hp="" ho="" sp=0 so=0
+  local kv hp="" sp=0
   CM_EH_HANDLE=""
   while IFS= read -r -d '' kv || [ -n "$kv" ]; do
     case "$kv" in
       PLUGLY_TERMINAL_HANDLE=*) if [ "$sp" = 0 ]; then sp=1; hp="${kv#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
-      ORCA_TERMINAL_HANDLE=*)   if [ "$so" = 0 ]; then so=1; ho="${kv#ORCA_TERMINAL_HANDLE=}"; fi ;;
     esac
   done < "$1"
-  if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then return 1; fi
-  if [ -n "$hp" ]; then CM_EH_HANDLE="$hp"; else CM_EH_HANDLE="$ho"; fi
+  CM_EH_HANDLE="$hp"
   return 0
 }
 

@@ -133,13 +133,13 @@ CM_SELF_WORKTREE="${CM_SELF_WORKTREE:-$(cm_cfg .worktrees.self_name concertmaste
 # other matches the file name. Env wins over config; an explicit empty list ignores nothing; an
 # absent key takes the default.
 # Default: tool scratch (.beads/*.jsonl, which also covers .auto-import-issues.jsonl; .agents/scratch/,
-# .orca/, .wrangler/, *.log) and the bd runtime files a running bd writes: .beads/dolt.gate.lock,
+# .plugly/, .wrangler/, *.log) and the bd runtime files a running bd writes: .beads/dolt.gate.lock,
 # .beads/embeddeddolt.gate.lock, the .beads/embeddeddolt/ store, .beads/backup.lock, .beads/backup/ and
 # the root-level .beads.gate.lock. All are root-anchored: a src/.beads/... lookalike stays real dirt.
 # The runtime set matches teardown.sh BD_RUNTIME_PATH_RE and its remote allow-list (keep them in step).
 # The *.jsonl entry is census-only: teardown.sh still treats an untracked bd export as precious and
 # refuses without --salvage.
-CM_IGNORE_UNTRACKED_DEFAULT='/.beads/*.jsonl /.beads/dolt.gate.lock /.beads/embeddeddolt/ /.beads/embeddeddolt.gate.lock /.beads/backup.lock /.beads/backup/ /.beads.gate.lock /.agents/scratch/ /.orca/ /.wrangler/ *.log'
+CM_IGNORE_UNTRACKED_DEFAULT='/.beads/*.jsonl /.beads/dolt.gate.lock /.beads/embeddeddolt/ /.beads/embeddeddolt.gate.lock /.beads/backup.lock /.beads/backup/ /.beads.gate.lock /.agents/scratch/ /.plugly/ /.wrangler/ *.log'
 if [ -z "${CM_IGNORE_UNTRACKED+x}" ]; then
   _cm_ign="$(cm_cfg_json .census.ignore_untracked)"
   if [ -z "$_cm_ign" ] || [ "$_cm_ign" = null ]; then
@@ -149,51 +149,36 @@ if [ -z "${CM_IGNORE_UNTRACKED+x}" ]; then
   fi
 fi
 
-# Which CLI drives the fleet: config key `cli`, `orca` (default) or `plugly`. CM_CLI_KIND in the
+# Which CLI drives the fleet: config key `cli` (`plugly`, the default). CM_CLI_KIND in the
 # environment beats the file, so a test or a one-off run can switch it. Any other value fails closed
 # in cm_cli and cm_cli_host (a message on stderr, status 2, nothing printed).
-CM_CLI_KIND="${CM_CLI_KIND:-$(cm_cfg .cli orca)}"
+CM_CLI_KIND="${CM_CLI_KIND:-$(cm_cfg .cli plugly)}"
 
-# cm_cli: print the command that runs the configured CLI.
-#   orca:   $ORCA_CLI_COMMAND, else orca-ide on Linux outside an Orca terminal (bare `orca` there is
-#           the GNOME screen reader), else orca. This is the resolution the orca-cli skill describes.
-#   plugly: $PLUGLY_CLI_COMMAND, else plugly.
-# Callers run it once: ORCA="$(cm_cli)" || exit 2.
+# cm_cli: print the command that runs the configured CLI ($PLUGLY_CLI_COMMAND, else plugly).
+# Callers run it once: PLUGLY="$(cm_cli)" || exit 2.
 cm_cli() {
   case "$CM_CLI_KIND" in
-    orca)
-      if [ -n "${ORCA_CLI_COMMAND:-}" ]; then
-        printf '%s\n' "$ORCA_CLI_COMMAND"
-      elif [ "$(uname -s)" = "Linux" ] && [ "${TERM_PROGRAM:-}" != "Orca" ] && command -v orca-ide >/dev/null 2>&1; then
-        printf '%s\n' orca-ide
-      else
-        printf '%s\n' orca
-      fi ;;
     plugly)
       if [ -n "${PLUGLY_CLI_COMMAND:-}" ]; then printf '%s\n' "$PLUGLY_CLI_COMMAND"; else printf '%s\n' plugly; fi ;;
     *)
-      cm_warn "unknown cli '$CM_CLI_KIND' (config key cli, or CM_CLI_KIND): use orca or plugly"
+      cm_warn "unknown cli '$CM_CLI_KIND' (config key cli, or CM_CLI_KIND): use plugly"
       return 2 ;;
   esac
 }
-# Older briefs and lanes still say cm_orca: keep the name working for one release.
-cm_orca() { cm_cli "$@"; }
 
 # cm_cli_host <host>: the host selector words for a CLI call, on one line (nothing for the local
 # host). <host> is "local" for this machine, else the environment name.
-#   orca:   local -> nothing;   other -> --environment <name>
 #   plugly: local -> nothing;   other -> --environment <name>
 # plugly's `host list` advertises `--host local` for this machine, but plugly 1.0.0 rejects --host on every
 # command the scripts use ("Unknown flag --host for command: worktree list"; the bare call addresses the local
-# runtime). Should a later plugly accept it, change the plugly arm here and cli-argv.sh/cli-parity.sh follow.
+# runtime). Should a later plugly accept it, change the plugly arm here and cli-argv.sh/cli-schema.sh follow.
 # Do not quote the result into one argument; use cm_cli_host_into to get an array.
 cm_cli_host() {
   local h="${1-}"
   [ -n "$h" ] || { cm_warn "cm_cli_host: an empty host (use local for this machine)"; return 2; }
   case "$CM_CLI_KIND" in
-    orca)   [ "$h" = local ] || printf -- '--environment %s\n' "$h" ;;
-    plugly) [ "$h" = local ] || printf -- '--environment %s\n' "$h" ;;   # same as orca: see above
-    *)      cm_warn "unknown cli '$CM_CLI_KIND' (config key cli, or CM_CLI_KIND): use orca or plugly"; return 2 ;;
+    plugly) [ "$h" = local ] || printf -- '--environment %s\n' "$h" ;;
+    *)      cm_warn "unknown cli '$CM_CLI_KIND' (config key cli, or CM_CLI_KIND): use plugly"; return 2 ;;
   esac
 }
 
@@ -279,15 +264,15 @@ cm_wt_dedupe() {
 }
 
 # cm_ssh_target <host>: what to give `ssh` to reach a non-local host. ONE rule for every script that opens an ssh session
-# to a fleet host (cutover-host.sh, live-agent.sh, discover.sh). In order:
+# to a fleet host (live-agent.sh, discover.sh). In order:
 #   1. $CM_SSH_TARGET (one host's alias, given per run);
 #   2. the ledger's hosts.<host>.sshTarget, an explicit ssh alias or address for a host whose ssh name differs from both its
-#      Orca name and its hostname;
+#      Plugly name and its hostname;
 #   3. the ledger's hosts.<host>.hostname, but ONLY when it is an address (holds a dot or a colon: an FQDN, an IPv4 or
 #      IPv6 address). A dotless word is what `hostname -s` prints: the host's identity (the thing teardown.sh and
 #      live-agent.sh compare the remote `hostname -s` with), not something DNS or ssh_config has to know, and on a real
 #      fleet it did not resolve ("Could not resolve hostname <word>");
-#   4. the host name itself, as an ssh alias (an Orca environment name that ssh_config knows).
+#   4. the host name itself, as an ssh alias (a Plugly environment name that ssh_config knows).
 # The caller refuses a result that starts with a dash or holds whitespace (never an ssh option or a word list).
 cm_ssh_target() {
   local h="${1-}" t="" L
@@ -303,8 +288,7 @@ cm_ssh_target() {
 
 # cm_resume_lock_held: resume.sh (or lane-health.sh --act, which takes the same lock while it resumes or sleeps a session)
 # holds $CM_HOME/resume.lock right now (a live process that looks like a resume or lane-health run, or a lock
-# younger than a minute that has no pid yet). Used by cutover-host.sh and cutover-hold.sh: neither may start while a resume.sh
-# run could still create an agent.
+# younger than a minute that has no pid yet).
 cm_resume_lock_held() {
   local rl="$CM_HOME/resume.lock" rp
   [ -d "$rl" ] || return 1
@@ -468,12 +452,12 @@ CM_MENU_RE='enter to select|enter to confirm|esc to cancel|arrow keys|tab/arrow'
 CM_CLAUDE_RE='claude code|\? for shortcuts|esc to interrupt|shift\+tab|bypass permissions|accept edits|auto-accept'
 
 # The nudge that tells a restarted lane to re-arm the /loop its old terminal took with it. ONE definition:
-# boot-sweep.sh (host restart, and its tick mode for an Orca runtime restart) and cutover-host.sh (a lane moved
-# to a new terminal) send these words; CM_BOOT_NUDGE and CM_TICK_NUDGE still override them in boot-sweep.sh.
-# shellcheck disable=SC2034  # read by boot-sweep.sh and cutover-host.sh
+# boot-sweep.sh (host restart, and its tick mode for a Plugly runtime restart) sends these words;
+# CM_BOOT_NUDGE and CM_TICK_NUDGE still override them in boot-sweep.sh.
+# shellcheck disable=SC2034  # read by boot-sweep.sh
 CM_NUDGE_BOOT='The VM restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under ~/.concertmaster/briefs lists it if you lost it), and carry on.'
 # shellcheck disable=SC2034
-CM_NUDGE_TICK='Orca restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under ~/.concertmaster/briefs lists it if you lost it), and carry on.'
+CM_NUDGE_TICK='Plugly restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under ~/.concertmaster/briefs lists it if you lost it), and carry on.'
 
 # ---- ledger project guard ---------------------------------------------------------------------
 # Two projects can share a host, each with its own state dir (~/.concertmaster, ~/.concertmaster-<other>).
@@ -900,7 +884,7 @@ cm_lane_for_path() {
 # ---- per-lane handle file ---------------------------------------------------------------------
 # $CM_HOME/lanes/<lane>/handle: ONE line, tab separated: terminal handle, host, agent, pid, written-at
 # (UTC, ISO 8601). Written by scripts/lane-handles.sh from the LIVE agent process
-# (scripts/live-agent.sh reads PLUGLY_TERMINAL_HANDLE first, else ORCA_TERMINAL_HANDLE, from /proc/<pid>/environ), never from the ledger.
+# (scripts/live-agent.sh reads PLUGLY_TERMINAL_HANDLE from /proc/<pid>/environ), never from the ledger.
 # A handle of "-" means "no usable live agent as of written-at" (none found, two agents, or an
 # inherited handle another lane holds): a send must not happen. The file is not secret and never holds
 # a token. Why it exists: a ledger terminal handle goes stale after a restart or a moved terminal, and a
@@ -1022,24 +1006,18 @@ _cm_lane_handle_commit() {
 # into live-agent.sh (that script is streamed to a remote bash that has no lib.sh; test/live-agent.sh checks
 # the two copies are identical) and mirrored by handle_of in teardown.sh's process scan (shell text run on the
 # host, so it keeps its own copy of the same rule).
-#   - the whole environ is read before choosing (the names come in either order); the FIRST value of a name counts
-#   - PLUGLY_TERMINAL_HANDLE and ORCA_TERMINAL_HANDLE both set, both non-empty and different: AMBIGUOUS. An agent
-#     in an Orca terminal can carry a Plugly handle it inherited (the Orca daemon was started from a Plugly
-#     shell), or the reverse, and nothing in the environ says which terminal it runs in. No handle, return 1.
-#   - otherwise PLUGLY_TERMINAL_HANDLE when non-empty, else ORCA_TERMINAL_HANDLE (empty when neither), return 0
-# Sets CM_EH_HANDLE to the chosen value, raw (the caller keeps a plain token only); empty when ambiguous. The
+#   - PLUGLY_TERMINAL_HANDLE when non-empty (empty when absent), first occurrence wins, return 0.
+# Sets CM_EH_HANDLE to the chosen value, raw (the caller keeps a plain token only). The
 # caller tests the file is readable first.
 cm_environ_handle() {
-  local kv hp="" ho="" sp=0 so=0
+  local kv hp="" sp=0
   CM_EH_HANDLE=""
   while IFS= read -r -d '' kv || [ -n "$kv" ]; do
     case "$kv" in
       PLUGLY_TERMINAL_HANDLE=*) if [ "$sp" = 0 ]; then sp=1; hp="${kv#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
-      ORCA_TERMINAL_HANDLE=*)   if [ "$so" = 0 ]; then so=1; ho="${kv#ORCA_TERMINAL_HANDLE=}"; fi ;;
     esac
   done < "$1"
-  if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then return 1; fi
-  if [ -n "$hp" ]; then CM_EH_HANDLE="$hp"; else CM_EH_HANDLE="$ho"; fi
+  CM_EH_HANDLE="$hp"
   return 0
 }
 
@@ -1047,10 +1025,8 @@ cm_environ_handle() {
 # terminal: /proc/<pid> exists and its environ handle (cm_environ_handle) is <handle>. No /proc on this host
 # (macOS): cannot tell, 0 (lane-handles.sh's own live check exits 3 there too). A process entry that
 # cannot be read fails closed. Returns 0 alive, 1 the pid is gone, 2 it carries another terminal (or none), 3
-# cannot tell, failing closed: its environ is unreadable (another uid, hidepid), or its handle is AMBIGUOUS
-# (PLUGLY_TERMINAL_HANDLE and ORCA_TERMINAL_HANDLE both set, non-empty and different, so either could be the
-# terminal it runs in). What it proves: the process EXISTS and was STARTED with
-# that terminal in its environment, not that Orca has not moved it since. CM_PROC_ROOT is honoured with
+# cannot tell, failing closed: its environ is unreadable (another uid, hidepid). What it proves: the process EXISTS and was STARTED with
+# that terminal in its environment, not that Plugly has not moved it since. CM_PROC_ROOT is honoured with
 # CM_TEST=1 only, as in live-agent.sh. Files with a pid only come from live-agent.sh output, which needs
 # /proc, so a host without it never holds a pid to check.
 _cm_lane_agent_alive() {
@@ -1059,7 +1035,7 @@ _cm_lane_agent_alive() {
   [ -d "$root" ] || return 0
   [ -d "$root/$1" ] || return 1
   [ -r "$root/$1/environ" ] || return 3
-  cm_environ_handle "$root/$1/environ" || return 3   # ambiguous: cannot tell which terminal it holds
+  cm_environ_handle "$root/$1/environ" || return 3
   if [ -n "$CM_EH_HANDLE" ] && [ "$CM_EH_HANDLE" = "$2" ]; then return 0; fi
   return 2
 }
@@ -1090,7 +1066,7 @@ _cm_lane_handle_read() {
         0) ;;
         1) LH_STATE=stale; LH_WHY="agent pid $pid is gone" ;;
         2) LH_STATE=stale; LH_WHY="agent pid $pid does not carry terminal $h" ;;
-        *) LH_STATE=stale; LH_WHY="agent pid $pid cannot be inspected (environ unreadable) or carries two different terminal handles (PLUGLY and ORCA)" ;;
+        *) LH_STATE=stale; LH_WHY="agent pid $pid cannot be inspected (environ unreadable)" ;;
       esac ;;
     esac
   fi
@@ -1493,7 +1469,7 @@ _cm_input_revalidate_for() {
   return 1
 }
 
-# cm_input_live <terminals|worktrees>: a live reply (Orca / plugly / ssh, JSON on stdin) as ONE typed envelope on stdout, always: empty input, text that
+# cm_input_live <terminals|worktrees>: a live reply (Plugly / ssh, JSON on stdin) as ONE typed envelope on stdout, always: empty input, text that
 # is not JSON, and every wrong shape give {complete:false, reason, ...} and rc 1; rc 0 only for a complete list. Callers read `.complete` and `.terminals` /
 # `.worktrees` (agent: agent|shell|unknown per terminal); an incomplete list is never read as an empty one.
 cm_input_live() {

@@ -10,7 +10,7 @@
 #   live agent processes   from /proc on Linux; with no /proc (macOS) from `ps` (the process table, argv split on
 #                          spaces, the environment through `ps -E`) and `lsof -a -p <pid> -d cwd` for the cwd.
 #                          pid, cwd, session id (the cmdline `--resume <id>`, else the ONE transcript of that cwd),
-#                          runtime (orca or plugly, from the parent process chain, else the handle variable),
+#                          runtime (plugly, from the parent process chain, else the handle variable),
 #                          model and effort (cmdline flags, else the ledger), terminal handle (environ), last transcript write
 #   host events            boot time (/proc/stat btime, else `uptime -s`, else `sysctl -n kern.boottime`), `last -x`, a Spot preemption where the GCE
 #                          metadata server says so or the previous boot logged a power-key press (health.cloud: gce), and a
@@ -194,10 +194,9 @@ lh_probe() {
     esac
     for a in $agents; do [ "$b" = "$a" ] && { printf '%s' "$a"; return; }; done
   }
-  _lhkv() {   # one NAME=value of a process environment: the first PLUGLY and the first ORCA handle
+  _lhkv() {   # one NAME=value of a process environment: the first PLUGLY_TERMINAL_HANDLE
     case "$1" in
       PLUGLY_TERMINAL_HANDLE=*) if [ "$sph" = 0 ]; then sph=1; hp="${1#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
-      ORCA_TERMINAL_HANDLE=*) if [ "$sho" = 0 ]; then sho=1; ho="${1#ORCA_TERMINAL_HANDLE=}"; fi ;;
     esac
   }
   # ---- the no-/proc scan (macOS; bash 3.2, so pid-indexed arrays and no associative ones) ----
@@ -243,7 +242,7 @@ lh_probe() {
     printf '%s' "${full#"$plain"}" | tr ' ' '\000'
   }
   local now got boot up lastx pk pm sp u t e d pid stat rest state ppid tty argv arg comm agent cwd sid src model eff byp
-  local headless i n kv hp ho sph sho h rt anc depth acomm acmd a1 a1d st2 r2 top br dirty ref merged onmain head s tdir tm p stt pst hz
+  local headless i n kv hp sph h rt anc depth acomm acmd a1 a1d st2 r2 top br dirty ref merged onmain head s tdir tm p stt pst hz
   local scan et a psnow cmd2 nsf cut okh xh
   local -a items lps_pids lps_ppid lps_comm lps_args lps_stat lps_tty lps_et lps_adup
   now="$(date +%s)"
@@ -423,8 +422,8 @@ lh_probe() {
       et="$(_lhetime "${lps_et[$pid]:-}")"
       if isnum_lh "$et" && isnum_lh "${psnow:-}"; then pst=$((psnow - et)); fi
     fi
-    # handle: PLUGLY_TERMINAL_HANDLE first, else ORCA_TERMINAL_HANDLE; both set and different = ambiguous, none
-    hp=""; ho=""; sph=0; sho=0; h=""
+    # handle: PLUGLY_TERMINAL_HANDLE
+    hp=""; sph=0; h=""
     if [ "$scan" = proc ]; then
       if [ -r "$d/environ" ]; then
         while IFS= read -r -d '' kv || [ -n "$kv" ]; do _lhkv "$kv"; done < "$d/environ"
@@ -433,11 +432,11 @@ lh_probe() {
       # best effort: ps -E splits the environment on spaces too, so a value with a space is cut at it
       while IFS= read -r -d '' kv || [ -n "$kv" ]; do _lhkv "$kv"; done < <(_lhpsenv "$pid")
     fi
-    if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then h=""; elif [ -n "$hp" ]; then h="$hp"; else h="$ho"; fi
+    h="$hp"
     case "$h" in -*|*[!A-Za-z0-9._:-]*) h="" ;; esac
     # runtime: the first ancestor whose process name, argv[0] basename, or the script an interpreter (node, bun) runs
-    # is a plugly or orca program. Never a substring of a whole command line: a shell whose arguments name an
-    # .../orca/workspaces/... path is not the runtime.
+    # is a plugly program. Never a substring of a whole command line: a shell whose arguments name an
+    # .../plugly/workspaces/... path is not the runtime.
     rt=""; anc="$ppid"; depth=0
     while isnum_lh "$anc" && [ "$anc" -gt 1 ] && [ "$depth" -lt 15 ]; do
       acomm=""; acmd=""; a1=""
@@ -453,7 +452,6 @@ lh_probe() {
       for e in "$acomm" "${acmd##*/}" "$a1" "$a1d"; do
         case "$(printf '%s' "$e" | tr '[:upper:]' '[:lower:]')" in
           "plugly"|"plugly-"*|"plugly."*) rt="plugly"; break ;;
-          "orca"|"orca-"*|"orca."*) rt="orca"; break ;;
         esac
       done
       [ -z "$rt" ] || break
@@ -466,9 +464,7 @@ lh_probe() {
       fi
       depth=$((depth + 1))
     done
-    if [ -z "$rt" ]; then
-      if [ -n "$hp" ] && [ -z "$ho" ]; then rt=plugly; elif [ -n "$ho" ] && [ -z "$hp" ]; then rt=orca; fi
-    fi
+    if [ -z "$rt" ] && [ -n "$hp" ]; then rt=plugly; fi
     top=""; br=""; dirty=""; merged=""; onmain=""
     if [ -n "$pre" ] && printf '%s\n' "$cwd" | grep -Eq -- "$pre" && command -v git >/dev/null 2>&1; then
       top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || true)"
@@ -589,8 +585,8 @@ probe_host() {
     "$out" > "$out.json" 2>/dev/null || jq -n --arg host "$host" '{host: $host, ok: false, error: "probe output unreadable"}' > "$out.json"
 }
 
-# cli_for <runtime>: the CLI command for that runtime (orca or plugly), else the configured one.
-cli_for() { case "${1:-}" in orca|plugly) CM_CLI_KIND="$1" cm_cli ;; *) cm_cli ;; esac; }
+# cli_for <runtime>: the CLI command for plugly.
+cli_for() { cm_cli; }
 
 # pane_bottom <host> <runtime> <handle>: the bottom 12 non-empty lines of the pane; status 1 when unreadable.
 pane_bottom() {
@@ -664,10 +660,9 @@ if [ "$NOWRITE" = 0 ] && { [ "$ACT" = 1 ] || [ "$MODE" = all ] || [ "$MODE" = le
 fi
 if [ -s "$STORE" ] && jq -e 'type == "object"' "$STORE" >/dev/null 2>&1; then cp "$STORE" "$TMP/store.json"; else echo '{"workers":{}}' > "$TMP/store.json"; fi
 # others_acting: why a create or a kill must not happen now. While acting this run holds resume.lock itself
-# (resume.sh and the cutover scripts then stand down), so only a cutover can still be in the way.
+# (resume.sh then stands down).
 others_acting() {
   if [ "$HAVE_RLOCK" = 0 ] && cm_resume_lock_held; then echo "resume.sh is running"; return 0; fi
-  if [ -d "$CM_HOME/cutover-host.lock" ]; then echo "a cutover is running"; return 0; fi
   return 1
 }
 owns_locks() { # every create or kill re-checks that both locks are still this run's
@@ -800,7 +795,7 @@ HOST_ALIASES="$(jq -c --arg me "$(hostname -s 2>/dev/null | tr '[:upper:]' '[:lo
   '((.hosts // {}) | to_entries | map({key: (.key | ascii_downcase), value: .key}, (select((.value.hostname | type) == "string") | {key: (.value.hostname | ascii_downcase | split(".")[0]), value: .key})))
    + (if $me != "" then [{key: $me, value: "local"}] else [] end) | from_entries' "$TMP/store.json" 2>/dev/null || echo '{}')"
 if [ "${CM_HEALTH_NO_COMMENTS:-}" != 1 ] && CLI0="$(cm_cli)"; then
-  REPO_SEL=(); ORCA_REPO="$(cm_cfg .worktrees.orca_repo)"; [ -z "$ORCA_REPO" ] || REPO_SEL=(--repo "name:$ORCA_REPO")
+  REPO_SEL=(); PLUGLY_REPO="$(cm_cfg .worktrees.plugly_repo)"; [ -z "$PLUGLY_REPO" ] || REPO_SEL=(--repo "name:$PLUGLY_REPO")
   while IFS= read -r h; do
     cm_cli_host_into HS "$h" || continue
     cm_timeout 30 "$CLI0" worktree list --json ${REPO_SEL[@]+"${REPO_SEL[@]}"} --limit 500 ${HS[@]+"${HS[@]}"} </dev/null > "$TMP/wl.$$.json" 2>/dev/null || continue
@@ -810,7 +805,7 @@ if [ "${CM_HEALTH_NO_COMMENTS:-}" != 1 ] && CLI0="$(cm_cli)"; then
           | {key: "\($h)|\(.path | normp)", value: ((.comment // "") | gsub("\\\\n"; "\n") | split("\n")[0] | .[0:160])}] | from_entries' \
       "$TMP/wl.$$.json" >> "$TMP/comments.ndjson" 2>/dev/null || true
     # every `cm:child <name>[@host]` line on this host: {name, host, by}. `@local` means the host the comment is on; any
-    # other name is mapped to its ledger host through HOST_ALIASES (an Orca name, a hostname -s, this machine's own name)
+    # other name is mapped to its ledger host through HOST_ALIASES (a Plugly name, a hostname -s, this machine's own name)
     jq -c --arg h "$h" --argjson al "$HOST_ALIASES" '.result.worktrees[]? | select((.path | type) == "string") | (.path | split("/") | last) as $by
           | (.comment // "") | gsub("\\\\n"; "\n") | split("\n")[]
           | (capture("^\\s*(cm:[A-Za-z-]+\\s+)?cm:child\\s+[\\[`'"'"'\"]?(?<n>[A-Za-z0-9][A-Za-z0-9._-]*)(@(?<o>[A-Za-z0-9._-]+))?") // empty)
