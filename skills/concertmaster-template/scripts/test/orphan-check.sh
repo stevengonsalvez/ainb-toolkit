@@ -15,6 +15,7 @@
 #   - worktrees.never_touch honoured (exact match, never prefix)
 #   - ROOT-TERM only with live-PTY evidence (saved/exited/unverifiable panes ignored)
 #   - ambiguous/unresolved root fails closed (exit 3, ROOT-UNRESOLVED, no ORPHAN-WT)
+#   - self_host named by this machine's hostname resolves to local
 #   - remote spawn in SKILL.md / references/lanes.md uses --parent-worktree id:<id> --parent-environment local, never active
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -351,6 +352,15 @@ OUT="$(CM_SELF_HOST=local CM_SELF_PATH="" CM_SELF_WORKTREE=alpha-cm-1 run_check 
 has "ambiguous root prints UNREACHABLE ambiguous-root-worktree" "UNREACHABLE local ambiguous-root-worktree"
 has "ambiguous root prints ROOT-UNRESOLVED" "ROOT-UNRESOLVED local alpha-cm-1"
 hasnt "ambiguous root prints no ORPHAN-WT" "ORPHAN-WT"
+
+# self_host given by its fleet name resolves to `local` when this machine answers as that name (hostname stub below)
+printf '#!/bin/sh\necho claude-hetzner\n' > "$BIN/hostname"; chmod +x "$BIN/hostname"
+OUT="$(CM_SELF_HOST=claude-hetzner run_check "$FX1")"; rc=$?
+[ "$rc" -eq 0 ] && ok "self_host named by hostname resolves to local (exit 0)" || bad "self_host hostname exit" "rc=$rc out=$OUT"
+hasnt "self_host named by hostname prints no ROOT-UNRESOLVED" "ROOT-UNRESOLVED"
+OUT="$(CM_SELF_HOST=other-host run_check "$FX1")"; rc=$?
+[ "$rc" -eq 3 ] && ok "self_host naming a different machine still fails closed (exit 3)" || bad "other self_host exit" "rc=$rc out=$OUT"
+printf '#!/bin/sh\necho box\n' > "$BIN/hostname"
 
 echo "--- 7. usage errors"
 OUT="$(run_check "$FX1" --bogus)"; rc=$?
