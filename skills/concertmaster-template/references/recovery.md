@@ -12,7 +12,7 @@ before a worktree goes: its local Supabase stack and leftover codex processes.
 | rules, the tick, the state machine, the merge gate | `SKILL.md`, `references/` |
 | project config (names only, no secrets) | `config.yaml` (doctor: `scripts/config-check.sh`) |
 | all deterministic tooling | `scripts/` |
-| `$CM_HOME`: `ledger.json`, `ledger.bak/`, `handovers/`, `roster.yaml`, `inbox/`, `briefs/`, `salvage/`, `outbox.jsonl` | **not in git.** `ledger.json`, `ledger.bak/` and `handovers/` are copied nightly to a peer host once the owner has set `backup.host` (below). The rest is created empty on first boot (`SKILL.md` § First boot); the first census rebuilds the truth from the running worktrees. `salvage/` on a dead host is lost, and so are `handovers/` until a backup exists: acceptable, the work itself is in git and PRs |
+| `$CM_HOME`: `ledger.json`, `ledger.bak/`, `handovers/`, `roster.yaml`, `inbox/`, `briefs/`, `salvage/`, `outbox.jsonl` | **not in git.** `ledger.json`, `ledger.bak/` and `handovers/` are copied nightly to a peer host once the owner has set `backup.host` (below). The rest is created empty on first boot (`SKILL.md` § First boot); the first census rebuilds the truth from the running worktrees. `salvage/` on a dead host is lost (lane research and specs are the exception: `teardown.sh --salvage` also pushes them to the private repo `plugly-research`, see `scripts/research-salvage.sh`), and so are `handovers/` until a backup exists: acceptable, the work itself is in git and PRs |
 | secrets (token files under `~/.secrets`) | provided by the owner on the host; never written into the skill (`references/credentials.md`) |
 
 ## Off-host backup of the control plane

@@ -4,7 +4,14 @@
 #   scripts/teardown.sh <host> <worktree-path>            # dry run: checks + plan
 #   scripts/teardown.sh <host> <worktree-path> --apply    # act
 #   add --allow-no-pr for an approved kill-list item that never had a PR
-#   add --salvage to copy precious ignored files out before removal
+#   add --salvage to copy precious ignored files out before removal. It also SCANS the worktree's
+#     .agents/research/*.md and .agents/plans/*-spec.md and reports what it found (report only:
+#     nothing is pushed). Ignored notes are in the salvage copy; tracked ones are in git.
+#   add --research-push (or set CM_RESEARCH_PUSH=1 for the fleet) to also FILE those notes into the
+#     private repo plugly-research (scripts/research-salvage.sh: secret scan, signed commit, push
+#     to main); the removal then waits for that push, and a secret-shaped file or a failed push
+#     keeps the worktree. OFF by default: the filing is still being hardened (ainb-toolkit#233).
+#   add --no-research-salvage <reason> to skip that filing (the reason is printed)
 #   add --close-handle <h> (repeatable) to allow closing that agent terminal
 #   add --force-standing <ask-id> ONLY for a standing-lane removal the owner
 #     approved: the ledger ask must be {kind:"remove-standing",
@@ -241,6 +248,8 @@ SALVAGE=0
 FORCE_STANDING=""
 ACCEPT_BEADS=""
 BEADS_OK_RAW=""
+NO_RESEARCH_RAW=""
+RESEARCH_PUSH_FLAG=0
 RETIRE_CHECK=0
 OWNER=""
 OWNER_HOST=local
@@ -261,6 +270,11 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { cm_warn "--beads-unreadable-ok needs a reason"; usage; }
       case "$2" in ''|-*) cm_warn "--beads-unreadable-ok needs a reason"; usage ;; esac
       BEADS_OK_RAW="$2"; shift ;;
+    --research-push) RESEARCH_PUSH_FLAG=1 ;;
+    --no-research-salvage)
+      [ $# -ge 2 ] || { cm_warn "--no-research-salvage needs a reason"; usage; }
+      case "$2" in ''|-*) cm_warn "--no-research-salvage needs a reason"; usage ;; esac
+      NO_RESEARCH_RAW="$2"; shift ;;
     --retire-check) RETIRE_CHECK=1 ;;
     --owner)
       [ $# -ge 2 ] || { cm_warn "--owner needs the lead's worktree name or path"; usage; }
@@ -291,6 +305,14 @@ if [ -n "$OWNER" ]; then
   fi
 fi
 case "$OWNER_HOST" in "this machine") OWNER_HOST=local ;; esac
+# research filing to plugly-research is opt-in: --research-push, or CM_RESEARCH_PUSH=1 for a fleet. Anything but 1 is off.
+RESEARCH_PUSH=0
+{ [ "${RESEARCH_PUSH_FLAG:-0}" = 1 ] || [ "${CM_RESEARCH_PUSH:-0}" = 1 ]; } && RESEARCH_PUSH=1
+NO_RESEARCH_REASON="$(printf '%s' "$NO_RESEARCH_RAW" | tr -cd 'A-Za-z0-9 ._:,()/=#@-' | cut -c 1-200)"
+if [ -n "$NO_RESEARCH_RAW" ] && [ -z "$(printf '%s' "$NO_RESEARCH_REASON" | tr -d ' ')" ]; then
+  cm_warn "--no-research-salvage needs a reason with letters or digits"; usage
+fi
+[ -z "$NO_RESEARCH_REASON" ] || [ "$SALVAGE" -eq 1 ] || cm_warn "--no-research-salvage has no effect without --salvage"
 # The reason is logged and printed: printable subset only, bounded.
 BEADS_OK_REASON="$(printf '%s' "$BEADS_OK_RAW" | tr -cd 'A-Za-z0-9 ._:,()/=#@-' | cut -c 1-200)"
 if [ -n "$BEADS_OK_RAW" ] && [ -z "$(printf '%s' "$BEADS_OK_REASON" | tr -d ' ')" ]; then
@@ -2140,6 +2162,48 @@ fi
 if [ -n "${BDRT:-}" ]; then
   BDRT_PLAN="remove untracked bd runtime files, then require git status clean: $(printf '%s\n' "$BDRT" | tr '\n' ' ')"
 fi
+# research_run <research_salvage args...>: the research filing on the target host. The library and the secret
+# predicate are streamed on stdin, so a remote host needs neither file. CM_RESEARCH_REPO / CM_RESEARCH_CLONE
+# are passed as flags, never spliced into the script text.
+research_run() {
+  local a=()
+  # a credential in the archive url would ride in the argument list of the helper or of ssh: refuse before anything starts
+  case "${CM_RESEARCH_REPO:-}" in http://*@*|https://*@*|*://*:*@*|*\?*|*\#*) echo "RESEARCH $WT FAILED the archive repo url carries a credential (userinfo or a query string): use ssh or a git credential helper"; return 1 ;; esac
+  [ -z "${CM_RESEARCH_REPO:-}" ] || a+=(--repo "$CM_RESEARCH_REPO")
+  [ -z "${CM_RESEARCH_CLONE:-}" ] || a+=(--clone "$CM_RESEARCH_CLONE")
+  # bounded on this host too (a hung git prompt, a signing agent that waits): rrun times out over ssh only
+  if [ "$HOST" = local ]; then
+    { cat -- "$HERE/secret-shape.sh" "$HERE/research-salvage.sh"; echo 'research_salvage "$@"'; } \
+      | cm_timeout "${CM_RESEARCH_SECS:-300}" bash -s -- "$@" ${a[@]+"${a[@]}"} "$WT"
+  else
+    { cat -- "$HERE/secret-shape.sh" "$HERE/research-salvage.sh"; echo 'research_salvage "$@"'; } \
+      | RRUN_SECS="${CM_RESEARCH_SECS:-300}" rrun 'bash -s -- "$@"' "$@" ${a[@]+"${a[@]}"} "$WT"
+  fi
+}
+if [ "$SALVAGE" -eq 1 ] && [ -n "$NO_RESEARCH_REASON" ]; then
+  plan "skip filing research to plugly-research (--no-research-salvage: $NO_RESEARCH_REASON)"
+elif [ "$SALVAGE" -eq 1 ] && [ "$RESEARCH_PUSH" -ne 1 ]; then
+  # report only: scan and say what was found, push nothing, refuse nothing (--research-push or CM_RESEARCH_PUSH=1 files it)
+  RS_RC=0; RS_OUT="$(research_run 2>&1)" || RS_RC=$?
+  RS_OUT="$(printf '%s\n' "$RS_OUT" | grep '^RESEARCH ' | tail -n 1 | cut -c 1-400)"
+  check research "report only, NOT filed (push is off by default): ${RS_OUT:-no result, exit $RS_RC}"
+  case "$RS_OUT" in
+    "RESEARCH "*" none") ;;
+    *) plan "research and spec notes are NOT filed to plugly-research (report only): ignored ones are in the salvage copy, tracked ones are in git; add --research-push or set CM_RESEARCH_PUSH=1 to file them" ;;
+  esac
+elif [ "$SALVAGE" -eq 1 ]; then
+  RS_RC=0; RS_OUT="$(research_run 2>&1)" || RS_RC=$?
+  RS_OUT="$(printf '%s\n' "$RS_OUT" | grep '^RESEARCH ' | tail -n 1 | cut -c 1-400)"
+  case "$RS_RC" in
+    0) case "$RS_OUT" in
+         "RESEARCH "*" none") check research "no .agents/research or -spec.md file" ;;
+         "RESEARCH "*" would-copy="*) check research "${RS_OUT#RESEARCH * }"; plan "file the research and spec files into plugly-research (secret scan, signed commit, push to main) before the worktree is removed" ;;
+         *) check research "UNKNOWN"; refuse "research salvage check gave no usable result (${RS_OUT:-no output}): re-run, or pass --no-research-salvage <reason>" ;;
+       esac ;;
+    3) check research "BLOCKED"; refuse "research salvage blocked, ${RS_OUT#RESEARCH * BLOCKED }: remove or redact the secret-shaped text, or re-run with --no-research-salvage <reason>" ;;
+    *) check research "UNKNOWN"; refuse "research salvage check failed (${RS_OUT:-no output}): re-run, or pass --no-research-salvage <reason>" ;;
+  esac
+fi
 if [ -n "$CODEX_PIDS" ]; then
   plan "stop leftover codex processes on $HOST by exact pid, children first (TERM, wait up to ${CODEX_WAIT}s, then KILL): $CODEX_PIDS"
 fi
@@ -2324,6 +2388,17 @@ for p in "$@"; do
   cm_same "./$p" "$dest/$p" || { echo "content mismatch on $p" >&2; exit 2; }
 done' "$SALVAGE_REL" "$WT" "$@" || fail "salvage copy or verification (nothing removed)"
   printf 'salvaged to %s on %s\n' "$SALVAGE_DIR" "$HOST"
+fi
+# Research and specs go to plugly-research BEFORE anything is removed; a failed push keeps the worktree.
+if [ "$SALVAGE" -eq 1 ] && [ -z "$NO_RESEARCH_REASON" ] && [ "$RESEARCH_PUSH" -eq 1 ]; then
+  RS_RC=0; RS_OUT="$(research_run --apply 2>&1)" || RS_RC=$?
+  RS_OUT="$(printf '%s\n' "$RS_OUT" | grep '^RESEARCH ' | tail -n 1 | cut -c 1-400)"
+  [ "$RS_RC" -eq 0 ] || fail "research salvage (nothing removed): ${RS_OUT:-no output, exit $RS_RC}; fix it or re-run with --no-research-salvage <reason>"
+  case "$RS_OUT" in
+    "RESEARCH "*" none"|"RESEARCH "*" ok new="*) ;;
+    *) fail "research salvage (nothing removed): exit 0 without a RESEARCH result line (${RS_OUT:-no output}); re-run, or pass --no-research-salvage <reason>" ;;
+  esac
+  printf '%s\n' "$RS_OUT"
 fi
 # Untracked bd runtime files make git (and Plugly, without --force) refuse to
 # remove the worktree. They are always salvaged first (the refusal above
