@@ -2160,6 +2160,8 @@ fi
 # are passed as flags, never spliced into the script text.
 research_run() {
   local a=()
+  # a credential in the archive url would ride in the argument list of the helper or of ssh: refuse before anything starts
+  case "${CM_RESEARCH_REPO:-}" in http://*@*|https://*@*|*://*:*@*) echo "RESEARCH $WT FAILED the archive repo url carries a credential: use ssh or a git credential helper"; return 1 ;; esac
   [ -z "${CM_RESEARCH_REPO:-}" ] || a+=(--repo "$CM_RESEARCH_REPO")
   [ -z "${CM_RESEARCH_CLONE:-}" ] || a+=(--clone "$CM_RESEARCH_CLONE")
   # bounded on this host too (a hung git prompt, a signing agent that waits): rrun times out over ssh only

@@ -162,7 +162,8 @@ _rs_main() {
   declare -F secret_shaped >/dev/null && declare -F secret_shaped_prefix >/dev/null \
     || { _rs_fail "secret-shape.sh is not loaded: no copy without the secret scan"; return 1; }
   # a credential in the url would sit in process arguments (ssh command line, git clone): refuse it, never print it
-  case "$repo" in *://*:*@*) _rs_fail "the archive repo url carries a credential: use ssh or a git credential helper instead"; return 1 ;; esac
+  # (http(s) with any userinfo, or user:password@ in any scheme; ssh://git@host carries no secret and is fine)
+  case "$repo" in http://*@*|https://*@*|*://*:*@*) _rs_fail "the archive repo url carries a credential: use ssh or a git credential helper instead"; return 1 ;; esac
   local cmh="${CM_HOME:-$HOME/.concertmaster}"
   [ -n "$clone" ] || clone="${CM_RESEARCH_CLONE:-$cmh/plugly-research}"
 
@@ -178,7 +179,7 @@ _rs_main() {
   for f in "$wt"/.agents/research/*.md "$wt"/.agents/plans/*-spec.md; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     rel="${f#"$wt"/}"; nstage=$((nstage + 1))
-    mkdir -p -- "$stage/$(dirname -- "$rel")" && cp -- "$f" "$stage/$rel" || { _rs_fail "cannot stage note number $nstage (a file name is not printed before it is scanned)"; return 1; }
+    mkdir -p -- "$stage/$(dirname -- "$rel")" 2>/dev/null && cp -- "$f" "$stage/$rel" 2>/dev/null || { _rs_fail "cannot stage note number $nstage (a file name is not printed before it is scanned)"; return 1; }
     files+=("$stage/$rel")
   done
   if [ ${#files[@]} -eq 0 ]; then printf 'RESEARCH %s none\n' "$_RS_WT"; return 0; fi
@@ -221,8 +222,12 @@ _rs_main() {
   _rs_unlock "$lock"
   if [ "$rc" -eq 0 ]; then   # a note saved again while we filed: what reached origin is the older bytes, so say so (the worktree stays)
     for f in "${files[@]}"; do
-      cmp -s -- "$f" "$wt/${f#"$stage"/}" || { _rs_fail "a note changed while it was being filed: re-run so the latest bytes are filed"; return 1; }
+      cmp -s -- "$f" "$wt/${f#"$stage"/}" 2>/dev/null || { _rs_fail "a note changed while it was being filed: re-run so the latest bytes are filed"; return 1; }
     done
+    # and no eligible note appeared meanwhile (an empty first listing included)
+    local now=0
+    for f in "$wt"/.agents/research/*.md "$wt"/.agents/plans/*-spec.md; do { [ -f "$f" ] && [ ! -L "$f" ]; } && now=$((now + 1)); done
+    [ "$now" -eq "${#files[@]}" ] || { _rs_fail "a note appeared or vanished while filing: re-run so every note is filed"; return 1; }
   fi
   printf '%s\n' "$out"
   return "$rc"
@@ -303,7 +308,9 @@ _rs_locked() {
   shift 5
   _RS_LOCK="$clone.lock"
   trap '_rs_unlock "$_RS_LOCK"' EXIT
-  trap '_rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
+  _RS_CLONE="$clone"
+  # on a signal (a timeout while a signing prompt hangs) drop this run's uncommitted changes, keep any finished commit, free the lock
+  trap '_rs_reset "$_RS_CLONE"; _rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
   export GIT_NO_REPLACE_OBJECTS=1   # verification reads real objects, never a replacement ref
   export GIT_TERMINAL_PROMPT=0   # a credential prompt must fail, not hang a teardown
   # the owner is this subshell's own pid (bash 4+): killing only the outer shell leaves a live owner, not a stealable lock

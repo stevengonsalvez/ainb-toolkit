@@ -255,6 +255,10 @@ check "insteadOf on the host: filed" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new
 OUT="$(research_salvage --apply --repo 'https://user:hunter2pw@example.invalid/r.git' "$IO" 2>&1)"; RC=$?
 check "credential in the url: refused, not printed" "$RC:$(printf '%s' "$OUT" | grep -c 'carries a credential'):$(printf '%s' "$OUT" | grep -c hunter2pw)" "1:1:0"
 
+# token-only https userinfo is a credential too; ssh://git@host is not
+check "https token-only userinfo: refused" "$(research_salvage --apply --repo 'https://tok3n@example.invalid/r.git' "$IO" 2>&1 | grep -c 'carries a credential')" "1"
+check "ssh git@ url: not mistaken for a credential" "$(research_salvage --apply --repo 'ssh://git@example.invalid/r.git' --clone "$ROOT/ssh-clone" "$IO" 2>&1 | grep -c 'carries a credential')" "0"
+
 # a very long file name still gives a whole link target
 LG="$ROOT/longlane"; mklane "$LG"; LONGSLUG="$(printf 'abcdefghi-%.0s' $(seq 1 20))"; printf '# Long\n\nx\n' > "$LG/.agents/research/${LONGSLUG}.md"
 research_salvage --apply "$LG" >/dev/null 2>&1
