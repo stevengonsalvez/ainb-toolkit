@@ -136,8 +136,11 @@ for w in "$@"; do
     if ! declare -F research_salvage >/dev/null; then
       # no helper: harmless only when there is nothing to file
       rs="none"
+      for rf in "$d"/.agents "$d"/.agents/research "$d"/.agents/plans; do   # a linked or unreadable dir cannot be shown empty
+        { [ -L "$rf" ] || { [ -d "$rf" ] && { [ ! -r "$rf" ] || [ ! -x "$rf" ]; }; }; } && { rs="unavailable"; bad="$bad research-unavailable"; break; }
+      done
       for rf in "$d"/.agents/research/*.md "$d"/.agents/plans/*-spec.md; do
-        [ -e "$rf" ] || [ -L "$rf" ] && { rs="unavailable"; bad="$bad research-unavailable"; break; }
+        { [ -e "$rf" ] || [ -L "$rf" ]; } && { rs="unavailable"; bad="$bad research-unavailable"; break; }
       done
     else
       rs_rc=0; rs_out="$(research_salvage --apply "$d" 2>&1)" || rs_rc=$?

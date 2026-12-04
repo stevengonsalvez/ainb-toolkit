@@ -159,6 +159,44 @@ OUT="$(research_salvage --apply "$IG" 2>&1)"; RC=$?
 check "foreign commit ahead of origin/main: refused" "$RC:$(printf '%s' "$OUT" | grep -c 'did not make')" "1:1"
 git -C "$CM_RESEARCH_CLONE" reset -q --hard origin/main
 
+# a token on line 1 followed by a huge file is still blocked (a here-string, not a pipe: pipefail must not read a match as clean)
+BG="$ROOT/biglane"; mklane "$BG"
+{ printf '# Big\n\ntoken %s\n' "$TOK"; i=0; while [ "$i" -lt 30000 ]; do echo "plain prose line number $i here"; i=$((i + 1)); done; } > "$BG/.agents/research/big.md"
+check "large file, token first: blocked" "$(research_salvage "$BG" >/dev/null 2>&1; echo $?)" "3"
+# a push url that differs from the fetch url is refused (the push could land in another repo)
+git -C "$CM_RESEARCH_CLONE" remote set-url --push origin "$ROOT/other.git"
+OUT="$(research_salvage --apply "$IG" 2>&1)"; RC=$?
+check "different push url: refused" "$RC:$(printf '%s' "$OUT" | grep -c 'is not a clone of')" "1:1"
+git -C "$CM_RESEARCH_CLONE" remote set-url --push origin "$CM_RESEARCH_REPO"
+# an unsigned commit with our subject and a body line that starts with gpgsig is still foreign
+git -C "$CM_RESEARCH_CLONE" -c commit.gpgsign=false commit -q --allow-empty -m "docs(research): salvage 1 file(s) from lane x" -m "gpgsig fake"
+OUT="$(research_salvage --apply "$IG" 2>&1)"; RC=$?
+check "unsigned commit faking a gpgsig body line: refused" "$RC:$(printf '%s' "$OUT" | grep -c 'did not make')" "1:1"
+git -C "$CM_RESEARCH_CLONE" reset -q --hard origin/main
+# an ignore rule that swallows the new note: the INDEX-only commit must not pass for success
+echo "research/*_ignall*" >> "$CM_RESEARCH_CLONE/.git/info/exclude"
+IA="$ROOT/ignalllane"; mklane "$IA"; printf '# Ignall\n\nx\n' > "$IA/.agents/research/ignall.md"
+C5="$(origin_count)"
+OUT="$(research_salvage --apply "$IA" 2>&1)"; RC=$?
+check "note ignored by the clone's rules: FAILED, nothing pushed" "$RC:$(printf '%s' "$OUT" | grep -c 'did not stage'):$(( $(origin_count) - C5 ))" "1:1:0"
+sed -i '/ignall/d' "$CM_RESEARCH_CLONE/.git/info/exclude"; rm -f "$CM_RESEARCH_CLONE"/research/*_ignall*
+git -C "$CM_RESEARCH_CLONE" status --porcelain | grep -q . && git -C "$CM_RESEARCH_CLONE" reset -q --hard HEAD
+# an unreadable source dir is a failure, not "none"
+if [ "$(id -u)" != 0 ]; then
+  UR="$ROOT/unreadlane"; mklane "$UR"; printf '# U\n\nx\n' > "$UR/.agents/research/u.md"; chmod 000 "$UR/.agents/research"
+  OUT="$(research_salvage --apply "$UR" 2>&1)"; RC=$?
+  chmod 755 "$UR/.agents/research"
+  check "unreadable research dir: FAILED, not none" "$RC:$(printf '%s' "$OUT" | grep -c 'cannot be read')" "1:1"
+fi
+# a detached HEAD worktree whose directory name is secret-shaped: the published label is scanned
+DT="$ROOT/$TOK"; mklane "$DT"; printf '# Detached\n\nx\n' > "$DT/.agents/research/d.md"; git -C "$DT" checkout -q --detach
+OUT="$(research_salvage --apply "$DT" 2>&1)"; RC=$?
+check "detached worktree with a secret-shaped dir name: blocked" "$RC:$(printf '%s' "$OUT" | grep -c '(branch name)')" "3:1"
+# a title that ends in a backslash cannot close the link label early
+BS="$ROOT/bslane"; mklane "$BS"; printf -- '---\ntitle: A\\](https://example.invalid)\n---\n\nbody\n' > "$BS/.agents/research/bs.md"
+research_salvage --apply "$BS" >/dev/null 2>&1
+check "backslash-bracket title: both escaped in the INDEX row" "$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -cF '[A\\\](https://example.invalid)](research/')" "1"
+
 # a double-digit -N copy already filed: identical content is still skipped
 ( cd "$ROOT/seed" && git pull -q origin main && printf '# Tenth\n\nsame\n' > "research/${TODAY}_tenth-10.md" && git add -A && git -c commit.gpgsign=false commit -q -m tenth && git push -q origin main )
 T="$ROOT/tenthlane"; mklane "$T"; printf '# Tenth\n\nsame\n' > "$T/.agents/research/tenth.md"
