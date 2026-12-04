@@ -1273,7 +1273,7 @@ exists "accepted detached apply: worktree gone" "$DT12" no
 echo "== research salvage: --salvage files .agents/research and -spec.md into plugly-research before removal"
 # A local bare repo stands in for plugly-research; commits are ssh-signed with a throwaway key. .agents/ is git-ignored here,
 # as in a real lane, so --salvage is what carries it past the ignored-file gate.
-printf '.agents/\n' >> "$(git -C "$M" rev-parse --git-common-dir)/info/exclude"
+printf '.agents/\n' >> "$M/.git/info/exclude"
 RB="$ROOT/research-origin.git"; git init -q --bare -b main "$RB"
 git clone -q "$RB" "$ROOT/research-seed" 2>/dev/null
 ( cd "$ROOT/research-seed" && mkdir research specs && : > research/.keep && : > specs/.keep \
@@ -1286,7 +1286,7 @@ rfiles() { mkdir -p "$1/.agents/research" "$1/.agents/plans"; printf '# Lane not
 W21="$(mkwt ops-r1)"; W22="$(mkwt ops-r2)"; W23="$(mkwt ops-r3)"
 rfiles "$W21"; one "$W21" '"standing":false'
 printf 'token %s\n' "gh""p_$(printf 'a1B2c3D4e5F6g7H8i9J0%.0s' 1 2)" >> "$W21/.agents/research/lane-note.md"
-STUB_ORCA_NONE=1 run "secret-shaped research: the plan refuses"           3 'research salvage blocked, .agents/research/lane-note.md' "$W21" --salvage
+STUB_ORCA_NONE=1 run "secret-shaped research: the plan refuses"           3 'research salvage blocked, secret-shaped: .agents/research/lane-note.md' "$W21" --salvage
 STUB_ORCA_NONE=1 run "secret-shaped research: --apply refuses, nothing removed" 3 'research salvage blocked' "$W21" --apply --salvage
 exists "secret-shaped research: worktree kept" "$W21/.agents/research/lane-note.md" yes
 STUB_ORCA_NONE=1 run "--no-research-salvage skips the filing and the block" 0 'skip filing research to plugly-research (--no-research-salvage: owner agreed)' "$W21" --salvage --no-research-salvage "owner agreed"
