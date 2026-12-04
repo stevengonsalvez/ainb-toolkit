@@ -97,7 +97,7 @@ check "changed content: first copy untouched" "$(git -C "$CM_RESEARCH_REPO" show
 # a symlink is not followed
 ln -s /etc/hostname "$W/.agents/research/link.md"
 OUT="$(research_salvage --apply "$W")"
-check "symlink: skipped, nothing new" "$(printf '%s' "$OUT" | grep -c 'new=0 skipped=3')" "0"
+check "symlink: skipped, nothing new, exit 0" "$(printf '%s' "$OUT" | grep -c 'ok new=0 skipped=2')" "1"
 check "symlink: not filed" "$(git -C "$CM_RESEARCH_REPO" ls-tree -r --name-only main | grep -c link)" "0"
 rm -f "$W/.agents/research/link.md"
 
@@ -114,6 +114,43 @@ check "secret: value never printed" "$(printf '%s' "$OUT" | grep -c "$TOK")" "0"
 check "secret: the clean file is not filed either" "$(origin_has "research/${TODAY}_clean.md")" "no"
 check "secret: origin untouched" "$(origin_count)" "$C2"
 check "secret: dry run blocks too" "$(research_salvage "$S" >/dev/null 2>&1; echo $?)" "3"
+
+# a mixed-case token with one dash in it (no vendor prefix) is still blocked; kebab slugs and rulers are not
+P="$ROOT/probe"; mklane "$P"
+printf '# Probe\n\nclient_secret %s\n' "Q7xK2mP9vL4nR8tW1yB5cJ3h-F6gD0sA2zE7uN4kM9pX1qV" > "$P/.agents/research/probe.md"
+OUT="$(research_salvage --apply "$P" 2>&1)"; RC=$?
+check "dashed mixed-case token: blocked" "$RC:$(printf '%s' "$OUT" | grep -c 'BLOCKED secret-shaped: .agents/research/probe.md')" "3:1"
+check "dashed mixed-case token: value not printed" "$(printf '%s' "$OUT" | grep -c 'Q7xK2mP9')" "0"
+printf '# Probe\n\nsee a-very-long-kebab-case-slug-that-names-a-research-note-about-secret-handling-in-teardown\n\n------------------------------------------------------------\n' > "$P/.agents/research/probe.md"
+check "kebab slug and ruler: not blocked" "$(research_salvage "$P" >/dev/null 2>&1; echo $?)" "0"
+
+# a symlinked research dir is not followed; a newline in a file name cannot break the INDEX row
+L="$ROOT/linklane"; mklane "$L"; rmdir "$L/.agents/research"; mkdir "$ROOT/elsewhere"; printf '# Else\n' > "$ROOT/elsewhere/else.md"; ln -s "$ROOT/elsewhere" "$L/.agents/research"
+check "symlinked research dir: nothing collected" "$(research_salvage --apply "$L" | sed 's/^RESEARCH [^ ]* //')" "none"
+N="$ROOT/nllane"; mklane "$N"; printf '# Odd name\n\nx\n' > "$N/.agents/research/$(printf 'odd\nname.md')"
+OUT="$(research_salvage --apply "$N" 2>&1)"
+check "newline in a file name: filed under a clean name" "$(printf '%s' "$OUT" | grep -c 'ok new=1')" "1"
+check "newline in a file name: INDEX table intact" "$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -v '^|' | grep -c 'name')" "0"
+
+# a double-digit -N copy already filed: identical content is still skipped
+( cd "$ROOT/seed" && git pull -q origin main && printf '# Tenth\n\nsame\n' > "research/${TODAY}_tenth-10.md" && git add -A && git -c commit.gpgsign=false commit -q -m tenth && git push -q origin main )
+T="$ROOT/tenthlane"; mklane "$T"; printf '# Tenth\n\nsame\n' > "$T/.agents/research/tenth.md"
+check "-10 copy: identical content skipped" "$(research_salvage --apply "$T" | grep -c 'ok new=0 skipped=1')" "1"
+
+# a lock left by a dead process on this host is taken over; the lock is gone afterwards
+( sleep 0 & echo $! > "$ROOT/deadpid"; wait )
+mkdir "$CM_RESEARCH_CLONE.lock"; printf '%s %s\n' "$(cat "$ROOT/deadpid")" "$(hostname)" > "$CM_RESEARCH_CLONE.lock/owner"
+U="$ROOT/locklane"; mklane "$U"; printf '# Lock test\n\nx\n' > "$U/.agents/research/lock.md"
+OUT="$(research_salvage --apply "$U" 2>&1)"; RC=$?
+check "stale lock: taken over" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1')" "0:1"
+check "lock released after a run" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "free"
+
+# the ssh path: rrun streams the library on stdin and %q-quotes every argument; emulate it with a path full of metacharacters
+Q="$ROOT/we ird'dir \$x"; mklane "$Q"; printf '# Remote\n\nx\n' > "$Q/.agents/research/remote.md"
+SCRIPT_TXT='bash -s -- "$@"'
+LINE="bash -c $(printf '%q' "$SCRIPT_TXT") cm-rrun $(printf '%q' --apply) $(printf '%q' "$Q")"
+OUT="$({ cat "$SD/secret-shape.sh" "$SD/research-salvage.sh"; echo 'research_salvage "$@"'; } | bash -c "$LINE" 2>&1)"; RC=$?
+check "streamed with quoted args (the ssh form): filed" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1')" "0:1"
 
 # a signing failure: no unsigned fallback, clone left clean, origin untouched
 G="$ROOT/signfail"; mklane "$G"; printf '# Sign me\n\nbody\n' > "$G/.agents/research/sign.md"
@@ -153,8 +190,10 @@ check "salv3: the value is never printed" "$(printf '%s' "$OUT" | grep -c "$TOK"
 OUT="$(CM_NO_RESEARCH_SALVAGE='owner said skip' CM_WORKTREE_BASE="$ROOT/wts" bash "$SD/salv3.sh" secretlane 2>&1)"; RC=$?
 check "salv3: CM_NO_RESEARCH_SALVAGE skips" "$RC:$(printf '%s' "$OUT" | grep -c ' research=skipped ')" "0:1"
 # the streamed form needs the helpers in front
-OUT="$(CM_WORKTREE_BASE="$ROOT/wts" bash -s -- empty < "$SD/salv3.sh" 2>&1)"
-check "salv3 streamed alone: research=unavailable" "$(printf '%s' "$OUT" | grep -c ' research=unavailable ')" "1"
+OUT="$(CM_WORKTREE_BASE="$ROOT/wts" bash -s -- empty < "$SD/salv3.sh" 2>&1)"; RC=$?
+check "salv3 streamed alone, nothing to file: research=none, exit 0" "$RC:$(printf '%s' "$OUT" | grep -c ' research=none ')" "0:1"
+OUT="$(CM_WORKTREE_BASE="$ROOT/wts" bash -s -- lane < "$SD/salv3.sh" 2>&1)"; RC=$?
+check "salv3 streamed alone, research files: FAILED, not a success" "$RC:$(printf '%s' "$OUT" | grep -c 'RESULT lane FAILED.*research-unavailable')" "1:1"
 OUT="$(cat "$SD/secret-shape.sh" "$SD/research-salvage.sh" "$SD/salv3.sh" | CM_WORKTREE_BASE="$ROOT/wts" bash -s -- secretlane 2>&1)"; RC=$?
 check "salv3 streamed with helpers: a secret blocks" "$(printf '%s' "$OUT" | grep -c 'research-blocked')" "1"
 

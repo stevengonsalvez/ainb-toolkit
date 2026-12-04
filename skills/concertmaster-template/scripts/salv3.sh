@@ -9,13 +9,15 @@
 # against a remote worktree's name on the wrong host it reports ABSENT, never a removal
 # signal. Standalone (no lib.sh), so it can be streamed over ssh:
 #
-#   ssh <hosts.<name>.hostname> 'CM_WORKTREE_BASE=<dir holding the worktrees> bash -s -- <name>...' \
-#     < scripts/salv3.sh
+#   cat scripts/secret-shape.sh scripts/research-salvage.sh scripts/salv3.sh \
+#     | ssh <hosts.<name>.hostname> 'CM_WORKTREE_BASE=<dir holding the worktrees> bash -s -- <name>...'
+#
+# (salv3.sh alone also runs, but a worktree that holds research files then FAILS with research-unavailable.)
 #
 # A bare name is looked up under CM_WORKTREE_BASE (default: the directory that holds the
 # worktree this script's skill is checked out in, when run from a checkout). Per worktree it
 # prints ONE line:
-#   RESULT <w> branch=<b> dirty=<n> ahead_main=<n> unpushed_vs_remote=<n|none> followups=<n|none|untracked|unavailable> salvage=<dir>
+#   RESULT <w> branch=<b> dirty=<n> ahead_main=<n> unpushed_vs_remote=<n|none> followups=<n|none|untracked|unavailable> research=<none|filed|skipped> salvage=<dir>
 #   RESULT <w> ABSENT | NO-BASE | FAILED <what>
 # and writes untracked.tgz, ignored.tgz, dirty.diff and branch.bundle (commits not on
 # origin/main) into $CM_HOME/salvage/<hostname>/<worktree>-<branch>-<utc>/ (mode 700); every
@@ -23,11 +25,11 @@
 #
 # research: the worktree's .agents/research/*.md and .agents/plans/*-spec.md are filed into the private repo
 # plugly-research (research-salvage.sh: secret scan, signed commit, push to main) and the RESULT line carries
-# research=none|filed|skipped|unavailable|blocked|failed. A hit of the secret scan (blocked) or a failed push
-# (failed) is a FAILED result: do not remove the worktree. Set CM_NO_RESEARCH_SALVAGE=<reason> to skip it
-# (research=skipped; pass it over ssh like CM_WORKTREE_BASE). Streamed over `bash -s` there is no sibling
-# file, so stream the helpers in front (without them the line says research=unavailable and nothing is filed):
-#   cat scripts/secret-shape.sh scripts/research-salvage.sh scripts/salv3.sh | ssh <host> '... bash -s -- <name>...'
+# research=none|filed|skipped|blocked|failed|unavailable. blocked (a secret-shaped file), failed (a failed push) and
+# unavailable (research files exist but the helper is not loaded) are FAILED results: do not remove the worktree.
+# Set CM_NO_RESEARCH_SALVAGE=<reason> to skip it (research=skipped; pass it over ssh like CM_WORKTREE_BASE).
+# Streamed over `bash -s` there is no sibling file, so stream the helpers in front:
+#   cat scripts/secret-shape.sh scripts/research-salvage.sh scripts/salv3.sh | ssh <host> 'CM_WORKTREE_BASE=<dir> bash -s -- <name>...'
 # followups: the open follow-ups of the worktree's ledger worker and its children (scripts/followups.sh
 # for-worktree, next to this script, reading the ledger of $CM_HOME) are written to followups.tsv in the
 # salvage dir and printed as one `FOLLOWUP <w> <id> owner=<o> <text>` line each, so nothing that must
@@ -131,7 +133,10 @@ for w in "$@"; do
       # shellcheck source=/dev/null
       . "$HERE/secret-shape.sh" && . "$HERE/research-salvage.sh"
     fi
-    if declare -F research_salvage >/dev/null; then
+    if ! declare -F research_salvage >/dev/null; then
+      # no helper: harmless only when there is nothing to file
+      if ls "$d"/.agents/research/*.md "$d"/.agents/plans/*-spec.md >/dev/null 2>&1; then rs="unavailable"; bad="$bad research-unavailable"; else rs="none"; fi
+    else
       rs_rc=0; rs_out="$(research_salvage --apply "$d" 2>&1)" || rs_rc=$?
       rs_line="$(printf '%s\n' "$rs_out" | grep '^RESEARCH ' | tail -n 1)"
       case "$rs_rc:$rs_out" in
