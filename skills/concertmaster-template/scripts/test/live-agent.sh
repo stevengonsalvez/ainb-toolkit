@@ -295,6 +295,15 @@ penv 301 'PLUGLY_TERMINAL_HANDLE=\0PLUGLY_TERMINAL_HANDLE=term_late\0HOME=/h\0'
 check "plugly (dup2): an empty first PLUGLY_TERMINAL_HANDLE counts, later one ignored: empty handle" '[ -z "$(handle_row)" ]'
 penv 301 'HOME=/h\0'
 check "plugly: unset PLUGLY_TERMINAL_HANDLE: empty handle, one row" '[ -z "$(handle_row)" ] && [ "$(CM_PROC_ROOT="$P" "$LA" "$WT" | wc -l)" = 1 ]'
+# conflicting PLUGLY_TERMINAL_HANDLE + legacy ORCA_TERMINAL_HANDLE (D-orca-compat): reject, never trust inherited handle
+penv 301 'ORCA_TERMINAL_HANDLE=term_old\0PLUGLY_TERMINAL_HANDLE=term_inherited\0'   # legacy Orca compat (D-orca-compat)
+check "plugly (conflict): both PLUGLY and ORCA handles differing -> empty handle" '[ -z "$(handle_row)" ]'   # legacy Orca compat (D-orca-compat)
+penv 301 'PLUGLY_TERMINAL_HANDLE=term_inherited\0ORCA_TERMINAL_HANDLE=term_old\0'   # legacy Orca compat (D-orca-compat)
+check "plugly (conflict rev): PLUGLY first then ORCA differing -> empty handle" '[ -z "$(handle_row)" ]'   # legacy Orca compat (D-orca-compat)
+penv 301 'ORCA_TERMINAL_HANDLE=term_old\0'   # legacy Orca compat (D-orca-compat)
+check "plugly (legacy alone): ORCA handle alone -> empty handle" '[ -z "$(handle_row)" ]'   # legacy Orca compat (D-orca-compat)
+penv 301 'PLUGLY_TERMINAL_HANDLE=term_same\0ORCA_TERMINAL_HANDLE=term_same\0'   # legacy Orca compat (D-orca-compat)
+check "plugly (same): PLUGLY and ORCA handles identical -> that handle" '[ "$(handle_row)" = term_same ]'   # legacy Orca compat (D-orca-compat)
 # the rule lives in lib.sh cm_environ_handle; live-agent.sh carries a byte for byte copy (it is streamed to a remote bash with no lib.sh)
 fn_text() { awk '/^cm_environ_handle\(\) \{$/ { f = 1 } f { print } f && /^\}$/ { exit }' "$1"; }
 check "cm_environ_handle: the live-agent.sh copy is byte for byte the lib.sh one" '[ -n "$(fn_text "$SCRIPTS/lib.sh")" ] && [ "$(fn_text "$SCRIPTS/lib.sh")" = "$(fn_text "$LA")" ]'

@@ -53,7 +53,13 @@ hhmm='(type == "array" and all(.[]; type == "string" and test("^([01][0-9]|2[0-3
 
 printf 'config: %s\n' "$CFG"
 req "schema is concertmaster.config/v1"        '.schema == "concertmaster.config/v1"'
-req "cli is plugly (or unset)"                 '(.cli // "plugly") == "plugly"'
+if printf '%s' "$JSON" | jq -e '(.cli // "plugly") == "plugly"' >/dev/null 2>&1; then
+  ok "cli is plugly (or unset)"
+elif printf '%s' "$JSON" | jq -e '.cli == "orca"' >/dev/null 2>&1; then   # legacy Orca compat (D-orca-compat)
+  bad "cli is legacy 'orca': migrate to cli: plugly (or remove cli)"   # legacy Orca compat (D-orca-compat)
+else
+  bad "cli is plugly (or unset)"
+fi
 req "project.name"                              ".project.name | $nonempty_str"
 req "project.owner.name"                        ".project.owner.name | $nonempty_str"
 req "project.owner.id"                          ".project.owner.id | $nonempty_str"

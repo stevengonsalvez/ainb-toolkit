@@ -774,7 +774,7 @@ the flags.
 Every session of the fleet must sit in ONE tree in the Plugly sidebar, rooted at the concertmaster's worktree (`cfg.worktrees.self_name`). Nothing may hang on its own except the concertmaster.
 
 1. **Tree shape follows ownership:** `concertmaster -> standing roles/leads/sweepers -> their workers/helpers`. Repo and host do not matter: a `forge-kit` worktree on host X can be a child of a `plugly` worktree on host Y.
-2. **Spawning:** every `plugly worktree create` passes `--parent-worktree active` (from the spawner's own terminal) or `--parent-worktree id:<owner id>`; for a parent on another host add `--parent-environment <env>` (`local` = the CLI's own host). Never `--no-parent`.
+2. **Spawning:** every `plugly worktree create` on the same host passes `--parent-worktree active` (or `--parent-worktree id:<owner id>`); for a remote (paired-environment) spawn NEVER pass `--parent-worktree active` (Plugly rejects it or resolves on the wrong host) — pass the owner's exact worktree id with `--parent-worktree id:<owner id> --parent-environment <env>` (`local` = the CLI's own host). Never `--no-parent`.
 3. **Successors / hand-overs:** the **concertmaster** creates the successor worktree (so it hangs under the concertmaster), never the outgoing lane. Removing a parent orphans its children.
 4. **Adopt, don't leave orphans:** any session with no owner gets one (by branch/name/ledger) and is re-parented: `plugly worktree set --environment <child-env> --worktree id:<child> --parent-worktree id:<parent> --parent-environment <parent-env>`. Metadata only: no restart, close or remove.
 5. **Verify by parsing JSON, never grepping words:** `plugly worktree show --environment <env> --worktree id:<id> --json`: parent = `.result.worktree.parentWorktreeId` (same host) or `.result.worktree.crossStoreLineage.parent.workspaceKey` (cross host). `worktree list` does NOT show cross-host links.
@@ -918,10 +918,16 @@ cat > $CM_HOME/briefs/$ID.md                # filled brief from references/lanes
 #   link="$(scripts/handoff.sh share <file.md>)" || exit 1                    # put the link in the brief
 #   scripts/handoff.sh check $CM_HOME/briefs/$ID.md --target remote || exit 1 # exit 1 lists host-local paths
 # (in an interactive shell read "exit 1" as "stop, send nothing"; a local target skips both lines)
+# Parent flags: local spawn uses --parent-worktree active; remote ($ENV set) NEVER uses active
+# (Plugly rejects it / resolves on the wrong host): resolve the owner's exact worktree id and pass
+# --parent-worktree "id:$PARENT_ID" --parent-environment local:
+PARENT_ID="$($PLUGLY worktree show --worktree current --json | jq -r '.result.worktree.id')" || exit 1
+PARENT_FLAGS=(--parent-worktree "id:$PARENT_ID" --parent-environment local)
+[ -n "$ENV" ] || PARENT_FLAGS=(--parent-worktree active)
 
 $PLUGLY worktree create $ENV --repo name:<cfg.worktrees.plugly_repo> \
-  --name dev-101-calendar-export --parent-worktree active \
-  --parent-environment local --surface terminal --issue "$ISSUE" \
+  --name dev-101-calendar-export "${PARENT_FLAGS[@]}" \
+  --surface terminal --issue "$ISSUE" \
   --agent claude --prompt "$(cat $CM_HOME/briefs/$ID.md)" \
   --comment "cm:spawning issue #101 calendar export" --json
 ```
@@ -936,7 +942,7 @@ $PLUGLY worktree create $ENV --repo name:<cfg.worktrees.plugly_repo> \
   specs, evidence kept after the task) goes to a GitHub issue or Discussion instead. Details:
   `references/lanes.md` § Remote targets.
 - Name: `<lane>-<slug>` (`dev-101-calendar-export`, `ops-reset-account`,
-  `research-cost-model`, `epic-billing-lead`). Always pass `--parent-worktree active` (from the spawner's own terminal) or `--parent-worktree id:<owner id>` (with `--parent-environment <env>` for a parent on another host; `local` = CLI's own host); never `--no-parent`, no `--base-branch`. Successors are created by the concertmaster, never the outgoing lane. Folder workspaces take no parent flags; link them with `plugly reference add`.
+  `research-cost-model`, `epic-billing-lead`). Pass `--parent-worktree active` for a local (same-host) spawn, or `--parent-worktree id:<owner id> --parent-environment <env>` for a remote (paired-environment) spawn (`local` = CLI's own host; NEVER pass `--parent-worktree active` when `--environment` is set, as Plugly rejects it or resolves on the wrong host); never `--no-parent`, no `--base-branch`. Successors are created by the concertmaster, never the outgoing lane. Folder workspaces take no parent flags; link them with `plugly reference add`.
 - Record from the JSON: `worktree.id` (the full `<repoId>::<path>`) and the
   ONE agent handle (a hint only: re-resolve it from `plugly terminal list --json` by worktree
   path before every use, hard rule 14), `result.launch.outcome.handle` (with `--surface terminal`)

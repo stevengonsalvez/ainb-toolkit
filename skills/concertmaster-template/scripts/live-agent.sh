@@ -149,17 +149,21 @@ agent_of() {
   for a in $AGENTS; do [ "$b" = "$a" ] && { printf '%s' "$a"; return; }; done
 }
 
-# cm_environ_handle <environ-file>: sets CM_EH_HANDLE from PLUGLY_TERMINAL_HANDLE (non-empty). A byte for byte
+# cm_environ_handle <environ-file>: sets CM_EH_HANDLE from PLUGLY_TERMINAL_HANDLE (non-empty),
+# rejecting conflicting or legacy ORCA_TERMINAL_HANDLE values. A byte for byte
 # copy of lib.sh cm_environ_handle (the rule is documented there): this script is streamed to a remote bash
 # that has no lib.sh. test/live-agent.sh fails when the two copies differ.
 cm_environ_handle() {
-  local kv hp="" sp=0
+  local kv hp="" ho="" sp=0 so=0
   CM_EH_HANDLE=""
   while IFS= read -r -d '' kv || [ -n "$kv" ]; do
     case "$kv" in
       PLUGLY_TERMINAL_HANDLE=*) if [ "$sp" = 0 ]; then sp=1; hp="${kv#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
+      ORCA_TERMINAL_HANDLE=*)   if [ "$so" = 0 ]; then so=1; ho="${kv#ORCA_TERMINAL_HANDLE=}"; fi ;;   # legacy Orca compat (D-orca-compat)
     esac
   done < "$1"
+  if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then return 1; fi   # legacy Orca compat (D-orca-compat)
+  if [ -z "$hp" ] && [ -n "$ho" ]; then return 1; fi   # legacy Orca compat (D-orca-compat)
   CM_EH_HANDLE="$hp"
   return 0
 }

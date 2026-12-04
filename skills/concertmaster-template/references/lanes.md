@@ -209,7 +209,7 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - Every wait is bounded and polls failure states too. Kill processes and tmux
   sessions by exact name only.
 - Production data: {{production_data_rule}}.
-- If you spawn a worktree, pass --parent-worktree active (never --no-parent; folder workspaces take no parent flags, link them with plugly reference add); successors are created by the concertmaster.
+- If you spawn a worktree, pass --parent-worktree active for a local spawn or --parent-worktree id:<owner-id> --parent-environment local for a remote (paired-environment) spawn (never active on a remote spawn, never --no-parent; folder workspaces take no parent flags, link them with plugly reference add); successors are created by the concertmaster.
 ```
 
 <!-- project-local: brief-footer -->
@@ -268,7 +268,7 @@ checkout and archived worktrees; worktrees outside `worktrees.path_match`, in `w
 under another project.
 
 ### What a lead does
-1. Owns one epic or lane end to end: plan, spawn single-task workers (no ticket, no spawn: the issue first, Ticket link above; always `--parent-worktree active`, never `--no-parent`; successors are created by the concertmaster), review their output, drive
+1. Owns one epic or lane end to end: plan, spawn single-task workers (no ticket, no spawn: the issue first, Ticket link above; pass `--parent-worktree active` locally or `--parent-worktree id:<owner-id> --parent-environment local` remotely, never `active` on a remote spawn, never `--no-parent`; successors are created by the concertmaster), review their output, drive
    each PR to `cm:merge-ready`. pr-sweeper is the only merger; the concertmaster owns prod deploys
    and freezes.
 2. Keeps the plan in its issue (and a bead per PR under its beads epic). Closes a bead only when

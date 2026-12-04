@@ -51,6 +51,8 @@ variant no-self 's/^  self_name: .*/  self_gone: x/'
 doctor "missing worktrees.self_name fails"                      "$ROOT/no-self.yaml" 1 'FAIL worktrees.self_name'
 sed -e 's/^  plugly_repo: acme-app /  orca_repo: acme-app /' "$EXAMPLE" > "$ROOT/legacy-repo.yaml"   # legacy Orca compat (D-orca-compat)
 doctor "only legacy worktrees.orca_repo fails loudly"            "$ROOT/legacy-repo.yaml" 1 'FAIL worktrees.plugly_repo missing: only legacy'   # legacy Orca compat (D-orca-compat)
+sed -e 's/^cli: plugly$/cli: orca/' "$EXAMPLE" > "$ROOT/legacy-cli.yaml"   # legacy Orca compat (D-orca-compat)
+doctor "legacy cli: orca fails loudly with migration hint"      "$ROOT/legacy-cli.yaml" 1 'FAIL cli is legacy'   # legacy Orca compat (D-orca-compat)
 # shellcheck disable=SC2016
 got_repo="$(env CM_CONFIG="$ROOT/legacy-repo.yaml" CM_HOME="$ROOT/home" bash -c '. "$1"; cm_plugly_repo' _ "$HERE/../lib.sh" 2>/dev/null)"
 if [ "$got_repo" = "acme-app" ]; then pass "cm_plugly_repo falls back to legacy repo key"; else fail "cm_plugly_repo fallback" "$got_repo"; fi
