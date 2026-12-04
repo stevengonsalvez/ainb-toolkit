@@ -21,6 +21,13 @@
 # origin/main) into $CM_HOME/salvage/<hostname>/<worktree>-<branch>-<utc>/ (mode 700); every
 # tarball is verified with `tar -tzf`.
 #
+# research: the worktree's .agents/research/*.md and .agents/plans/*-spec.md are filed into the private repo
+# plugly-research (research-salvage.sh: secret scan, signed commit, push to main) and the RESULT line carries
+# research=none|filed|skipped|unavailable|blocked|failed. A hit of the secret scan (blocked) or a failed push
+# (failed) is a FAILED result: do not remove the worktree. Set CM_NO_RESEARCH_SALVAGE=<reason> to skip it
+# (research=skipped; pass it over ssh like CM_WORKTREE_BASE). Streamed over `bash -s` there is no sibling
+# file, so stream the helpers in front (without them the line says research=unavailable and nothing is filed):
+#   cat scripts/secret-shape.sh scripts/research-salvage.sh scripts/salv3.sh | ssh <host> '... bash -s -- <name>...'
 # followups: the open follow-ups of the worktree's ledger worker and its children (scripts/followups.sh
 # for-worktree, next to this script, reading the ledger of $CM_HOME) are written to followups.tsv in the
 # salvage dir and printed as one `FOLLOWUP <w> <id> owner=<o> <text>` line each, so nothing that must
@@ -114,7 +121,29 @@ for w in "$@"; do
       3) fu="untracked" ;;
     esac
   fi
+  # research and specs to plugly-research (see the header); the helper line is printed, never file content
+  rs="unavailable"
+  if [ -n "${CM_NO_RESEARCH_SALVAGE:-}" ]; then
+    rs="skipped"
+  else
+    if ! declare -F research_salvage >/dev/null && [ "$(basename "$0")" = salv3.sh ] \
+       && [ -f "$HERE/research-salvage.sh" ] && [ -f "$HERE/secret-shape.sh" ]; then
+      # shellcheck source=/dev/null
+      . "$HERE/secret-shape.sh" && . "$HERE/research-salvage.sh"
+    fi
+    if declare -F research_salvage >/dev/null; then
+      rs_rc=0; rs_out="$(research_salvage --apply "$d" 2>&1)" || rs_rc=$?
+      rs_line="$(printf '%s\n' "$rs_out" | grep '^RESEARCH ' | tail -n 1)"
+      case "$rs_rc:$rs_out" in
+        0:*" none"|0:*" none"$'\n'*) rs="none" ;;
+        0:*) rs="filed" ;;
+        3:*) rs="blocked"; bad="$bad research-blocked" ;;
+        *) rs="failed"; bad="$bad research-failed" ;;
+      esac
+      [ "$rs" = none ] || printf '%s\n' "$rs_line"
+    fi
+  fi
   if [ -n "$bad" ]; then fail "$w" "$bad (salvage=$out)"; continue; fi
-  echo "RESULT $w branch=$br dirty=$dirty ahead_main=$ahead unpushed_vs_remote=$pushed followups=$fu salvage=$out"
+  echo "RESULT $w branch=$br dirty=$dirty ahead_main=$ahead unpushed_vs_remote=$pushed followups=$fu research=$rs salvage=$out"
 done
 exit "$rc"
