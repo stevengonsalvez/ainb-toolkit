@@ -41,7 +41,7 @@ _ss_value() {
 
 # _ss_phrase <text>: 0 when a phrase shape is present. bash 3.2 safe (no ${x,,}, no empty "${a[@]}").
 _ss_phrase() {
-  printf '%s' "$1" | grep -Eq -- "$_SS_RAW" && return 0
+  grep -Eq -- "$_SS_RAW" <<<"$1" && return 0   # a here-string, not a pipe: under pipefail a match that closes the pipe early reads as no match
   local bt
   while IFS= read -r bt; do   # `Bearer <token>`: a 20+ character token that carries a digit (else it is hyphenated words)
     [ -n "$bt" ] && [[ "${bt##*[[:space:]]}" =~ [0-9] ]] && return 0
@@ -85,11 +85,11 @@ _ss_blank40() {
 # commit id is removed first, for the token shapes only.
 secret_shaped() {
   _ss_phrase "$1" && return 0
-  _ss_blank40 "$1" | grep -Eq "($_SS_PREFIX|$_SS_LONG)"
+  grep -Eq "($_SS_PREFIX|$_SS_LONG)" <<<"$(_ss_blank40 "$1")"
 }
 
 # secret_shaped_prefix <text>: 0 when a phrase shape or a named credential shape is present (no long-run rule).
 secret_shaped_prefix() {
   _ss_phrase "$1" && return 0
-  _ss_blank40 "$1" | grep -Eq "($_SS_PREFIX)"
+  grep -Eq "($_SS_PREFIX)" <<<"$(_ss_blank40 "$1")"
 }
