@@ -1,0 +1,5 @@
+version: 2
+secret:
+  ignored-matches:
+    - name: synthetic password phrase, the secret scanner's own test input in skills/concertmaster-template/scripts/test/research-salvage.sh
+      match: ec31db0292ab3d65595c7f8309badffc1e4af330a98065956a98c50724c6aaef
