@@ -178,7 +178,7 @@ echo "research/*_ignall*" >> "$CM_RESEARCH_CLONE/.git/info/exclude"
 IA="$ROOT/ignalllane"; mklane "$IA"; printf '# Ignall\n\nx\n' > "$IA/.agents/research/ignall.md"
 C5="$(origin_count)"
 OUT="$(research_salvage --apply "$IA" 2>&1)"; RC=$?
-check "note ignored by the clone's rules: FAILED, nothing pushed" "$RC:$(printf '%s' "$OUT" | grep -c 'did not stage'):$(( $(origin_count) - C5 ))" "1:1:0"
+check "note ignored by the clone's rules: FAILED, nothing pushed" "$RC:$(printf '%s' "$OUT" | grep -c 'git add failed'):$(( $(origin_count) - C5 ))" "1:1:0"
 sed -i '/ignall/d' "$CM_RESEARCH_CLONE/.git/info/exclude"; rm -f "$CM_RESEARCH_CLONE"/research/*_ignall*
 git -C "$CM_RESEARCH_CLONE" status --porcelain | grep -q . && git -C "$CM_RESEARCH_CLONE" reset -q --hard HEAD
 # an unreadable source dir is a failure, not "none"
@@ -216,8 +216,22 @@ git -C "$CM_RESEARCH_CLONE" config remote.origin.fetch '+refs/heads/*:refs/remot
 ( cd "$ROOT/seed" && git pull -q origin main && printf 'research/*.md text eol=lf\n' > .gitattributes && git add .gitattributes && git -c commit.gpgsign=false commit -q -m attrs && git push -q origin main )
 CR="$ROOT/crlane"; mklane "$CR"; printf '# Crlf\r\n\r\nline\r\n' > "$CR/.agents/research/crlf.md"
 OUT="$(research_salvage --apply "$CR" 2>&1)"; RC=$?
-check "bytes rewritten by .gitattributes: FAILED" "$RC:$(printf '%s' "$OUT" | grep -c 'differs from the staged note')" "1:1"
+C6="$(origin_count)"
+check "bytes rewritten by .gitattributes: FAILED before anything is committed" "$RC:$(printf '%s' "$OUT" | grep -c 'did not stage as the staged note'):$(( $(origin_count) - C6 ))" "1:1:0"
 ( cd "$ROOT/seed" && git pull -q origin main && git rm -q .gitattributes && git -c commit.gpgsign=false commit -q -m noattrs && git push -q origin main )
+# a missing blob never matches an EMPTY note (the streamed form runs without pipefail)
+: > "$ROOT/empty.md"
+check "blob compare: a missing blob does not match an empty file" "$(bash -c '. "$1/secret-shape.sh"; . "$1/research-salvage.sh"; _rs_blob_same "$2" origin/main:research/no-such-note.md "$3"; echo $?' x "$SD" "$CM_RESEARCH_CLONE" "$ROOT/empty.md")" "1"
+# hidden untracked files in the clone: still seen, and never staged along
+git -C "$CM_RESEARCH_CLONE" config status.showUntrackedFiles no
+printf 'draft\n' > "$CM_RESEARCH_CLONE/research/draft.md"
+OUT="$(research_salvage --apply "$SL" 2>&1)"; RC=$?
+check "untracked file in the clone (status hides it): refused" "$RC:$(printf '%s' "$OUT" | grep -c 'uncommitted changes')" "1:1"
+rm -f "$CM_RESEARCH_CLONE/research/draft.md"; git -C "$CM_RESEARCH_CLONE" config --unset status.showUntrackedFiles
+# a credential in the repo url is never printed
+OUT="$(research_salvage --apply --repo 'https://user:hunter2pw@example.invalid/r.git' --clone "$ROOT/cred-clone" "$SL" 2>&1)"; RC=$?
+check "failing clone: url (credential) not printed" "$RC:$(printf '%s' "$OUT" | grep -c 'hunter2pw')" "1:0"
+
 # a very long file name still gives a whole link target
 LG="$ROOT/longlane"; mklane "$LG"; LONGSLUG="$(printf 'abcdefghi-%.0s' $(seq 1 20))"; printf '# Long\n\nx\n' > "$LG/.agents/research/${LONGSLUG}.md"
 research_salvage --apply "$LG" >/dev/null 2>&1
@@ -231,7 +245,7 @@ check "-10 copy: identical content skipped" "$(research_salvage --apply "$T" | g
 
 # a lock left by a dead process on this host is taken over; the lock is gone afterwards
 ( sleep 0 & echo $! > "$ROOT/deadpid"; wait )
-mkdir "$CM_RESEARCH_CLONE.lock"; printf '%s %s\n' "$(cat "$ROOT/deadpid")" "$(hostname)" > "$CM_RESEARCH_CLONE.lock/owner"
+mkdir "$CM_RESEARCH_CLONE.lock"; printf '%s %s exact\n' "$(cat "$ROOT/deadpid")" "$(hostname)" > "$CM_RESEARCH_CLONE.lock/owner"
 U="$ROOT/locklane"; mklane "$U"; printf '# Lock test\n\nx\n' > "$U/.agents/research/lock.md"
 OUT="$(research_salvage --apply "$U" 2>&1)"; RC=$?
 check "stale lock: taken over" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1')" "0:1"

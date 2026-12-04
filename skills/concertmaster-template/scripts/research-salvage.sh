@@ -87,7 +87,7 @@ _rs_secret_text() {
 # _rs_unlock <lock>: remove the lock only while it is still ours (owner = this run's pid and host), so a successor's lock
 # is never deleted by a late cleanup
 _rs_unlock() {
-  local o h; o="$(cat -- "$1/owner" 2>/dev/null)"; h="$(hostname 2>/dev/null || echo host)"
+  local o h; o="$(cat -- "$1/owner" 2>/dev/null | awk '{ print $1 " " $2 }')"; h="$(hostname 2>/dev/null || echo host)"
   { [ "$o" = "$$ $h" ] || [ "$o" = "${BASHPID:-$$} $h" ]; } && rm -rf -- "${1:?}"
   return 0
 }
@@ -117,6 +117,16 @@ _rs_ours_ahead() {
     git -C "$1" log -1 --format=%s "$c" | grep -q '^docs(research): salvage ' || return 1
   done
   return 0
+}
+
+# _rs_blob_same <clone> <rev:path | :path> <file>: 0 only when the blob exists, reads cleanly and equals the file byte for byte.
+# Both pipe stages are read from PIPESTATUS (the streamed teardown form has no pipefail), so a missing blob never matches an empty file.
+_rs_blob_same() {
+  local rc
+  git -C "$1" cat-file -e "$2" 2>/dev/null || return 1
+  git -C "$1" show "$2" 2>/dev/null | cmp -s -- - "$3"
+  rc=("${PIPESTATUS[@]}")
+  [ "${rc[0]}" -eq 0 ] && [ "${rc[1]}" -eq 0 ]
 }
 
 # _rs_fetch <clone>: refresh origin/main whatever the clone's own fetch mapping says
@@ -191,7 +201,8 @@ _rs_main() {
   until mkdir -- "$lock" 2>/dev/null; do
     # a lock whose owner (pid and host written below) is a dead process on this host is stale: take it over
     own="$(cat -- "$lock/owner" 2>/dev/null || true)"
-    if [ -n "$own" ] && [ "${own#* }" = "$host" ] && ! kill -0 "${own%% *}" 2>/dev/null; then
+    # only an owner marked "exact" can be judged dead: the bash 3.2 owner is the outer shell, which can die while its worker lives
+    if [ -n "$own" ] && [ "${own##* }" = exact ] && [ "$(printf '%s' "$own" | awk '{ print $2 }')" = "$host" ] && ! kill -0 "${own%% *}" 2>/dev/null; then
       # one taker at a time, and the owner is read AGAIN under the taker lock: a lock another run made fresh meanwhile is left alone
       if mkdir -- "$lock.takeover" 2>/dev/null; then
         [ "$(cat -- "$lock/owner" 2>/dev/null)" != "$own" ] || rm -rf -- "${lock:?}"
@@ -212,21 +223,24 @@ _rs_main() {
 # _rs_locked <wt> <repo> <clone> <stage> <branch> <staged-files...>: the clone work, run in a subshell by the caller, which holds the
 # lock; the trap here frees the lock when that subshell is killed. Prints the RESEARCH line.
 _rs_locked() {
-  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags issue sha pushed=0 want=() wsrc=() i=0
+  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags issue sha pushed=0 want=() wsrc=() newp=() i=0 st
   shift 5
   _RS_LOCK="$clone.lock"
   trap '_rs_unlock "$_RS_LOCK"' EXIT
   trap '_rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
+  export GIT_NO_REPLACE_OBJECTS=1   # verification reads real objects, never a replacement ref
   export GIT_TERMINAL_PROMPT=0   # a credential prompt must fail, not hang a teardown
   # the owner is this subshell's own pid (bash 4+): killing only the outer shell leaves a live owner, not a stealable lock
-  printf '%s %s\n' "${BASHPID:-$$}" "$(hostname 2>/dev/null || echo host)" > "$clone.lock/owner"
+  # a third word "exact" says the pid is this working subshell's own (bash 4+); without it a takeover is never automatic
+  printf '%s %s%s\n' "${BASHPID:-$$}" "$(hostname 2>/dev/null || echo host)" "${BASHPID:+ exact}" > "$clone.lock/owner"
   if [ ! -d "$clone/.git" ]; then
-    git clone -q -- "$repo" "$clone" >/dev/null 2>&1 || { _rs_fail "cannot clone $repo"; return 1; }
+    git clone -q -- "$repo" "$clone" >/dev/null 2>&1 || { _rs_fail "cannot clone the archive repo (url not shown: it may carry a credential)"; return 1; }
   fi
   [ "$(git -C "$clone" remote get-url --all origin 2>/dev/null)" = "$repo" ] && [ "$(git -C "$clone" remote get-url --push --all origin 2>/dev/null)" = "$repo" ] \
-    || { _rs_fail "$clone is not a clone of $repo (its origin differs): use a dedicated clone"; return 1; }
+    || { _rs_fail "$clone is not a clone of the configured archive repo (its fetch or push url differs): use a dedicated clone"; return 1; }
   git -C "$clone" config core.autocrlf false   # filed bytes are the staged bytes, whatever the host's git config says
-  [ -z "$(git -C "$clone" status --porcelain 2>/dev/null)" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }
+  st="$(git -C "$clone" status --porcelain --untracked-files=all 2>/dev/null)" || { _rs_fail "cannot read the status of $clone"; return 1; }
+  [ -z "$st" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }
   _rs_fetch "$clone" || { _rs_fail "cannot fetch origin main"; return 1; }
   git -C "$clone" checkout -q main >/dev/null 2>&1 || git -C "$clone" checkout -q -b main origin/main >/dev/null 2>&1 \
     || { _rs_fail "cannot check out main in $clone"; return 1; }
@@ -246,14 +260,14 @@ _rs_locked() {
     for cand in "$clone/$dir"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_"$slug".md "$clone/$dir"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_"$slug"-[0-9]*.md; do
       [ -f "$cand" ] || continue
       # compared with what HEAD holds, not with a file on disk: an ignored or unstaged copy proves nothing was filed
-      git -C "$clone" show "HEAD:${cand#"$clone"/}" 2>/dev/null | cmp -s -- - "$f" && { same="$cand"; break; }
+      _rs_blob_same "$clone" "HEAD:${cand#"$clone"/}" "$f" && { same="$cand"; break; }
     done
     if [ -n "$same" ]; then n_skip=$((n_skip + 1)); want+=("${same#"$clone"/}"); wsrc+=("$f"); continue; fi
     date="$(_rs_date "$wt" "$rel")"
     dest="$clone/$dir/${date}_$slug.md"; k=2
     while [ -e "$dest" ]; do dest="$clone/$dir/${date}_$slug-$k.md"; k=$((k + 1)); done
     cp -- "$f" "$dest" || { _rs_reset "$clone"; _rs_fail "cannot copy $rel"; return 1; }
-    want+=("${dest#"$clone"/}"); wsrc+=("$f")
+    want+=("${dest#"$clone"/}"); wsrc+=("$f"); newp+=("${dest#"$clone"/}")
     title="$(_rs_title "$f")"; [ -n "$title" ] || title="$(_rs_front "$f" title)"; [ -n "$title" ] || title="$slug"
     issue="$(_rs_front "$f" source)"; [ -n "$issue" ] || issue="$(_rs_front "$f" issue)"
     src="branch $branch${issue:+ ($issue)}"
@@ -267,12 +281,16 @@ _rs_locked() {
     RS_ROWS="$rows" awk 'BEGIN { done = 0 } { print } !done && /^\|[-| ]+\|[[:space:]]*$/ { print ENVIRON["RS_ROWS"]; done = 1 }
       END { if (!done) exit 3 }' "$clone/INDEX.md" > "$clone/INDEX.md.new" && mv -- "$clone/INDEX.md.new" "$clone/INDEX.md" \
       || { rm -f -- "$clone/INDEX.md.new"; _rs_reset "$clone"; _rs_fail "INDEX.md has no table to add rows to"; return 1; }
-    local addp=(INDEX.md); for c in research specs; do [ ! -d "$clone/$c" ] || addp+=("$c"); done
-    git -C "$clone" add -A -- "${addp[@]}" || { _rs_reset "$clone"; _rs_fail "git add failed"; return 1; }
+    # stage exactly the scanned notes and the INDEX, nothing else that happens to sit in the clone
+    git -C "$clone" add -- INDEX.md "${newp[@]}" || { _rs_reset "$clone"; _rs_fail "git add failed"; return 1; }
     # every new note must be in the index: an ignore rule can leave the INDEX update staged alone
+    # and the staged blob must be the staged bytes: an attributes rule that rewrites them fails BEFORE anything is committed
+    i=0
     for c in "${want[@]}"; do
-      git -C "$clone" cat-file -e ":$c" 2>/dev/null || { _rs_reset "$clone"; _rs_fail "$c did not stage (ignored by the clone's rules?)"; return 1; }
+      _rs_blob_same "$clone" ":$c" "${wsrc[$i]}" || { _rs_reset "$clone"; _rs_fail "$c did not stage as the staged note (ignored by the clone's rules, or its bytes differ)"; return 1; }
+      i=$((i + 1))
     done
+    i=0
     if ! git -C "$clone" commit -q -S -m "docs(research): salvage $n_new file(s) from lane $branch" >/dev/null 2>&1; then
       _rs_reset "$clone"
       _rs_fail "signed commit failed (no unsigned fallback; is the signing key available on this host?)"; return 1
@@ -290,7 +308,7 @@ _rs_locked() {
   _rs_fetch "$clone" || { _rs_fail "cannot re-read origin main to verify the push"; return 1; }
   # origin/main must hold the very bytes that were staged (an attributes rule could have rewritten line endings)
   for c in ${want[@]+"${want[@]}"}; do
-    git -C "$clone" show "origin/main:$c" 2>/dev/null | cmp -s -- - "${wsrc[$i]}" || { _rs_fail "$c on origin/main is missing or differs from the staged note"; return 1; }
+    _rs_blob_same "$clone" "origin/main:$c" "${wsrc[$i]}" || { _rs_fail "$c on origin/main is missing or differs from the staged note"; return 1; }
     i=$((i + 1))
   done
   sha=none
