@@ -151,21 +151,43 @@ _rs_blob_same() {
 # and the cells BEFORE they were turned into file names and rows; this one reads what actually leaves the host, and it also
 # covers an unpushed commit left behind by an earlier run. Any failed read is a hit.
 _rs_out_scan() {
-  local names diff msgs
-  names="$(git -C "$1" diff --name-only origin/main HEAD 2>/dev/null)" || return 1
-  diff="$(git -C "$1" diff --no-color -U0 origin/main HEAD 2>/dev/null)" || return 1
-  msgs="$(git -C "$1" log --format=%B origin/main..HEAD 2>/dev/null)" || return 1
-  ! _rs_out_hit "$names" && ! _rs_out_hit "$diff" && ! _rs_out_hit "$msgs"
+  local names patches
+  names="$(git -C "$1" diff --name-only --no-ext-diff origin/main HEAD 2>/dev/null)" || return 2
+  # every commit's own patch and message (not the net diff: a row one commit adds and a later one removes is still pushed), as
+  # text even where git calls the file binary
+  patches="$(git -C "$1" log -m -p -U0 --text --no-color --no-ext-diff --no-textconv --format=%B origin/main..HEAD 2>/dev/null)" || return 2
+  # the date prefix this script adds to a name (2026-12-04_) is cut off first: it is not part of the note's own name, and
+  # it would push a 29 to 39 character mixed-case name over the 40 character long-run rule that the dry run never applied
+  names="$(printf '%s' "$names" | sed -E 's/[0-9]{4}-[0-9]{2}-[0-9]{2}_/ /g')" || return 2
+  patches="$(printf '%s' "$patches" | sed -E 's/[0-9]{4}-[0-9]{2}-[0-9]{2}_/ /g')" || return 2
+  _rs_secret_text "$names" && return 1
+  _rs_secret_text "$patches" && return 1
+  _rs_rows_hit "$patches" && return 1
+  return 0
 }
 
-# _rs_out_hit <text>: the credential predicate on the text as it is, and again with the markdown glue ( [ ] ( ) | \ ) read as
-# spaces: an INDEX row writes a title as `[Password: x](...)`, and the glue sticks to the words the phrase rules look at.
-_rs_out_hit() {
-  local u
-  _rs_secret_text "$1" && return 0
-  u="$(printf '%s' "$1" | sed 's/[][()|\\]/ /g')" || return 0
-  _rs_secret_text "$u"
+# _rs_rows_hit <patch text>: 0 when any added INDEX row holds a credential shape in one of its cells. Each cell is read on its
+# own, with the link target (research/<name>.md, scanned as a file name already) cut off and the markdown glue ( [ ] ( ) | \ )
+# read as spaces: the glue sticks to the words the phrase rules look at, and a link target must not become the "value" that
+# follows a heading such as `Password:`. Split with parameter expansion only (no here-string, no temp file).
+_rs_rows_hit() {
+  local rest="$1" line cells cell u
+  while [ -n "$rest" ]; do
+    case "$rest" in *$'\n'*) line="${rest%%$'\n'*}"; rest="${rest#*$'\n'}" ;; *) line="$rest"; rest="" ;; esac
+    case "$line" in '+| '*) ;; *) continue ;; esac
+    cells="${line#+| }"
+    while [ -n "$cells" ]; do
+      case "$cells" in *' | '*) cell="${cells%%' | '*}"; cells="${cells#*' | '}" ;; *) cell="$cells"; cells="" ;; esac
+      u="$(printf '%s' "$cell" | sed 's/([a-z]*\/[^)]*)//g; s/[][()|\\]/ /g')" || return 0
+      ! _rs_secret_text "$u" || return 0
+    done
+  done
+  return 1
 }
+
+# _rs_url_bad <url>: 0 when a url carries a credential: userinfo (http(s) with any, or user:password@ in any scheme; ssh://git@host
+# carries no secret) or a query string or fragment
+_rs_url_bad() { case "$1" in http://*@*|https://*@*|*://*:*@*|*\?*|*\#*) return 0 ;; esac; return 1; }
 
 # _rs_fetch <clone>: refresh origin/main whatever the clone's own fetch mapping says
 _rs_fetch() { git -C "$1" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1; }
@@ -188,7 +210,7 @@ research_salvage() {
 }
 
 _rs_main() {
-  local stage="$1" apply=0 repo="${CM_RESEARCH_REPO:-https://github.com/stevengonsalvez/plugly-research.git}" clone="" wt
+  local stage="$1" apply=0 repo="${CM_RESEARCH_REPO:-https://github.com/stevengonsalvez/plugly-research.git}" clone="" wt eff
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -208,7 +230,7 @@ _rs_main() {
     || { _rs_fail "secret-shape.sh is not loaded: no copy without the secret scan"; return 1; }
   # a credential in the url would sit in process arguments (ssh command line, git clone): refuse it, never print it
   # (http(s) with any userinfo, or user:password@ in any scheme; ssh://git@host carries no secret and is fine)
-  case "$repo" in http://*@*|https://*@*|*://*:*@*|*\?*|*\#*) _rs_fail "the archive repo url carries a credential (userinfo or a query string): use ssh or a git credential helper instead"; return 1 ;; esac
+  if _rs_url_bad "$repo"; then _rs_fail "the archive repo url carries a credential (userinfo or a query string): use ssh or a git credential helper instead"; return 1; fi
   local cmh="${CM_HOME:-$HOME/.concertmaster}"
   [ -n "$clone" ] || clone="${CM_RESEARCH_CLONE:-$cmh/plugly-research}"
 
@@ -256,6 +278,9 @@ _rs_main() {
   fi
   # a token-shaped url (a vendor prefix in the path, say) would ride in git's argument list: refuse it as well, never print it
   if _rs_secret_text "$repo"; then _rs_fail "the archive repo url carries a credential: use ssh or a git credential helper instead"; return 1; fi
+  # the url as git will really use it, after the host's url.<base>.insteadOf rules (no network): checked BEFORE a clone or fetch
+  eff="$(git ls-remote --get-url "$repo" 2>/dev/null)"
+  if [ -z "$eff" ] || _rs_url_bad "$eff"; then _rs_fail "the archive repo url, after the host's url rewrite rules, carries a credential or cannot be resolved: use ssh or a git credential helper instead"; return 1; fi
   if [ "$apply" -eq 0 ]; then printf 'RESEARCH %s would-copy=%s (scan clean)\n' "$_RS_WT" "${#files[@]}"; return 0; fi
 
   # ---- clone, fast-forwarded; a lock keeps two teardowns off one clone ----
@@ -349,9 +374,12 @@ _rs_attempt() {
   if [ "$(git -C "$clone" rev-list --count origin/main..HEAD 2>/dev/null || echo 1)" != 0 ]; then
     # what leaves the host is scanned as written; a failing commit is this script's own (checked above) and is dropped, so it
     # cannot block every later run. The worktree keeps its notes.
-    if ! _rs_out_scan "$clone"; then
+    _rs_out_scan "$clone"; osr=$?
+    if [ "$osr" -eq 1 ]; then
       git -C "$clone" reset -q --hard origin/main >/dev/null 2>&1
-      _rs_fail "what would be pushed (a file name, an INDEX row, a note or a commit message) looks like a credential or cannot be read: nothing was pushed and the unpushed commit was dropped; fix the notes and re-run"; return 1
+      _rs_fail "what would be pushed (a file name, an INDEX row, a note or a commit message) looks like a credential: nothing was pushed and the unpushed commit was dropped; fix the notes and re-run"; return 1
+    elif [ "$osr" -ne 0 ]; then
+      _rs_fail "cannot read what would be pushed from $clone: nothing was pushed (the commit is kept, a re-run tries again)"; return 1
     fi
     if ! git -C "$clone" push -q origin HEAD:main >/dev/null 2>&1; then
       before="$(git -C "$clone" rev-parse origin/main 2>/dev/null)"
@@ -368,7 +396,7 @@ _rs_attempt() {
 # _rs_locked <wt> <repo> <clone> <stage> <branch> <staged-files...>: the clone work, run in a subshell by the caller, which holds the
 # lock; the trap here frees the lock when that subshell is killed. Prints the RESEARCH line.
 _rs_locked() {
-  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags sha pushed=0 want=() wsrc=() newp=() i=0 st rows="" before pu
+  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags sha pushed=0 want=() wsrc=() newp=() i=0 st rows="" before pu osr
   shift 5
   _RS_LOCK="$clone.lock"
   trap '_rs_unlock "$_RS_LOCK"' EXIT
@@ -391,7 +419,7 @@ _rs_locked() {
   pu="$(git -C "$clone" remote get-url --push origin 2>/dev/null)"
   [ -n "$pu" ] && [ "$pu" = "$(git -C "$clone" remote get-url origin 2>/dev/null)" ] \
     || { _rs_fail "a pushInsteadOf rule (or an unreadable remote) would send the push elsewhere than the archive repo: remove the rule, or skip the filing on purpose"; return 1; }
-  case "$pu" in http://*@*|https://*@*|*://*:*@*) _rs_fail "the effective push url (after url rewrite rules) carries a credential: use ssh or a git credential helper instead"; return 1 ;; esac
+  if _rs_url_bad "$pu"; then _rs_fail "the effective push url (after url rewrite rules) carries a credential: use ssh or a git credential helper instead"; return 1; fi
   git -C "$clone" config core.autocrlf false   # filed bytes are the staged bytes, whatever the host's git config says
   st="$(git -C "$clone" status --porcelain --untracked-files=all 2>/dev/null)" || { _rs_fail "cannot read the status of $clone"; return 1; }
   [ -z "$st" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }

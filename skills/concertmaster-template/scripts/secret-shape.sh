@@ -55,7 +55,7 @@ _ss_grep() {
 _ss_phrase() {
   _ss_grep "$_SS_RAW" "$1" && return 0
   local bt bts rc cr lc rest noglob=0
-  bts="$(printf '%s' "$1" | grep -Eo -- "$_SS_BEARER")"; rc=$?
+  bts="$(printf '%s' "$1" | grep -Eao -- "$_SS_BEARER")"; rc=$?
   [ "$rc" -le 1 ] || return 0   # a grep error is a hit, never "no Bearer"
   # No here-string, here-document or read from here on: each needs a temp file, and a failed redirection skips the command
   # silently, which would read as "no match". Splitting is done with parameter expansion only.
