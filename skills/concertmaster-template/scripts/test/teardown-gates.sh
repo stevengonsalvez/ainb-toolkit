@@ -1308,6 +1308,7 @@ out="$(env "${RSENV[@]}" STUB_PATH="$W23" STUB_ORCA_NONE=1 "$TD" local "$W23" --
 if [ "$rc" = 4 ] && grep -q 'APPLY FAILED at: research salvage (nothing removed)' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS failed push: teardown stops, rc=4"; else FAIL=$((FAIL + 1)); echo "FAIL failed push rc=$rc: $out"; fi
 exists "failed push: worktree kept" "$W23/.agents/research/lane-note.md" yes
 rm -f "$RB/hooks/pre-receive"
+run "--no-research-salvage does not swallow the next flag"  2 'needs a reason' "$W23" --no-research-salvage --apply
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

@@ -268,6 +268,7 @@ while [ $# -gt 0 ]; do
       BEADS_OK_RAW="$2"; shift ;;
     --no-research-salvage)
       [ $# -ge 2 ] || { cm_warn "--no-research-salvage needs a reason"; usage; }
+      case "$2" in ''|-*) cm_warn "--no-research-salvage needs a reason"; usage ;; esac
       NO_RESEARCH_RAW="$2"; shift ;;
     --retire-check) RETIRE_CHECK=1 ;;
     --owner)
@@ -303,6 +304,7 @@ NO_RESEARCH_REASON="$(printf '%s' "$NO_RESEARCH_RAW" | tr -cd 'A-Za-z0-9 ._:,()/
 if [ -n "$NO_RESEARCH_RAW" ] && [ -z "$(printf '%s' "$NO_RESEARCH_REASON" | tr -d ' ')" ]; then
   cm_warn "--no-research-salvage needs a reason with letters or digits"; usage
 fi
+[ -z "$NO_RESEARCH_REASON" ] || [ "$SALVAGE" -eq 1 ] || cm_warn "--no-research-salvage has no effect without --salvage"
 # The reason is logged and printed: printable subset only, bounded.
 BEADS_OK_REASON="$(printf '%s' "$BEADS_OK_RAW" | tr -cd 'A-Za-z0-9 ._:,()/=#@-' | cut -c 1-200)"
 if [ -n "$BEADS_OK_RAW" ] && [ -z "$(printf '%s' "$BEADS_OK_REASON" | tr -d ' ')" ]; then
