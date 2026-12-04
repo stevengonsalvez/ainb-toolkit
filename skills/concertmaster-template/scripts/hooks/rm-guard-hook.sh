@@ -166,9 +166,11 @@ bad=""; rawwt=""; rm_n=0; heavy_n=0; over=""
 # command starts after -c and a quote, or after ; & | or ( ; ssh, where everything after the host is the remote command.
 # A few wrappers may sit in front of plugly (env, sudo, exec, nohup, time, timeout N, VAR=x), and plugly global flags
 # may take a value (plugly --environment host-a worktree rm).
-# The CLI is plugly, plugly-dev, plugly-ide, or the basename of $PLUGLY_CLI_COMMAND.
+# The CLI is plugly, plugly-dev, plugly-ide, or the basename of $PLUGLY_CLI_COMMAND (legacy: $ORCA_CLI_COMMAND).
 plugly_base="${PLUGLY_CLI_COMMAND:-}"; plugly_base="${plugly_base##*/}"
 case "$plugly_base" in *[!A-Za-z0-9._-]*) plugly_base="" ;; esac
+orca_base="${ORCA_CLI_COMMAND:-}"; orca_base="${orca_base##*/}"   # legacy Orca compat (D-orca-compat)
+case "$orca_base" in *[!A-Za-z0-9._-]*) orca_base="" ;; esac
 is_plugly_bin() {
   local b="${1##*/}"; b="${b#\\}"
   case "$1" in '$'*|'`'*) return 0 ;; esac
@@ -176,7 +178,7 @@ is_plugly_bin() {
     plugly|plugly-dev|plugly-ide|cm_cli) return 0 ;;
     orca|orca-ide|orca-dev|cm_orca) return 0 ;;   # legacy Orca compat (D-orca-compat)
   esac
-  [ -n "$plugly_base" ] && [ "$b" = "$plugly_base" ]
+  { [ -n "$plugly_base" ] && [ "$b" = "$plugly_base" ]; } || { [ -n "$orca_base" ] && [ "$b" = "$orca_base" ]; }
 }
 # $1 = text; true when it starts (after wrappers) with <plugly> [flags] worktree rm|remove|delete
 starts_wt_rm() {
