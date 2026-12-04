@@ -251,6 +251,36 @@ check "tab inside a password-like heading: the row keeps the words apart, never 
 printf '# Title with a\ttab and bell\a only\n\nx\n' > "$TB/.agents/research/tab.md"
 research_salvage --apply "$TB" >/dev/null 2>&1
 check "control characters in a title become spaces in the INDEX row" "$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -c 'Title with a tab and bell  only')" "1"
+# what is pushed is scanned as written. A file name turned into a credential shape by the slug conversion ('+' becomes '-')
+GN="$ROOT/genname"; mklane "$GN"; printf '# Plain\n\nx\n' > "$GN/.agents/research/glpat+Example123.md"
+C12="$(origin_count)"
+OUT="$(research_salvage --apply "$GN" 2>&1)"; RC=$?
+check "generated file name turns into a credential shape: refused, nothing pushed" "$RC:$(( $(origin_count) - C12 )):$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD):$(printf '%s' "$OUT" | grep -c 'FAILED what would be pushed')" "1:0:0:1"
+check "generated file name: the dropped commit leaves the clone clean" "$(git -C "$CM_RESEARCH_CLONE" status --porcelain | wc -l | tr -d ' ')" "0"
+rm -f "$GN/.agents/research/glpat+Example123.md"
+# a cell extraction that fails at scan time and works at filing time cannot publish an unscanned row
+TG="$ROOT/taglane"; mklane "$TG"; printf -- '---\ntags: [gh][p_Example123]\n---\n\n# Tagged\n\nx\n' > "$TG/.agents/research/tg.md"
+C13="$(origin_count)"
+OUT="$( (eval "$(declare -f _rs_tags_raw | sed '1s/_rs_tags_raw/_rs_real_tags/')"
+  : > "$ROOT/tagcalls"
+  _rs_tags_raw() { if [ -s "$ROOT/tagcalls" ]; then _rs_real_tags "$@"; else printf x > "$ROOT/tagcalls"; fi; }
+  research_salvage --apply "$TG" 2>&1; echo "rc=$?") )"
+check "tag extraction empty at scan time: the outgoing scan still refuses" "$(printf '%s' "$OUT" | grep -c 'FAILED what would be pushed')/$(( $(origin_count) - C13 ))/$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" "1/0/0"
+# an unpushed commit from an earlier run that holds an unsafe row is scanned before its retry push, then dropped
+( cd "$CM_RESEARCH_CLONE" && git checkout -q main && git merge -q --ff-only origin/main \
+  && printf 'old\n' > research/2026-12-04_stale-old.md && printf '| 2026-12-04 | [Password: Example123](research/2026-12-04_stale-old.md) | branch x | |\n' >> INDEX.md \
+  && git add -- INDEX.md research/2026-12-04_stale-old.md && git commit -q -S -m "docs(research): salvage 1 file(s) from lane x" )
+SC="$ROOT/stalecommit"; mklane "$SC"; printf '# Fresh clean note\n\nx\n' > "$SC/.agents/research/fresh-clean.md"
+C14="$(origin_count)"
+OUT="$(research_salvage --apply "$SC" 2>&1)"; RC=$?
+check "unpushed commit with an unsafe row: refused and dropped, nothing pushed" "$RC:$(( $(origin_count) - C14 )):$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD):$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -c 'Example123')" "1:0:0:0"
+check "after the dropped commit, a re-run files the clean note" "$(research_salvage --apply "$SC" 2>&1 | grep -c 'ok new=1')" "1"
+# a token-shaped query string in the archive url is refused and never printed
+OUT="$(research_salvage --apply --repo 'https://example.invalid/r.git?t=ghp_abcdefghijklmnopqrstuvwxyz0123' "$E2" 2>&1)"; RC=$?
+check "token in the url query: refused, not printed" "$RC:$(printf '%s' "$OUT" | grep -c 'carries a credential'):$(printf '%s' "$OUT" | grep -c ghp_abcdef)" "1:1:0"
+UL="$ROOT/urllane"; mklane "$UL"; printf '# Url lane\n\nx\n' > "$UL/.agents/research/ul.md"
+OUT="$(research_salvage --apply --repo 'https://example.invalid/ghp_abcdefghijklmnopqrstuvwxyz0123/r.git' "$UL" 2>&1)"; RC=$?
+check "token in the url path: refused, not printed" "$RC:$(printf '%s' "$OUT" | grep -c 'carries a credential'):$(printf '%s' "$OUT" | grep -c ghp_abcdef)" "1:1:0"
 # a failed listing of the commits ahead (git rev-list exits 128) is not an empty list: refuse before any sync or reset
 mkdir -p "$ROOT/revbin"; printf '#!/bin/sh\ncase " $* " in *" rev-list "*--count*) ;; *" rev-list "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$ROOT/revbin/git"; chmod +x "$ROOT/revbin/git"
 RV="$ROOT/revlane"; mklane "$RV"; printf '# Rev note\n\nx\n' > "$RV/.agents/research/rv.md"

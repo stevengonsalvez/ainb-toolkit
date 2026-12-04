@@ -146,6 +146,27 @@ _rs_blob_same() {
   [ "${rc[0]}" -eq 0 ] && [ "${rc[1]}" -eq 0 ]
 }
 
+# _rs_out_scan <clone>: 0 only when everything about to be pushed is clean: the file names, the added lines (the INDEX rows as
+# written, the notes) and the commit messages of every commit ahead of origin/main. The scans before this one read the notes
+# and the cells BEFORE they were turned into file names and rows; this one reads what actually leaves the host, and it also
+# covers an unpushed commit left behind by an earlier run. Any failed read is a hit.
+_rs_out_scan() {
+  local names diff msgs
+  names="$(git -C "$1" diff --name-only origin/main HEAD 2>/dev/null)" || return 1
+  diff="$(git -C "$1" diff --no-color -U0 origin/main HEAD 2>/dev/null)" || return 1
+  msgs="$(git -C "$1" log --format=%B origin/main..HEAD 2>/dev/null)" || return 1
+  ! _rs_out_hit "$names" && ! _rs_out_hit "$diff" && ! _rs_out_hit "$msgs"
+}
+
+# _rs_out_hit <text>: the credential predicate on the text as it is, and again with the markdown glue ( [ ] ( ) | \ ) read as
+# spaces: an INDEX row writes a title as `[Password: x](...)`, and the glue sticks to the words the phrase rules look at.
+_rs_out_hit() {
+  local u
+  _rs_secret_text "$1" && return 0
+  u="$(printf '%s' "$1" | sed 's/[][()|\\]/ /g')" || return 0
+  _rs_secret_text "$u"
+}
+
 # _rs_fetch <clone>: refresh origin/main whatever the clone's own fetch mapping says
 _rs_fetch() { git -C "$1" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1; }
 
@@ -187,7 +208,7 @@ _rs_main() {
     || { _rs_fail "secret-shape.sh is not loaded: no copy without the secret scan"; return 1; }
   # a credential in the url would sit in process arguments (ssh command line, git clone): refuse it, never print it
   # (http(s) with any userinfo, or user:password@ in any scheme; ssh://git@host carries no secret and is fine)
-  case "$repo" in http://*@*|https://*@*|*://*:*@*) _rs_fail "the archive repo url carries a credential: use ssh or a git credential helper instead"; return 1 ;; esac
+  case "$repo" in http://*@*|https://*@*|*://*:*@*|*\?*|*\#*) _rs_fail "the archive repo url carries a credential (userinfo or a query string): use ssh or a git credential helper instead"; return 1 ;; esac
   local cmh="${CM_HOME:-$HOME/.concertmaster}"
   [ -n "$clone" ] || clone="${CM_RESEARCH_CLONE:-$cmh/plugly-research}"
 
@@ -233,6 +254,8 @@ _rs_main() {
     printf 'RESEARCH %s BLOCKED secret-shaped:%s\n' "$_RS_WT" "$blocked"
     return 3
   fi
+  # a token-shaped url (a vendor prefix in the path, say) would ride in git's argument list: refuse it as well, never print it
+  if _rs_secret_text "$repo"; then _rs_fail "the archive repo url carries a credential: use ssh or a git credential helper instead"; return 1; fi
   if [ "$apply" -eq 0 ]; then printf 'RESEARCH %s would-copy=%s (scan clean)\n' "$_RS_WT" "${#files[@]}"; return 0; fi
 
   # ---- clone, fast-forwarded; a lock keeps two teardowns off one clone ----
@@ -254,7 +277,8 @@ _rs_main() {
     n=$((n + 1)); [ "$n" -lt 60 ] || { _rs_fail "clone locked for 60s ($lock, owner ${own:-unknown}): if no salvage is running, remove $lock and $lock.takeover"; return 1; }
     sleep 1
   done
-  printf '%s %s\n' "$$" "$host" > "$lock/owner"
+  # a lock whose owner file cannot be written could never be recognised as ours or as stale: free it and fail
+  printf '%s %s\n' "$$" "$host" > "$lock/owner" || { rm -rf -- "${lock:?}"; _rs_fail "cannot write the lock owner file in $lock"; return 1; }
   out="$(_rs_locked "$wt" "$repo" "$clone" "$stage" "$br" "${files[@]}")" || rc=$?
   _rs_unlock "$lock"
   if [ "$rc" -eq 0 ]; then   # a note saved again while we filed: what reached origin is the older bytes, so say so (the worktree stays)
@@ -323,6 +347,12 @@ _rs_attempt() {
   fi
   # push whatever is ahead of origin/main: a re-run after a failed push finishes it even with nothing new
   if [ "$(git -C "$clone" rev-list --count origin/main..HEAD 2>/dev/null || echo 1)" != 0 ]; then
+    # what leaves the host is scanned as written; a failing commit is this script's own (checked above) and is dropped, so it
+    # cannot block every later run. The worktree keeps its notes.
+    if ! _rs_out_scan "$clone"; then
+      git -C "$clone" reset -q --hard origin/main >/dev/null 2>&1
+      _rs_fail "what would be pushed (a file name, an INDEX row, a note or a commit message) looks like a credential or cannot be read: nothing was pushed and the unpushed commit was dropped; fix the notes and re-run"; return 1
+    fi
     if ! git -C "$clone" push -q origin HEAD:main >/dev/null 2>&1; then
       before="$(git -C "$clone" rev-parse origin/main 2>/dev/null)"
       _rs_fetch "$clone" || { _rs_fail "push to origin main failed (commit kept in $clone, a re-run pushes it)"; return 1; }
@@ -349,7 +379,8 @@ _rs_locked() {
   export GIT_TERMINAL_PROMPT=0   # a credential prompt must fail, not hang a teardown
   # the owner is this subshell's own pid (bash 4+): killing only the outer shell leaves a live owner, not a stealable lock
   # a third word "exact" says the pid is this working subshell's own (bash 4+); without it a takeover is never automatic
-  printf '%s %s%s\n' "${BASHPID:-$$}" "$(hostname 2>/dev/null || echo host)" "${BASHPID:+ exact}" > "$clone.lock/owner"
+  printf '%s %s%s\n' "${BASHPID:-$$}" "$(hostname 2>/dev/null || echo host)" "${BASHPID:+ exact}" > "$clone.lock/owner" \
+    || { rm -rf -- "${clone:?}.lock"; _rs_fail "cannot write the lock owner file"; return 1; }
   if [ ! -d "$clone/.git" ]; then
     git clone -q -- "$repo" "$clone" >/dev/null 2>&1 || { _rs_fail "cannot clone the archive repo (url not shown: it may carry a credential)"; return 1; }
   fi
@@ -360,6 +391,7 @@ _rs_locked() {
   pu="$(git -C "$clone" remote get-url --push origin 2>/dev/null)"
   [ -n "$pu" ] && [ "$pu" = "$(git -C "$clone" remote get-url origin 2>/dev/null)" ] \
     || { _rs_fail "a pushInsteadOf rule (or an unreadable remote) would send the push elsewhere than the archive repo: remove the rule, or skip the filing on purpose"; return 1; }
+  case "$pu" in http://*@*|https://*@*|*://*:*@*) _rs_fail "the effective push url (after url rewrite rules) carries a credential: use ssh or a git credential helper instead"; return 1 ;; esac
   git -C "$clone" config core.autocrlf false   # filed bytes are the staged bytes, whatever the host's git config says
   st="$(git -C "$clone" status --porcelain --untracked-files=all 2>/dev/null)" || { _rs_fail "cannot read the status of $clone"; return 1; }
   [ -z "$st" ] || { _rs_fail "clone $clone has uncommitted changes: clean it by hand"; return 1; }
