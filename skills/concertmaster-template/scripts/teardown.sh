@@ -470,14 +470,20 @@ xstore_children() {
     [ -n "$h" ] && [ "$h" != "$HOST" ] || continue
     cm_cli_host_into hs "$h" || return 2
     ps="$(cm_timeout 30 "$PLUGLY" worktree ps --limit 10000 --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
+    # a partial list must never clear the gate: no rows, a truncated list or an omitted host leaves a child unseen
+    printf '%s' "$ps" | jq -e '(.result.worktrees | type == "array") and (.result.truncated != true)
+      and ((.result.totalCount | type) != "number" or .result.totalCount <= (.result.worktrees | length))
+      and ((.result.hostScope.omittedHostIds // []) | length == 0)' >/dev/null 2>&1 || return 2
     while IFS= read -r wid; do
       [ -n "$wid" ] || continue
       n=$((n + 1)); [ "$n" -le "${XSTORE_MAX:-300}" ] || return 2
       sh="$(cm_timeout 30 "$PLUGLY" worktree show --worktree "id:$wid" --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
       printf '%s' "$sh" | jq -e '.ok == true' >/dev/null 2>&1 || return 2
-      printf '%s' "$sh" | jq -e --arg i "$pinst" --arg n "$pinstall" \
-        '.result.worktree.crossStoreLineage.parent | . != null and .instanceId == $i and ($n == "" or (.installationId // "") == $n)' >/dev/null 2>&1 \
-        && printf '%s:%s\n' "$h" "$wid"
+      # an if, not `jq && printf`: an unrelated worktree (jq false) must not leave the loop with status 1
+      if printf '%s' "$sh" | jq -e --arg i "$pinst" --arg n "$pinstall" \
+        '.result.worktree.crossStoreLineage.parent | . != null and .instanceId == $i and ($n == "" or (.installationId // "") == $n)' >/dev/null 2>&1; then
+        printf '%s:%s\n' "$h" "$wid"
+      fi
     done < <(printf '%s' "$ps" | jq -r '.result.worktrees[]? | select((.parentWorktreeId // "") == "" and (.isMainWorktree | not)) | .worktreeId // empty') || return 2
   done < <(printf '%s' "$hl" | jq -r --argjson ign "$ign" '.result.hosts[]? | select(.kind != "ssh") | (if .kind == "local" then "local" else (.name // .id // empty) end) | select(. as $x | ($ign | index($x)) == null)') || return 2
   printf '%s' "$hl" | jq -e '.result.hosts | type == "array"' >/dev/null 2>&1 || return 2
