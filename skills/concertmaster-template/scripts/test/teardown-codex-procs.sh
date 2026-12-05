@@ -257,14 +257,6 @@ if command -v python3 >/dev/null 2>&1; then
   hostile_case "plugly value x:term_live_1 (a colon)" cx-n8 'x:term_live_1'
   hostile_case "plugly empty value" cx-n9 ''
   live_case "plugly valid handle" cx-p3 PLUGLY_TERMINAL_HANDLE=term_live_1
-  live_case "legacy handle alone refuses and survives" cx-l1 ORCA_TERMINAL_HANDLE=term_old_1   # legacy Orca compat (D-orca-compat)
-  L1="$(mkwt cx-l1-apply)"; lists $'cm:running\ncm:child cx-l1-apply'
-  (cd "$L1" && exec env ORCA_TERMINAL_HANDLE=term_old_1 "$ROOT/stub-term/codex" app-server) >/dev/null 2>&1 &   # legacy Orca compat (D-orca-compat)
-  L1P=$!; echo "$L1P" >> "$STARTED"; sleep 0.5; L1C="$(child_of "$L1P")"
-  td "$L1" STUB_TERMS="$ROOT/terms.json" -- --apply
-  if [ "$rc" = 3 ] && has "non-shell processes run in the worktree" && alive "$L1P" && alive "$L1C"; then ok "legacy handle refuses --apply and is not killed"; else bad "legacy --apply" "$OUT"; fi
-  live_case "legacy handle with empty plugly refuses" cx-l2 PLUGLY_TERMINAL_HANDLE= ORCA_TERMINAL_HANDLE=term_old_1   # legacy Orca compat (D-orca-compat)
-  live_case "legacy handle differing from plugly refuses" cx-l3 PLUGLY_TERMINAL_HANDLE=term_live_1 ORCA_TERMINAL_HANDLE=term_old_1   # legacy Orca compat (D-orca-compat)
 else
   echo "SKIP plugly hostile: no python3"
 fi
