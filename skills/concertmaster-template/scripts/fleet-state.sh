@@ -215,6 +215,8 @@ resolve() {
   self="$(printf '%s' "$CM_SELF_WORKTREE" | tr '[:upper:]' '[:lower:]')"
   # optional pin (config worktrees.self_host / self_path): only THAT host's worktree answers, and the gate blocks while that host is unread
   selfhost="${CM_SELF_HOST:-$(cm_cfg .worktrees.self_host "")}"; selfpath="${CM_SELF_PATH:-$(cm_cfg .worktrees.self_path "")}"
+  # cm_fleet_worktrees labels this box `local`: a fleet name for it (claude-hetzner) must pin the same host
+  selfhost="$(cm_resolve_self_host "$selfhost")"
   # a path without a host would pin nothing: refuse the half pin, the gate blocks (exit 1)
   if [ -n "$selfpath" ] && [ -z "$selfhost" ]; then die "worktrees.self_path needs worktrees.self_host (a path alone pins nothing)"; fi
   mkdir -p "$TMP/res"; cm_fleet_worktrees "$TMP/res"

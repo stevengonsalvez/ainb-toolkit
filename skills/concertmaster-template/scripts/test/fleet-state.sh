@@ -232,6 +232,27 @@ setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:58:00Z)"
 jq -cn --arg c "$(st on 2026-11-01T15:00Z v1.4.58 2026-11-01T09:59:00Z)" '{ok:true,result:{worktrees:[{path:"/w/acme/concertmaster",displayName:"concertmaster",comment:$c}]}}' > "$FX/host-a.json"
 OUT="$(CM_SELF_HOST=local "$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "pinned self_host=local: only the real host's line counts (a copy elsewhere neither blocks nor opens the gate)" || fail "m6 pinned ok" "rc=$RC $OUT"
+# a fleet name for this box pins the local host (hostname -s, hosts.per_host.<h>.hostname or health.host_aliases)
+printf '#!/bin/sh\necho claude\n' > "$BIN/hostname"; chmod +x "$BIN/hostname"
+cat > "$ROOT/config-ph.yaml" <<'CFG'
+schema: concertmaster.config/v1
+github: { org: Acme, main_repo: app }
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
+hosts: { per_host: { claude-hetzner: { hostname: claude } } }
+CFG
+cat > "$ROOT/config-alias.yaml" <<'CFG'
+schema: concertmaster.config/v1
+github: { org: Acme, main_repo: app }
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
+health: { host_aliases: { claude-hetzner: [claude] } }
+CFG
+OUT="$(CM_CONFIG="$ROOT/config-ph.yaml" CM_SELF_HOST=claude-hetzner "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "self_host=claude-hetzner with per_host hostname claude (this box): pins local, GO" || fail "per_host hostname pin" "rc=$RC $OUT"
+OUT="$(CM_CONFIG="$ROOT/config-alias.yaml" CM_SELF_HOST=claude-hetzner "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "self_host=claude-hetzner with health.host_aliases claude (this box): pins local, GO" || fail "host_aliases pin" "rc=$RC $OUT"
+OUT="$(CM_SELF_HOST=claude-hetzner "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "self_host=claude-hetzner with nothing naming this box: still BLOCK host-unread" || fail "unnamed fleet name" "rc=$RC $OUT"
+printf '#!/bin/sh\necho box\n' > "$BIN/hostname"
 rm -f "$FX/host-a.json"
 T="$(printf '\t')"
 # M3: a freeze=on line damaged at its START, next to a fresh valid freeze=off line, is ambiguous too
