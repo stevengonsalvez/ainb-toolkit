@@ -97,6 +97,23 @@ cm_cfg_json() {
   printf '%s' "${v:-${2:-null}}"
 }
 
+# cm_resolve_self_host <name>: the host-list name of the box a configured self_host names. The box running a script is
+# always `local` in the CLI's host list and in cm_fleet_worktrees; a fleet name (claude-hetzner) means `local` when this
+# machine answers as that name: `hostname -s`, hosts.per_host.<name>.hostname or a health.host_aliases name. Any other
+# name (a remote host, or an unset one) is printed unchanged.
+cm_resolve_self_host() {
+  local h="${1:-}" hn
+  if [ -z "$h" ] || [ "$h" = local ]; then printf '%s' "$h"; return 0; fi
+  hn="$(hostname -s 2>/dev/null || hostname 2>/dev/null)"; hn="$(printf '%s' "${hn%%.*}" | tr '[:upper:]' '[:lower:]')"
+  if [ -n "$hn" ] && printf '%s' "$CM_CFG_JSON" | jq -e --arg h "$h" --arg n "$hn" '
+       ([$h, (.hosts.per_host[$h].hostname // empty | tostring)] + ((.health.host_aliases[$h] // []) | if type == "array" then . else [] end))
+       | map(tostring | ascii_downcase | split(".")[0]) | index($n) != null' >/dev/null 2>&1; then
+    printf 'local'
+  else
+    printf '%s' "$h"
+  fi
+}
+
 # cm_plugly_repo [default]: project repo name (CM_PLUGLY_REPO, else worktrees.plugly_repo, else legacy fallback).
 cm_plugly_repo() {
   local v="${CM_PLUGLY_REPO:-}"

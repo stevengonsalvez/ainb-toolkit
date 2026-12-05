@@ -101,7 +101,7 @@ run_check() {
   FX="$1"
   shift || true
   rm -f -- "$FX/env-calls.log"
-  env PATH="$BIN:$PATH" FX="$FX" CM_TEST=1 CM_CONFIG="$ROOT/config.yaml" CM_CLI_KIND=plugly PLUGLY_CLI_COMMAND="$BIN/plugly" bash "$SCRIPT" "$@" 2>&1
+  env PATH="$BIN:$PATH" FX="$FX" CM_TEST=1 CM_CONFIG="${TEST_CFG:-$ROOT/config.yaml}" CM_CLI_KIND=plugly PLUGLY_CLI_COMMAND="$BIN/plugly" bash "$SCRIPT" "$@" 2>&1
 }
 
 echo "--- 1. clean tree: root skipped, full chain OK, cross-host lineage OK, ignored host & never_touch skipped"
@@ -360,6 +360,13 @@ OUT="$(CM_SELF_HOST=claude-hetzner run_check "$FX1")"; rc=$?
 hasnt "self_host named by hostname prints no ROOT-UNRESOLVED" "ROOT-UNRESOLVED"
 OUT="$(CM_SELF_HOST=other-host run_check "$FX1")"; rc=$?
 [ "$rc" -eq 3 ] && ok "self_host naming a different machine still fails closed (exit 3)" || bad "other self_host exit" "rc=$rc out=$OUT"
+# the name may come from hosts.per_host.<h>.hostname instead (the stub answers "claude", not the fleet name)
+printf '#!/bin/sh\necho claude\n' > "$BIN/hostname"
+sed 's/^hosts: { home: local }$/hosts: { home: local, per_host: { claude-hetzner: { hostname: claude } } }/' "$ROOT/config.yaml" > "$ROOT/config-ph.yaml"
+OUT="$(TEST_CFG="$ROOT/config-ph.yaml" CM_SELF_HOST=claude-hetzner run_check "$FX1")"; rc=$?
+[ "$rc" -eq 0 ] && ok "self_host named by hosts.per_host.<h>.hostname resolves to local (exit 0)" || bad "per_host hostname exit" "rc=$rc out=$OUT"
+OUT="$(CM_SELF_HOST=claude-hetzner run_check "$FX1")"; rc=$?
+[ "$rc" -eq 3 ] && ok "the same name with no per_host hostname still fails closed (exit 3)" || bad "unnamed per_host exit" "rc=$rc out=$OUT"
 printf '#!/bin/sh\necho box\n' > "$BIN/hostname"
 
 echo "--- 7. usage errors"

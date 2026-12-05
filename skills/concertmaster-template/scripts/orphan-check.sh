@@ -78,17 +78,8 @@ fi
 
 SELF_NAME="${CM_SELF_WORKTREE:-$(cm_cfg .worktrees.self_name)}"
 SELF_HOST="${CM_SELF_HOST:-$(cm_cfg .worktrees.self_host "$(cm_cfg .hosts.home local)")}"
-# The box running this check is always `local` in the host list. A self_host given by its fleet name (e.g.
-# claude-hetzner) means `local` when this machine answers as that name: `hostname -s`, hosts.per_host.<h>.hostname
-# or a health.host_aliases name. Without this the root never resolves on its own host and every tick exits 3.
-if [ "$SELF_HOST" != local ]; then
-  _oc_hn="$(hostname -s 2>/dev/null || hostname 2>/dev/null)"; _oc_hn="$(printf '%s' "${_oc_hn%%.*}" | tr '[:upper:]' '[:lower:]')"
-  if [ -n "$_oc_hn" ] && printf '%s' "$CM_CFG_JSON" | jq -e --arg h "$SELF_HOST" --arg n "$_oc_hn" '
-       ([$h, (.hosts.per_host[$h].hostname // empty | tostring)] + ((.health.host_aliases[$h] // []) | if type == "array" then . else [] end))
-       | map(tostring | ascii_downcase | split(".")[0]) | index($n) != null' >/dev/null 2>&1; then
-    SELF_HOST=local
-  fi
-fi
+# The box running this check is always `local` in the host list: a fleet name for it resolves there (lib.sh).
+SELF_HOST="$(cm_resolve_self_host "$SELF_HOST")"
 if [ "${CM_SELF_PATH+x}" = x ]; then
   SELF_PATH="$CM_SELF_PATH"
 else
