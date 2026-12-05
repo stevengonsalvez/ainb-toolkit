@@ -35,7 +35,7 @@ owner hands issue ─▶ queue.sh add ─▶ queued ─▶ queue.sh grant ─▶
 `scripts/queue-audit.sh` flags granted or queued items that show no progress: no pull request created
 since the grant that names the issue and no worktree comment (any host) that names it, after
 `CM_QUEUE_STALL_MIN` (default 30) minutes. A fresh-looking lane comment is not proof of progress. It
-needs `gh` and the Orca CLI, makes one `gh` call plus one worktree listing per host, and exits 3 with
+needs `gh` and the Plugly CLI, makes one `gh` call plus one worktree listing per host, and exits 3 with
 `STALE gh call failed, no verdicts` rather than read "no PRs" as "no progress". Run it after the
 tick's rate-limit check.
 

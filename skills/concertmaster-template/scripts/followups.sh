@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # followups.sh: the follow-up ledger. Leads and workers report children and open items in their
-# Orca worktree comment; this folds them into the ONE ledger (references/ledger.md), so an item
+# Plugly worktree comment; this folds them into the ONE ledger (references/ledger.md), so an item
 # that must outlive a worker is never held only in a session's memory.
 #
 #   scripts/followups.sh reconcile [--discover <file>]   # discover JSON on stdin or in <file>
@@ -19,13 +19,13 @@
 # a stale line). The owner is lowercased.
 #
 # reconcile: for every discovered worktree whose comment maps to a live ledger worker (state not
-# dead: gone or repurposed), sets workers.<child>.parent from the Orca parentWorktreeId and
+# dead: gone or repurposed), sets workers.<child>.parent from the Plugly parentWorktreeId and
 # from cm:child (only while unset; a cycle or two different claimants set nothing), upserts
 # followUps[] keyed by lane + id, closes the ones with a cm:followup-done line, and mirrors
 # items owned by the project owner (owner=<project.owner.id>, compared lowercase) as an asks[] row (kind owner,
 # id fu-<lane>-<id>, found again by lane + followUp).
 # Child adoption (a lead-spawned child has no ledger row, so teardown would refuse "standing unknown"): a
-# cm:child <name> posted by a live ledger worker, naming a discovered worktree on the same host (Orca
+# cm:child <name> posted by a live ledger worker, naming a discovered worktree on the same host (Plugly
 # displayName or path basename) that no live ledger worker covers, is added as workers.<name> with standing
 # false, adopted true, the poster lane, beadsEpic from an `epic=<bead-id>` token on the same line (else null), path/host/worktreeId from the census, and the state its OWN comment
 # reports on its first line (cm:running running, cm:blocked blocked-on-owner, cm:done done, cm:retire retired,
@@ -242,7 +242,7 @@ case "$cmd" in
               elif ((.workers[$f.id].beadsEpic // null) == null) then .workers[$f.id].beadsEpic = $all[0] | del(.workers[$f.id].epicConflict, .workers[$f.id].epicConflictBy)
               else del(.workers[$f.id].epicConflict, .workers[$f.id].epicConflictBy) end
           else . end)
-      # Orca is the authority on parentage; cm:child fills the rest (never a conflicting claim)
+      # Plugly is the authority on parentage; cm:child fills the rest (never a conflicting claim)
       | [ $posts[] | select((.r.parentWorktreeId // "") != "") | .w.id as $c | .r.parentWorktreeId as $pw
           | ([ $ws[] | select(live) | select((.worktreeId // "") != "" and .worktreeId == $pw) ] | sort_by(.id) | first | .id?) as $pid
           | {child: $c, parent: $pid} | select(.parent != null and .parent != .child) ] as $oparents

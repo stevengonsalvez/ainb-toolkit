@@ -1,7 +1,7 @@
 # The drive ladder: no lane, PR or ask waits for hours without a move
 
 `scripts/stall.sh` is the mechanical half. Every tick, after discover, classify and asks, it reads their
-JSON files and the ledger (no `orca`, `gh` or `ssh` call) and lists every lane, PR and ask that has had no
+JSON files and the ledger (no `plugly`, `gh` or `ssh` call) and lists every lane, PR and ask that has had no
 progress for `schedule.stall_rungs_min` minutes (default 30, 60, 90), the rung it is on and the action
 already taken. The concertmaster takes the action and records it with `--act`.
 

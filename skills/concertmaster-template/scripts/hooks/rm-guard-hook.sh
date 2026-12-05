@@ -13,13 +13,13 @@
 # this project's checkouts: exit 0, allow. Scope comes from config: the session cwd matches
 # worktrees.path_match, or its git origin is a repo of github.org (exclude patterns left out).
 #
-# Also denies a raw `orca worktree rm` / `orca worktree remove` (also as orca-ide, orca-dev, plugly, plugly-dev, plugly-ide, $ORCA_CLI_COMMAND or
-# an $ORCA... variable; any flags; any position in a chain or pipeline; also inside an ssh / bash -c / sh -c
+# Also denies a raw `plugly worktree rm` / `plugly worktree remove` (also as plugly-dev, plugly-ide, $PLUGLY_CLI_COMMAND or
+# a $PLUGLY... variable; any flags; any position in a chain or pipeline; also inside an ssh / bash -c / sh -c
 # string, $( ) and backticks, find -exec) when the session cwd or the command text is in the path match (worktrees.path_match). The
 # teardown gates (beads, open follow-ups, salvage, parent and child worktrees) live in scripts/teardown.sh, which
-# calls orca itself where this hook never looks; a raw removal skips all of them.
+# calls plugly itself where this hook never looks; a raw removal skips all of them.
 # Not covered (fail open, or by design): `git worktree remove` and `rm -rf <literal path>` (a person or an agent
-# may clean its own scratch worktree), text piped into a shell (echo "orca worktree rm x" | bash), launchers such as
+# may clean its own scratch worktree), text piped into a shell (echo "plugly worktree rm x" | bash), launchers such as
 # parallel and xargs -I{} {}, ANSI-C escapes (\n, \x41) inside $'...', aliases and functions. A command with more
 # than 20 ssh / shell pieces and substitutions ($(, backtick pairs, <( counted one by one; or 500 pieces naming worktree) is denied outright: reading them would outlast the 5 s hook timeout, and a timed-out
 # hook allows the command.
@@ -40,7 +40,7 @@ cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)"
 [ -n "$cmd" ] || exit 0
 cmd="${cmd//[$'\001'$'\002'$'\003']/_}"   # the parser uses these bytes as boundary markers: input must not forge them
 # backslash-newline joins lines, so "worktree \<newline> remove" is "worktree remove" (the segment parser below does the same)
-norm="${cmd//\\$'\n'/}"; norm="${norm//[\"\']/}"; norm="${norm//\\/}"   # orca "worktree" "rm" is the same command
+norm="${cmd//\\$'\n'/}"; norm="${norm//[\"\']/}"; norm="${norm//\\/}"   # plugly "worktree" "rm" is the same command
 printf '%s' "$norm" | grep -qE '(^|[^[:alnum:]_.-])rm([[:space:]]|$)|worktree[[:space:]].*(rm|remove|delete)([^[:alnum:]_-]|$)' || exit 0
 
 # Scope: this project's checkouts only (a global hook must not change other projects). The
@@ -161,25 +161,32 @@ split_cmd() { awk '
 segs="$(printf '%s' "$cmd_joined" | tr '\n' '\001' | split_cmd)"
 
 bad=""; rawwt=""; rm_n=0; heavy_n=0; over=""
-# raw orca worktree removal. Scanned word by word, not with one big regex: a long option list made the regex
+# raw plugly worktree removal. Scanned word by word, not with one big regex: a long option list made the regex
 # backtrack for seconds. Three shapes: the command itself; a string handed to ssh / bash / sh / zsh where the
 # command starts after -c and a quote, or after ; & | or ( ; ssh, where everything after the host is the remote command.
-# A few wrappers may sit in front of orca (env, sudo, exec, nohup, time, timeout N, VAR=x), and orca global flags
-# may take a value (orca --environment host-a worktree rm).
-# The CLI is orca, orca-ide (cm_cli picks it on Linux outside an Orca terminal), plugly, plugly-dev, plugly-ide, or the basename of
-# $ORCA_CLI_COMMAND or $PLUGLY_CLI_COMMAND.
-cli_base="${ORCA_CLI_COMMAND:-}"; cli_base="${cli_base##*/}"
-case "$cli_base" in *[!A-Za-z0-9._-]*) cli_base="" ;; esac
+# A few wrappers may sit in front of plugly (env, sudo, exec, nohup, time, timeout N, VAR=x), and plugly global flags
+# may take a value (plugly --environment host-a worktree rm).
+# The CLI is plugly, plugly-dev, plugly-ide, or the basename of $PLUGLY_CLI_COMMAND (legacy: $ORCA_CLI_COMMAND).
 plugly_base="${PLUGLY_CLI_COMMAND:-}"; plugly_base="${plugly_base##*/}"
 case "$plugly_base" in *[!A-Za-z0-9._-]*) plugly_base="" ;; esac
-is_orca_bin() { local b="${1##*/}"; b="${b#\\}"; case "$1" in '$'*|'`'*) return 0 ;; esac; case "$b" in orca|orca-ide|orca-dev|plugly|plugly-dev|plugly-ide|cm_cli|cm_orca) return 0 ;; esac; { [ -n "$cli_base" ] && [ "$b" = "$cli_base" ]; } || { [ -n "$plugly_base" ] && [ "$b" = "$plugly_base" ]; }; }
-# $1 = text; true when it starts (after wrappers) with <orca> [flags] worktree rm|remove|delete
+orca_base="${ORCA_CLI_COMMAND:-}"; orca_base="${orca_base##*/}"   # legacy Orca compat (D-orca-compat)
+case "$orca_base" in *[!A-Za-z0-9._-]*) orca_base="" ;; esac
+is_plugly_bin() {
+  local b="${1##*/}"; b="${b#\\}"
+  case "$1" in '$'*|'`'*) return 0 ;; esac
+  case "$b" in
+    plugly|plugly-dev|plugly-ide|cm_cli) return 0 ;;
+    orca|orca-ide|orca-dev|cm_orca) return 0 ;;   # legacy Orca compat (D-orca-compat)
+  esac
+  { [ -n "$plugly_base" ] && [ "$b" = "$plugly_base" ]; } || { [ -n "$orca_base" ] && [ "$b" = "$orca_base" ]; }
+}
+# $1 = text; true when it starts (after wrappers) with <plugly> [flags] worktree rm|remove|delete
 starts_wt_rm() {
   local t="$1" i=0 n nx x wd; local -a w
   while :; do case "$t" in [[:space:]]*|\"*|\'*|\(*|\;*|\&*|\|*) t="${t:1}" ;; *) break ;; esac; done
-  t="${t//[\"\'\\]/}"   # quotes and backslashes inside a word do not change the command: orca "worktree" "rm", or\ca, r\m
+  t="${t//[\"\'\\]/}"   # quotes and backslashes inside a word do not change the command: plugly "worktree" "rm", plu\gly, r\m
   read -ra w <<<"$t"; n=${#w[@]}
-  local -a w0=(${w[@]+"${w[@]}"}); w=(); local k=0   # redirections may sit before or between command words: 2>/dev/null orca ..., orca worktree 2>&1 rm
+  local -a w0=(${w[@]+"${w[@]}"}); w=(); local k=0   # redirections may sit before or between command words: 2>/dev/null plugly ..., plugly worktree 2>&1 rm
   while [ "$k" -lt "$n" ]; do
     case "${w0[k]}" in
       [0-9]|[0-9][0-9]) [ "$k" -gt 0 ] && w+=("${w0[k]}") ;;   # first word only: what is left of 2>&1 once the splitter cut at & (timeout 30 keeps its 30)
@@ -210,7 +217,7 @@ starts_wt_rm() {
       *) break ;;
     esac
   done
-  [ "$i" -lt "$n" ] && is_orca_bin "${w[i]}" || return 1
+  [ "$i" -lt "$n" ] && is_plugly_bin "${w[i]}" || return 1
   i=$((i + 1))
   while [ "$i" -lt "$n" ]; do
     case "${w[i]}" in
@@ -284,7 +291,7 @@ subst_bodies() {
       }
     } }'
 }
-# $1 = text, $2 = depth. Every body is split and judged like any other command (ssh, cd x && orca ..., wrappers).
+# $1 = text, $2 = depth. Every body is split and judged like any other command (ssh, cd x && plugly ..., wrappers).
 subst_wt_rm() {
   local b z
   if [ "${2:-0}" -ge 3 ]; then case "$1" in *worktree*rm*|*worktree*remove*|*worktree*delete*) return 0 ;; esac; return 1; fi   # at the depth cap a removal still in sight is denied
@@ -300,7 +307,7 @@ subst_wt_rm() {
 unwrap_words() {
   local t="$1" i=0 n x wd; local -a w
   read -ra w <<<"$t"; n=${#w[@]}
-  local -a w0=(${w[@]+"${w[@]}"}); w=(); local k=0   # redirections may sit before or between command words: 2>/dev/null orca ..., orca worktree 2>&1 rm
+  local -a w0=(${w[@]+"${w[@]}"}); w=(); local k=0   # redirections may sit before or between command words: 2>/dev/null plugly ..., plugly worktree 2>&1 rm
   while [ "$k" -lt "$n" ]; do
     # from a shell / ssh / eval word on, the rest is its quoted payload: a ">/dev/null;" in there must keep its ";"
     wd="${w0[k]//[\"\'\\]/}"; wd="${wd##*/}"
@@ -367,12 +374,12 @@ unquote_args() {
     print out }'
 }
 # $1 = one segment, $2 = depth. A string handed to ssh / bash / sh / zsh is split again with the same quote-aware
-# splitter, so a ; inside a quoted argument (echo "a; orca worktree rm") is not a command boundary.
+# splitter, so a ; inside a quoted argument (echo "a; plugly worktree rm") is not a command boundary.
 raw_wt_rm_seg() {
   local s="$1" d="${2:-0}" h pay opay i n x y q mode=; local -a w
   starts_wt_rm "$s" && return 0
   case "$s" in
-    find\ *-exec\ *|find\ *-execdir\ *|find\ *-ok\ *) x="$s"   # every -exec / -execdir / -ok action, not only the first: find . -exec echo {} \; -exec orca worktree rm ...
+    find\ *-exec\ *|find\ *-execdir\ *|find\ *-ok\ *) x="$s"   # every -exec / -execdir / -ok action, not only the first: find . -exec echo {} \; -exec plugly worktree rm ...
       while [[ "$x" =~ [[:space:]]-(exec|execdir|ok)[[:space:]]+(.*)$ ]]; do
         x="${BASH_REMATCH[2]}"
         starts_wt_rm "$x" && return 0; raw_wt_rm_seg "$x" $((d + 1)) && return 0
@@ -380,7 +387,7 @@ raw_wt_rm_seg() {
   esac
   subst_wt_rm "$s" "$d" && return 0
   if [ "$d" -ge 3 ]; then case "$s" in *worktree*rm*|*worktree*remove*|*worktree*delete*) return 0 ;; esac; return 1; fi
-  if [[ "$s" == *'<<<'* ]]; then   # bash <<< "orca worktree rm ...", bash -s <<< ..., ssh host bash -s <<< ...: the string is the script
+  if [[ "$s" == *'<<<'* ]]; then   # bash <<< "plugly worktree rm ...", bash -s <<< ..., ssh host bash -s <<< ...: the string is the script
     x="${s%%<<<*}"; x=" ${x//[\"\']/} "
     if [[ "$x" =~ [[:space:]/](bash|sh|zsh|dash|ksh|ash)[[:space:]] ]]; then
       heavy_n=$((heavy_n + 1))
@@ -415,7 +422,7 @@ raw_wt_rm_seg() {
         x="$x$y"; i=$((i + 1))
       done
       if [ "$i" -lt "$n" ] && [ -n "${opay:i+1:1}" ] && [[ "${opay:i+1:1}" != [[:space:]] ]]; then
-        pay="$(unquote_args "$opay")"; mode=args   # "orca"" worktree rm": adjacent quoted fragments are ONE word, so read the payload as words
+        pay="$(unquote_args "$opay")"; mode=args   # "plugly"" worktree rm": adjacent quoted fragments are ONE word, so read the payload as words
       else
         pay="$q$x$q"
       fi
@@ -430,7 +437,7 @@ raw_wt_rm_seg() {
   [ "$mode" = args ] && q=""
   case "$q" in
     \"|\')
-      # enclosed only when ONE quoted string is the whole payload; otherwise (ssh host "orca" worktree rm) it is words
+      # enclosed only when ONE quoted string is the whole payload; otherwise (ssh host "plugly" worktree rm) it is words
       x="${pay:1:${#pay}-2}"; y="$x"; [ "$q" = '"' ] && y="${y//\\\"/}"
       if [ "${#pay}" -ge 2 ] && [ "${pay: -1}" = "$q" ] && [ "${y#*"$q"}" = "$y" ]; then
         # inside double quotes the outer shell turns \" into " and \\ into \, so decode before the next scan
@@ -460,7 +467,7 @@ while IFS= read -r seg; do
   heavy_pre=$((heavy_pre + h + nsub))
 done <<<"$segs"
 if [ "$heavy_pre" -gt 20 ]; then over=heavy; elif [ "$wt_pre" -gt 500 ]; then over=pieces; fi
-# a first, cheap pass for the orca rule: pure bash, no forks, so a long chain of rm commands in front cannot push
+# a first, cheap pass for the plugly rule: pure bash, no forks, so a long chain of rm commands in front cannot push
 # the removal past the hook timeout
 while [ -z "$over" ] && IFS= read -r seg; do
   case "$seg" in *worktree*) ;; *) continue ;; esac
@@ -472,7 +479,7 @@ heavy_n=0
 if [ -z "$rawwt" ] && [ -z "$over" ]; then
 while IFS= read -r seg; do
   case "$seg" in *rm*|*worktree*) ;; *) continue ;; esac   # nothing to judge, and the wrapper strip below forks sed
-  seg0="$seg"   # before the wrapper strip: x=`orca ...` must not lose its backtick body to the VAR=x strip
+  seg0="$seg"   # before the wrapper strip: x=`plugly ...` must not lose its backtick body to the VAR=x strip
   # 3. strip leading wrappers until stable. Only a segment that starts with something strippable is worth the
   #    sed forks: a plain `rm -f x` or `echo y` is judged as it is (1,500 of them took minutes otherwise)
   seg="${seg#"${seg%%[![:space:]]*}"}"
@@ -488,7 +495,7 @@ while IFS= read -r seg; do
       case "$seg" in /bin/rm\ *|/usr/bin/rm\ *) seg="rm ${seg#* }" ;; /bin/rm|/usr/bin/rm) seg="rm" ;; \\rm\ *) seg="rm ${seg#* }" ;; \\rm) seg="rm" ;; esac ;;
   esac
   seg="${seg//$'\t'/ }"
-  # raw orca worktree removal: the segment IS the command, or an ssh / shell / eval string holds it
+  # raw plugly worktree removal: the segment IS the command, or an ssh / shell / eval string holds it
   if raw_wt_rm_seg "$seg" || raw_wt_rm_seg "$seg0" || subst_wt_rm "$seg0" 0; then rawwt="$seg0"; break; fi
   if [ "$heavy_n" -gt 20 ]; then over=1; break; fi
   [ "$in_scope" = 1 ] || continue
@@ -500,7 +507,7 @@ while IFS= read -r seg; do
   [ "$risky" = 1 ] || continue
   case "$seg" in *'$'*) ;; *) continue ;; esac   # no expansion, nothing to be unguarded
   # Each one costs forks. A command with more than 60 of them would outlast the 5 s hook timeout, and a timed-out
-  # hook allows the command, so refuse it instead (the orca check above already ran on every piece).
+  # hook allows the command, so refuse it instead (the plugly check above already ran on every piece).
   rm_n=$((rm_n + 1))
   if [ "$rm_n" -gt 60 ]; then bad="(more than 60 recursive rm commands with expansions in one command: split it) $seg"; break; fi
   # drop guarded expansions, then any remaining $VAR / ${VAR...} / $( is unguarded
@@ -511,12 +518,12 @@ fi
 
 if [ -n "$over" ]; then
   if [ "$over" = pieces ]; then what="More than 500 command pieces naming worktree"; else what="More than 20 ssh / shell commands or substitutions"; fi
-  reason="$what in one Bash command: the guard cannot read them all inside the hook timeout, and a timed-out hook allows the command. Split it into several commands. Raw orca worktree removal goes through the concertmaster skill: scripts/teardown.sh <host> <worktree-path>."
+  reason="$what in one Bash command: the guard cannot read them all inside the hook timeout, and a timed-out hook allows the command. Split it into several commands. Raw plugly worktree removal goes through the concertmaster skill: scripts/teardown.sh <host> <worktree-path>."
   jq -n --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
   exit 0
 fi
 if [ -n "$rawwt" ]; then
-  reason="Raw orca worktree removal skips the teardown gates (beads, open follow-ups, salvage, parent and child worktrees). Run the sanctioned path instead: the concertmaster skill scripts/teardown.sh <host> <worktree-path> (dry run), then --apply --salvage; on a remote host run salv3.sh first. Command was: $rawwt"
+  reason="Raw plugly worktree removal skips the teardown gates (beads, open follow-ups, salvage, parent and child worktrees). Run the sanctioned path instead: the concertmaster skill scripts/teardown.sh <host> <worktree-path> (dry run), then --apply --salvage; on a remote host run salv3.sh first. Command was: $rawwt"
   jq -n --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
   exit 0
 fi

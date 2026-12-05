@@ -29,7 +29,7 @@ schema: concertmaster.config/v1
 worktrees: { self_name: concertmaster }
 CFG
 export CM_CONFIG="$ROOT/config.yaml"
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_ORCA_REPO CM_NEVER_TOUCH
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO CM_NEVER_TOUCH
 SK=".agents/skills/concertmaster"
 X="$S/skill-sync.sh"
 

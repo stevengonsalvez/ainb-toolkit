@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fleet-state.sh: the shared fleet state line `cm:state`, one fixed line in the concertmaster's OWN Orca
+# fleet-state.sh: the shared fleet state line `cm:state`, one fixed line in the concertmaster's OWN Plugly
 # worktree comment (no file, no new channel). Why: a lane believed "main frozen" 12 hours after the lift because
 # only the merge lane was told; lanes had no state they could read themselves.
 #
@@ -16,7 +16,7 @@
 #         once every tick. A field not given comes from the ledger (freeze.state, freeze.window, the newest done
 #         deployWindows[].tag), else keeps its last value in the comment, else `unknown` (freeze must be given or known).
 #         The line goes last, so a leading cm:merge-ready stays first. --push (a freeze flipping to on): one
-#         `orca terminal send` to every lane whose name matches fleet_state.push_match (default `-sweeper`, so
+#         `plugly terminal send` to every lane whose name matches fleet_state.push_match (default `-sweeper`, so
 #         pr-sweeper is included) and that has a Claude terminal. Freeze-off needs
 #         no push: leads read the line. It reads the comment back and exits 1 if the line is not what it wrote.
 # read    finds the concertmaster worktree (worktrees.self_name) on EVERY host and prints its state, its age and
@@ -37,7 +37,7 @@
 #         override) on the next fresh line. The override ends at its `until` or at the first fresh cm:state.
 # override  records `cm:override continue until=<now + ttl>` in your own comment (default 2 h) and an audit line with
 #         the reason in your lane journal. The concertmaster (on the owner's word) triggers it by typing
-#         `cm:override continue <reason>` into the lead's terminal with `orca terminal send`.
+#         `cm:override continue <reason>` into the lead's terminal with `plugly terminal send`.
 # validate  exit 0 when the argument is exactly one well-formed cm:state line.
 #
 # Env: CM_NOW (clock), CM_STATE_STALE_MIN (minutes), CM_HOST_TIMEOUT, CM_SELF_HOST / CM_SELF_PATH (the pin), CM_FREEZE_PUSH_MATCH. Exit: 0 ok; 1 failed or blocked; 2 usage.
@@ -48,7 +48,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/fleet-read.sh
 . "$HERE/fleet-read.sh"
 
-ORCA="$(cm_cli)" || exit 2
+PLUGLY="$(cm_cli)" || exit 2
 NOW="${CM_NOW:-$(date -u +%FT%TZ)}"
 # Stale limit: 2 ticks of the SLOWEST tick delay (schedule.tick_delays_s, quiet 1800 s = 60 min), never under 30 min.
 # A fixed 30 min is one quiet tick, so a healthy line would go stale just before the next refresh.
@@ -86,18 +86,18 @@ STATE_JQ='include "comment-segs";
 # ---- own worktree comment (selector active unless --worktree) -----------------------------------
 own_comment() { # <selector> -> prints the comment text; dies when unreadable
   local wsel="$1" out
-  out="$(cm_timeout "${CM_HOST_TIMEOUT:-30}" "$ORCA" worktree show --worktree "$wsel" --json </dev/null 2>"$TMP/show.err")" \
-    || die "orca worktree show $wsel failed: $(head -c 160 "$TMP/show.err")"
+  out="$(cm_timeout "${CM_HOST_TIMEOUT:-30}" "$PLUGLY" worktree show --worktree "$wsel" --json </dev/null 2>"$TMP/show.err")" \
+    || die "plugly worktree show $wsel failed: $(head -c 160 "$TMP/show.err")"
   printf '%s' "$out" | jq -er 'if .ok == true and (.result.worktree | type == "object") then (.result.worktree.comment // "" | if type == "string" then . else "" end) else error("not a worktree") end' 2>/dev/null \
-    || die "orca worktree show $wsel: not a worktree response"
+    || die "plugly worktree show $wsel: not a worktree response"
 }
 own_name() { # <selector>
-  cm_timeout "${CM_HOST_TIMEOUT:-30}" "$ORCA" worktree show --worktree "$1" --json </dev/null 2>/dev/null | jq -r '.result.worktree.displayName // empty'
+  cm_timeout "${CM_HOST_TIMEOUT:-30}" "$PLUGLY" worktree show --worktree "$1" --json </dev/null 2>/dev/null | jq -r '.result.worktree.displayName // empty'
 }
 set_comment() { # <selector> <text>
-  cm_timeout "${CM_HOST_TIMEOUT:-30}" "$ORCA" worktree set --worktree "$1" --comment "$2" --json </dev/null >"$TMP/set.out" 2>"$TMP/set.err" \
-    || die "orca worktree set $1 failed: $(head -c 160 "$TMP/set.err")"
-  jq -e '.ok != false' "$TMP/set.out" >/dev/null 2>&1 || die "orca worktree set $1 was refused: $(head -c 160 "$TMP/set.out")"
+  cm_timeout "${CM_HOST_TIMEOUT:-30}" "$PLUGLY" worktree set --worktree "$1" --comment "$2" --json </dev/null >"$TMP/set.out" 2>"$TMP/set.err" \
+    || die "plugly worktree set $1 failed: $(head -c 160 "$TMP/set.err")"
+  jq -e '.ok != false' "$TMP/set.out" >/dev/null 2>&1 || die "plugly worktree set $1 was refused: $(head -c 160 "$TMP/set.out")"
 }
 # drop_segments <comment> <regex> [flags]: remove every segment (line, or piece of a pipe-joined line) matching the regex; other lines kept as they are.
 drop_segments() {
@@ -192,11 +192,11 @@ push_freeze() {
       [ -n "$path" ] || continue
       n=$((n + 1))
       cm_cli_host_into env "$h"
-      handles="$(cm_timeout 30 "$ORCA" terminal list --worktree "path:$path" ${env[@]+"${env[@]}"} --json </dev/null 2>/dev/null | jq -r '[.result.terminals[]? | select((.agentIdentity // "") == "claude") | .handle] | join(" ")')"
+      handles="$(cm_timeout 30 "$PLUGLY" terminal list --worktree "path:$path" ${env[@]+"${env[@]}"} --json </dev/null 2>/dev/null | jq -r '[.result.terminals[]? | select((.agentIdentity // "") == "claude") | .handle] | join(" ")')"
       if [ -z "$handles" ]; then skipped=$((skipped + 1)); echo "push: $name@$h no Claude terminal, skipped"; continue; fi
       # exactly one: a worktree with two agents is undecidable, so this send follows the same rule
       case "$handles" in *" "*) skipped=$((skipped + 1)); echo "push: $name@$h more than one Claude terminal, skipped"; continue ;; esac
-      if cm_timeout 60 "$ORCA" terminal send --terminal "$handles" --text "$msg" --enter ${env[@]+"${env[@]}"} --json </dev/null >/dev/null 2>&1; then
+      if cm_timeout 60 "$PLUGLY" terminal send --terminal "$handles" --text "$msg" --enter ${env[@]+"${env[@]}"} --json </dev/null >/dev/null 2>&1; then
         sent=$((sent + 1)); echo "push: $name@$h sent"
       else skipped=$((skipped + 1)); echo "push: $name@$h send failed, skipped"; fi
     done < <(jq -r --arg re "$pushre" '.result.worktrees[] | select(((.displayName // "") | ascii_downcase) | test($re)) | [(.displayName // ""), (.path // "")] | @tsv' "$f")
@@ -215,6 +215,8 @@ resolve() {
   self="$(printf '%s' "$CM_SELF_WORKTREE" | tr '[:upper:]' '[:lower:]')"
   # optional pin (config worktrees.self_host / self_path): only THAT host's worktree answers, and the gate blocks while that host is unread
   selfhost="${CM_SELF_HOST:-$(cm_cfg .worktrees.self_host "")}"; selfpath="${CM_SELF_PATH:-$(cm_cfg .worktrees.self_path "")}"
+  # cm_fleet_worktrees labels this box `local`: a fleet name for it (claude-hetzner) must pin the same host
+  selfhost="$(cm_resolve_self_host "$selfhost")"
   # a path without a host would pin nothing: refuse the half pin, the gate blocks (exit 1)
   if [ -n "$selfpath" ] && [ -z "$selfhost" ]; then die "worktrees.self_path needs worktrees.self_host (a path alone pins nothing)"; fi
   mkdir -p "$TMP/res"; cm_fleet_worktrees "$TMP/res"

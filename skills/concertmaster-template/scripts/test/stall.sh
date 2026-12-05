@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # stall.sh (test): the drive ladder check, hermetic. Fixture classify, discover, asks and ledger files in a mktemp dir,
-# the clock injected with CM_NOW, and orca, plugly and gh stubs first on PATH (and as the CLI commands) that log
+# the clock injected with CM_NOW, and plugly and gh stubs first on PATH (and as the CLI commands) that log
 # every call and fail loudly: stall.sh reads files only, so the log must stay empty. Covers each rung boundary
 # (29, 30, 59, 60, 89, 90 min), a rung reached only after the one below was acted, the ladder never skipping (a
 # verdict recorded first counts as rung 1), the PR head sha first-seen reset, every exempt class, unverified hosts
@@ -25,12 +25,12 @@ unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_PROJECT_ID CM_NEVER_T
 # CLI stubs: any call is logged and fails
 mkdir -p "$ROOT/bin" "$ROOT/hm"
 CALLS="$ROOT/cli-calls.log"; : > "$CALLS"
-for t in orca plugly gh ssh; do
+for t in plugly gh ssh; do
   printf '#!/bin/sh\necho "%s $*" >> "%s"\necho "stall test: %s must never be called" >&2\nexit 99\n' "$t" "$CALLS" "$t" > "$ROOT/bin/$t"
   chmod +x "$ROOT/bin/$t"
 done
 export HOME="$ROOT/hm" PATH="$ROOT/bin:$PATH"
-export ORCA_CLI_COMMAND="$ROOT/bin/orca" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
+export PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
 
 # config: the hermetic fixture plus the keys stall.sh reads
 sed -e 's/^  timezone_label: UTC$/&\n  tick_delays_s: { busy: 600, running: 1200, quiet: 1800 }\n  stall_rungs_min: [30, 60, 90]/' \
@@ -76,7 +76,7 @@ SINCE="$(ago 2)"
 item() {
   jq -nc --arg n "$1" --arg c "$2" --argjson i "$3" --arg h "${4:-local}" --arg os "${5:-prefix}" --argjson pr "${6:-null}" --arg o "${7:-dev-sweeper}" \
     '{host: $h, class: $c, path: ("/w/wt/" + $n), repo: "repo", branch: ("b-" + $n), worktreeId: ("id-" + $n),
-      inOrca: true, idleMinutes: $i, pr: $pr, flags: [], reason: "r", suggest: "s", name: $n, owner: $o, ownerSource: $os}'
+      inPlugly: true, idleMinutes: $i, pr: $pr, flags: [], reason: "r", suggest: "s", name: $n, owner: $o, ownerSource: $os}'
 }
 # pr <number> <sha> <updated min ago> [repo|null] [author] [labels json]
 pr() {
@@ -554,7 +554,7 @@ check "F2 no held or Blocked item is a NO-ACTION row" "$(jq -r '[.rows[] | selec
 # F3 asks.sh host list failed: hosts missing from hostsRead are unverified; an ask with no host is unverified
 reset; W="$ROOT/f3"
 HOSTS='[{"name":"local","reachable":true,"truncated":false},{"name":"gce-1","reachable":true,"truncated":false}]'
-UNREACH='[{"host":"host list","error":"orca host list failed"}]'; HREAD='["local"]'
+UNREACH='[{"host":"host list","error":"plugly host list failed"}]'; HREAD='["local"]'
 ITEMS="$(arr "$(item remote1 idle 40 gce-1)" "$(item local1 idle 40)")"
 ASKS="$(jq -nc --arg f "$(ago 40)" '[{host: "gce-1", worktree: "r9", tag: "cm:ask", text: "t", firstSeen: $f},
   {host: null, worktree: "x", tag: "cm:ask", text: "t", firstSeen: $f}]')"
@@ -1535,7 +1535,7 @@ if [ "$(id -u)" != 0 ]; then
 fi
 
 # ---- 14. no fleet CLI, no gh --------------------------------------------------------------------------------------------
-check "orca, plugly, gh and ssh were never called" "$(wc -l < "$CALLS" | tr -d ' ')" "0"
+check "plugly, gh and ssh were never called" "$(wc -l < "$CALLS" | tr -d ' ')" "0"
 
 printf 'stall: %s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -36,7 +36,7 @@ done
 # CM_TEST_KEEP_TMP=1, the invocation a reviewer uses to run no rm at all.
 S="$HERE/config-check.sh"
 mkdir -p "$ROOT/keep" "$ROOT/gone" "$ROOT/empty"
-out="$(env -u ORCA_CLI_COMMAND TMPDIR="$ROOT/keep" CM_TEST_KEEP_TMP=1 bash "$S" 2>&1)"; rc=$?
+out="$(env -u PLUGLY_CLI_COMMAND TMPDIR="$ROOT/keep" CM_TEST_KEEP_TMP=1 bash "$S" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && ok "config-check.sh with CM_TEST_KEEP_TMP=1 still passes" || bad "keep rc" "rc=$rc"
 left="$(find "$ROOT/keep" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
 [ "$left" = 1 ] && ok "and leaves its temp dir" || bad "keep dir" "left=$left"
@@ -44,14 +44,14 @@ case "$out" in *"CM_TEST_KEEP_TMP set, kept "*) ok "and says which dir it kept" 
 if [ "${CM_TEST_KEEP_TMP:-}" = 1 ]; then
   printf 'SKIP the default and empty-value cleanup cases (this run keeps its temp dirs: CM_TEST_KEEP_TMP is set)\n'
 else
-  env -u ORCA_CLI_COMMAND -u CM_TEST_KEEP_TMP TMPDIR="$ROOT/gone" bash "$S" >/dev/null 2>&1; rc=$?
+  env -u PLUGLY_CLI_COMMAND -u CM_TEST_KEEP_TMP TMPDIR="$ROOT/gone" bash "$S" >/dev/null 2>&1; rc=$?
   left="$(find "$ROOT/gone" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
   [ "$rc" = 0 ] && [ "$left" = 0 ] && ok "without the switch the temp dir is removed as before" || bad "default cleanup" "rc=$rc left=$left"
-  env -u ORCA_CLI_COMMAND TMPDIR="$ROOT/empty" CM_TEST_KEEP_TMP= bash "$S" >/dev/null 2>&1
+  env -u PLUGLY_CLI_COMMAND TMPDIR="$ROOT/empty" CM_TEST_KEEP_TMP= bash "$S" >/dev/null 2>&1
   left="$(find "$ROOT/empty" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
   [ "$left" = 0 ] && ok "an empty CM_TEST_KEEP_TMP is off" || bad "empty value" "left=$left"
   mkdir -p "$ROOT/zero"
-  env -u ORCA_CLI_COMMAND TMPDIR="$ROOT/zero" CM_TEST_KEEP_TMP=0 bash "$S" >/dev/null 2>&1
+  env -u PLUGLY_CLI_COMMAND TMPDIR="$ROOT/zero" CM_TEST_KEEP_TMP=0 bash "$S" >/dev/null 2>&1
   left="$(find "$ROOT/zero" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
   [ "$left" = 0 ] && ok "CM_TEST_KEEP_TMP=0 is off" || bad "zero value" "left=$left"
 fi

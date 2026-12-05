@@ -11,7 +11,7 @@
 #
 # Scope: every agent terminal (a standing lane or a worker) whose worktree path matches worktrees.path_match, on every
 # host, except worktrees.never_touch. Handles are re-resolved from the worktree path on every run
-# (`orca terminal list`), never cached. Each pane is read with `orca terminal read --screen` and only its last
+# (`plugly terminal list`), never cached. Each pane is read with `plugly terminal read --screen` and only its last
 # CM_STALL_LINES (default 25) non-empty lines are judged, so old scrollback never counts.
 # The match is the extended regex in config `stalls.regex` (env CM_STALL_REGEX), default "Do you want to proceed".
 #
@@ -41,7 +41,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "${CM_PATH_MATCH:-}" ] || { cm_warn "pane-stalls.sh: set worktrees.path_match in config (or CM_PATH_MATCH)"; exit 2; }
-ORCA="$(cm_cli)" || exit 2
+PLUGLY="$(cm_cli)" || exit 2
 SAN="$HERE/jsanitize"
 NEVER="${CM_NEVER_TOUCH:-$(cm_cfg .worktrees.never_touch)}"
 RE="${CM_STALL_REGEX:-$(cm_cfg .stalls.regex "Do you want to proceed")}"
@@ -74,7 +74,7 @@ while IFS= read -r hrow; do
   host="$(jq -r '.host' <<<"$hrow")"; wlf="$(jq -r '.file' <<<"$hrow")"
   envargs=(); cm_cli_host_into envargs "$host"
   tl="$TMP/terminals-$host.json"
-  if ! cm_timeout "$TOUT" "$ORCA" terminal list --json ${envargs[@]+"${envargs[@]}"} </dev/null 2>/dev/null | "$SAN" > "$tl" \
+  if ! cm_timeout "$TOUT" "$PLUGLY" terminal list --json ${envargs[@]+"${envargs[@]}"} </dev/null 2>/dev/null | "$SAN" > "$tl" \
      || ! jq -e '.ok == true and (.result.terminals | type == "array")' "$tl" >/dev/null 2>&1; then
     row UNREAD "-" "$host" "-" "terminals not listed on this host: panes not read"
     continue
@@ -84,7 +84,7 @@ while IFS= read -r hrow; do
     [ -n "$handle" ] || continue
     lane="$(jq -r --arg p "$wpath" '[.result.worktrees[]? | select(.path == $p) | (.displayName // empty)] | first // ($p | split("/") | last)' "$wlf")"
     if jq -e --arg n "$lane" 'index($n | ascii_downcase) != null' "$TMP/never.json" >/dev/null 2>&1; then continue; fi
-    scr="$(cm_timeout "$TOUT" "$ORCA" terminal read --terminal "$handle" --screen --json ${envargs[@]+"${envargs[@]}"} </dev/null 2>/dev/null | "$SAN" \
+    scr="$(cm_timeout "$TOUT" "$PLUGLY" terminal read --terminal "$handle" --screen --json ${envargs[@]+"${envargs[@]}"} </dev/null 2>/dev/null | "$SAN" \
       | jq -r 'if .ok == true then ((.result.terminal.tail // .result.screen // .result.text // empty) | if type == "array" then join("\n") else tostring end) else empty end' 2>/dev/null)" || scr=""
     if [ -z "$(printf '%s' "$scr" | tr -d '[:space:]')" ]; then row UNREAD "$lane" "$host" "$handle" "pane not readable"; continue; fi
     NREAD=$((NREAD + 1))

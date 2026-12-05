@@ -1,7 +1,7 @@
 # Test fixture: a minimal ownership config for classify-ownership.sh.
 schema: concertmaster.config/v1
 worktrees:
-  orca_repo: acme-app
+  plugly_repo: acme-app
   self_name: concertmaster
   never_touch: [other-repo, shared-tool, n9, nx]
 ownership:

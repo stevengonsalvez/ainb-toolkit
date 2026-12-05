@@ -33,8 +33,8 @@ J
 NOW=1791600000000; OLD=$((NOW - 600000))
 row() { # row <name> <repo> <comment> <agents: live|none|done> <extra-json>
   jq -cn --arg n "$1" --arg repo "$2" --arg c "$3" --arg a "$4" --argjson x "${5:-{\}}" --argjson old "$OLD" '
-    ({host: "local", path: ("/w/" + $n), displayName: $n, repo: $repo, status: "idle", comment: $c, source: "orca",
-      worktreeId: null, isMainWorktree: false, childWorktreeIds: [], inOrca: true,
+    ({host: "local", path: ("/w/" + $n), displayName: $n, repo: $repo, status: "idle", comment: $c, source: "plugly",
+      worktreeId: null, isMainWorktree: false, childWorktreeIds: [], inPlugly: true,
       liveTerminalCount: (if $a == "live" then 1 else 0 end),
       agents: (if $a == "live" then [{state: "working", paneKey: "p1", updatedAt: $old}]
                elif $a == "done" then [{state: "done", paneKey: "p1", updatedAt: $old}] else [] end),
@@ -44,7 +44,7 @@ row() { # row <name> <repo> <comment> <agents: live|none|done> <extra-json>
 S=acme-app
 {
   # leads: lead-a live, lists workers in three marker styles; lead-b session gone
-  row lead-a $S "WORKERS I OWN (plain): odd-beta (PR 7), n9 (never), odd-stale (re-homed) | ORCHESTRATED (Orca): odd-eta (ctx_1) | MERGED today: late-theta" live
+  row lead-a $S "WORKERS I OWN (plain): odd-beta (PR 7), n9 (never), odd-stale (re-homed) | ORCHESTRATED (Plugly): odd-eta (ctx_1) | MERGED today: late-theta" live
   row lead-b $S "OWNED (lead-b): [1] lead-b (this) [2] fixed-iota (#9 merged), after-merge-kappa; SWEEP DONE: torn down torn-zeta" none
   row concertmaster $S "" live
   row release-tester $S "cm:idle" live
@@ -83,8 +83,8 @@ S=acme-app
   row idle-orphan $S "" none
   row ghost-w $S "cm:working" live
   row wa-v2.x $S "" live
-  row scratch-v2 $S "" none '{"path": "/tmp/agent-1000/-home-user-workspaces-acme-app-wa-v2-x/abc/scratchpad/scratch-v2", "source": "git", "inOrca": false}'
-  row scratch-sub $S "" none '{"path": "/tmp/agent-1000/-home-user-workspaces-acme-app-Wa-Alpha-src/abc/scratchpad/scratch-sub", "source": "git", "inOrca": false}'
+  row scratch-v2 $S "" none '{"path": "/tmp/agent-1000/-home-user-workspaces-acme-app-wa-v2-x/abc/scratchpad/scratch-v2", "source": "git", "inPlugly": false}'
+  row scratch-sub $S "" none '{"path": "/tmp/agent-1000/-home-user-workspaces-acme-app-Wa-Alpha-src/abc/scratchpad/scratch-sub", "source": "git", "inPlugly": false}'
   # lists name after SWEEP DONE: not owned; "MERGED today" list is not a marker: not owned
   row torn-zeta $S "" live
   row late-theta $S "" live
@@ -98,9 +98,9 @@ S=acme-app
   # contested: two leads list it
   row shared-lambda $S "cm:working" live
   # git-only worktree inside a worker's scratch dir
-  row scratch-wt $S "" none '{"path": "/tmp/agent-1000/-home-user-workspaces-acme-app-wa-alpha/abc/scratchpad/scratch-wt", "source": "git", "inOrca": false}'
+  row scratch-wt $S "" none '{"path": "/tmp/agent-1000/-home-user-workspaces-acme-app-wa-alpha/abc/scratchpad/scratch-wt", "source": "git", "inPlugly": false}'
   # a git-only worktree whose scratch parent is gone, no ledger worker, no PR: an untracked-lane, still counted as an orphan
-  row lost-wt $S "" none '{"path": "/tmp/agent-1000/-home-user-workspaces-acme-app-vanished-worker/abc/scratchpad/lost-wt", "source": "git", "inOrca": false}'
+  row lost-wt $S "" none '{"path": "/tmp/agent-1000/-home-user-workspaces-acme-app-vanished-worker/abc/scratchpad/lost-wt", "source": "git", "inPlugly": false}'
   # cm:child lines (lane charter form): one name per line, the rest of the line is a description
   row child-lead $S $'cm:working\ncm:child ch-one (PR 12 merged, tests green)\ncm:child CH-Two. merged #7 ch-nope\n(cm:child ch-paren)\ncm:child ch-three\ncm:child cm_under (x)\ncm:child cm-host@host-b (on another host)\ncm:child cm-nosp(PR 12 merged)\ncm:child `cm-tick` ok\ncm:child [cm-brk]\ncm:child cm-slash/ here\nnote (retired | cm:child cm-inparen)\ncm:working cm:child cm-pref\ncm:child (renamed) cm-fall' live
   row cm-nosp $S "" live

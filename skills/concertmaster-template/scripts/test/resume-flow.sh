@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # resume-flow.sh: integration test for roster.sh and resume.sh with a STUBBED
-# orca. A synthetic roster holds live, dead, offline, duplicate, missing and
-# failed rows; the stub records every orca call and the test asserts which
+# plugly. A synthetic roster holds live, dead, offline, duplicate, missing and
+# failed rows; the stub records every plugly call and the test asserts which
 # calls were made (and, more important, which were not), plus the table.
-# Touches nothing outside a mktemp dir. No real orca, no network.
+# Touches nothing outside a mktemp dir. No real plugly, no network.
 #
 #   scripts/test/resume-flow.sh         # exit 0 when every case passes
 # shellcheck disable=SC2016  # check bodies are single-quoted on purpose: they are eval-ed later
@@ -27,8 +27,8 @@ cp "$(command -v sleep)" "$ROOT/bin/claude"
 PROC_PID=$!
 PROCWT="$(cd "$ROOT/wtproc" && pwd -P)"
 
-# ---- stubbed orca -------------------------------------------------------------
-cat > "$STUB/orca" <<'S'
+# ---- stubbed plugly -----------------------------------------------------------
+cat > "$STUB/plugly" <<'S'
 #!/usr/bin/env bash
 # Records the call, serves fixtures. Env: STUB_DIR.
 echo "$*" >> "$STUB_DIR/calls.log"
@@ -74,11 +74,11 @@ case "$1 $2" in
     fi ;;
   "terminal send")
     echo '{"ok":true,"result":{"send":{"accepted":true}}}' ;;
-  *) echo "stub orca: unexpected call: $*" >&2; exit 2 ;;
+  *) echo "stub plugly: unexpected call: $*" >&2; exit 2 ;;
 esac
 S
-chmod +x "$STUB/orca"
-export STUB_DIR="$STUB" ORCA_CLI_COMMAND="$STUB/orca"
+chmod +x "$STUB/plugly"
+export STUB_DIR="$STUB" PLUGLY_CLI_COMMAND="$STUB/plugly"
 export CM_TEST=1
 export CM_TEST_CLAUDE_CWDS_CMD="cat $STUB/cwds.txt"
 
@@ -113,7 +113,7 @@ ps_row() { # ps_row <path> <panes> <liveTerminalCount> [worktreeId]: panes = num
   ps_row /x/sub-lane 0 1                 # live through a claude process inside a subdirectory
   ps_row /x/idshared 0 0                 # two roster rows, different paths, one worktree id: no create
   ps_row /x/variant 0 0                  # two roster rows, /x/variant and /x/./variant/: no create
-  ps_row /x/byid-live 0 0 wt-byid-live   # roster path stale, matched by id; the process is in Orca's path
+  ps_row /x/byid-live 0 0 wt-byid-live   # roster path stale, matched by id; the process is in Plugly's path
   ps_row /x/byid 0 0 wt-by-id            # roster path differs, matched by worktreeId
   ps_row "$PROCWT" 0 1                   # a real claude-named process owns this cwd: live
 } | jq -s '{ok: true, result: {worktrees: ., totalCount: length}}' > "$STUB/ps-local.json"
@@ -226,7 +226,7 @@ check "menu only in the replayed transcript, Claude at the bottom: nudged" 'has_
 check "live agent appeared since the census: re-check stops the create" 'has_line "late-lane +live +live agent appeared since the census"'
 check "two roster rows on one worktree: one decision, none acted"   'has_line "shared-a +duplicate +roster rows share" && has_line "shared-b +duplicate +roster rows share" && has_line "^ask Owner: shared-a: several roster rows"'
 check "matched by worktreeId when the roster path differs"          'has_line "byid-lane +dead +.*nudged \(#4721\)"'
-check "matched by id with a stale roster path: the process check uses Orca's path" 'has_line "byid-live +live +left alone"'
+check "matched by id with a stale roster path: the process check uses Plugly's path" 'has_line "byid-live +live +left alone"'
 check "claude process inside a subdirectory counts as live"         'has_line "sub-lane +live +left alone"'
 check "nudge text has no shell metacharacter, quote or backtick"    'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "migrate a")"; [ -n "$line" ] && ! printf "%s" "$line" | grep -q "[;|&<>\`$\"]" && ! printf "%s" "$line" | grep -q "[$(printf "\047")]"'
 check "one worktree id, two roster paths: duplicate, none acted" 'has_line "idshared-a +duplicate +roster rows resolve to one worktree" && has_line "idshared-b +duplicate +roster rows resolve to one worktree"'
@@ -294,7 +294,7 @@ rm -f "$R"; : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "
 OUT="$("$SCRIPTS/resume.sh" 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "missing roster: rewritten from ledger, then resumed" '[ -s "$R" ] && has_line "dev-sweeper +dead +claude --continue --model sonnet, nudged \(#4612\)"'
 rm -f "$R" "$CM_HOME/ledger.json"; : > "$STUB/calls.log"
-check "no roster and no ledger: exit 1, no orca call" '! "$SCRIPTS/resume.sh" >/dev/null 2>&1 && [ ! -s "$STUB/calls.log" ]'
+check "no roster and no ledger: exit 1, no plugly call" '! "$SCRIPTS/resume.sh" >/dev/null 2>&1 && [ ! -s "$STUB/calls.log" ]'
 
 echo "--- stale roster: a worker the ledger retired is not resumed"
 cat > "$CM_HOME/ledger.json" <<'J'
@@ -421,7 +421,7 @@ check "process-check override is ignored without CM_TEST=1"  'grep -q "ignored (
 echo "--- lock"
 mkdir "$CM_HOME/resume.lock"; echo "$$" > "$CM_HOME/resume.lock/pid"
 : > "$STUB/calls.log"
-check "live lock holder: exit 4, no orca call"       '"$SCRIPTS/resume.sh" >/dev/null 2>&1; [ $? = 4 ] && [ ! -s "$STUB/calls.log" ]'
+check "live lock holder: exit 4, no plugly call"       '"$SCRIPTS/resume.sh" >/dev/null 2>&1; [ $? = 4 ] && [ ! -s "$STUB/calls.log" ]'
 echo 999999 > "$CM_HOME/resume.lock/pid"
 check "stale lock reclaimed, run proceeds, lock released" '"$SCRIPTS/resume.sh" >/dev/null 2>&1; [ ! -d "$CM_HOME/resume.lock" ]'
 
@@ -442,7 +442,7 @@ trow() { # trow <worktree-path> <handle> <agentIdentity or null>
   lps /z/ent-only 1 "$(hist 1 working)"            # a working entry, no terminal row for it at all
   lps /z/other-tree 1 "$(hist 3 'done')"           # bare shell here; the identified terminal belongs to another worktree
   lps /z/by-path 1 "$(hist 3 'done')"              # identified terminal has no worktreeId, only an un-normalised path
-  lps /z/zero-ltc 0 "$(hist 4 'done')"             # Orca says no terminal is open: dead without needing the list
+  lps /z/zero-ltc 0 "$(hist 4 'done')"             # Plugly says no terminal is open: dead without needing the list
   lps /z/late-term 1 "$(hist 3 'done')"            # bare shell at the census; an identified terminal shows up before the re-check
   lps /z/no-row 1 "$(hist 3 'done')"               # a terminal is open, but no list row names this worktree
   lps /z/no-row-proc 1 "$(hist 3 'done')"          # the same, and a claude process owns the cwd
@@ -496,7 +496,7 @@ mv "$STUB/terms-local.json" "$STUB/terms-local.keep"
 lrun nolist
 check "(4a) terminal list cannot be read (CLI fails): unknown, left alone, nothing created or sent" 'has_line "nolist +unknown +live count unreadable, left alone" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$RC" = 3 ]'
 lrun zero-ltc
-check "(4b) unreadable list, liveTerminalCount 0 (Orca: nothing open): still dead and resumed, the list is not needed" 'has_line "zero-ltc +dead +claude --continue --model sonnet, nudged \(#9008\)" && [ "$(creates)" = 1 ]'
+check "(4b) unreadable list, liveTerminalCount 0 (Plugly: nothing open): still dead and resumed, the list is not needed" 'has_line "zero-ltc +dead +claude --continue --model sonnet, nudged \(#9008\)" && [ "$(creates)" = 1 ]'
 echo 'this is not json' > "$STUB/terms-local.json"
 lrun nolist
 check "(4c) malformed terminal list: unknown, left alone" 'has_line "nolist +unknown +live count unreadable, left alone" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'

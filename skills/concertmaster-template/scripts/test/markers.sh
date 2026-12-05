@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# markers.py test: Orca worktree-list replies as fixtures. Asserts which comments yield a
+# markers.py test: Plugly worktree-list replies as fixtures. Asserts which comments yield a
 # (worktree, #pr, sha) pair and which are rejected: the marker must start the comment or follow " | ",
 # the first pair may follow prose before the next cm: token, further pairs only across whitespace, "|",
 # commas and parenthesised notes, a bare or reworded marker never counts, and bad input prints nothing.

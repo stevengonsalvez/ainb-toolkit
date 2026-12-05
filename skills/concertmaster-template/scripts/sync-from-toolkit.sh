@@ -70,6 +70,29 @@ SRC="$(cd "$SRC" && pwd)"
 [ "$SRC" != "$TARGET" ] || die "source and target are the same directory" 2
 case "$TARGET/" in "$SRC"/*) die "target is inside the source tree" 2 ;; esac
 
+# Refuse before replacing scripts if the target config sets an incompatible cli (e.g. legacy cli: orca).
+if [ -f "$TARGET/config.yaml" ]; then
+  cfg_cli=""; cfg_legacy_repo=0
+  if command -v yq >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    cfg_json="$(yq -o=json -I=0 '.' "$TARGET/config.yaml" 2>/dev/null || printf '{}')"
+    cfg_cli="$(printf '%s' "$cfg_json" | jq -r '.cli // empty | tostring' 2>/dev/null || true)"
+    if printf '%s' "$cfg_json" | jq -e '((.worktrees.plugly_repo // "") == "") and ((.worktrees.orca_repo // "") != "")' >/dev/null 2>&1; then   # legacy Orca compat (D-orca-compat)
+      cfg_legacy_repo=1
+    fi
+  else
+    cfg_cli="$(awk '/^cli:[[:space:]]*/ { sub(/^cli:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); gsub(/^["'\'']|["'\'']$/, ""); print; exit }' "$TARGET/config.yaml" 2>/dev/null || true)"
+  fi
+  if [ -n "$cfg_cli" ] && [ "$cfg_cli" != "plugly" ]; then
+    if [ "$cfg_cli" = "orca" ]; then   # legacy Orca compat (D-orca-compat)
+      die "REFUSED: $TARGET/config.yaml sets legacy cli: orca (incompatible with synced scripts, which exit 2 on cli: orca). migrate to cli: plugly (or remove cli:) before syncing."   # legacy Orca compat (D-orca-compat)
+    fi
+    die "REFUSED: $TARGET/config.yaml sets unsupported cli: $cfg_cli (must be plugly or unset). migrate to cli: plugly before syncing."
+  fi
+  if [ "$cfg_legacy_repo" = 1 ]; then   # legacy Orca compat (D-orca-compat)
+    printf 'sync-from-toolkit: WARNING: %s/config.yaml sets legacy worktrees.orca_repo without worktrees.plugly_repo; rename to worktrees.plugly_repo and run scripts/config-check.sh\n' "$TARGET" >&2   # legacy Orca compat (D-orca-compat)
+  fi
+fi
+
 # ---- what is the engine -----------------------------------------------------------
 # Directories copied whole, and the top-level files copied one by one. Everything else in the
 # source (and anything the project keeps beside them) is out of scope.

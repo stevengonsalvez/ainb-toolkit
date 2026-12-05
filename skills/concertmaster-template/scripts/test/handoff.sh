@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
-# handoff.sh test: a STUBBED Orca CLI (ORCA_CLI_COMMAND), synthetic files, no real share. `share` prints the link
+# handoff.sh test: a STUBBED Plugly CLI (PLUGLY_CLI_COMMAND), synthetic files, no real share. `share` prints the link
 # and only the link, passes --environment through, and fails with a clear stderr line on a missing file, a file that is
 # not .md/.html, a CLI that exits non-zero, a refusal (ok:false), a reply that is not JSON and a reply with no link;
 # it never prints the reply body. `check` flags each host-local pattern (~/.concertmaster, $CM_HOME, the configured
@@ -21,8 +21,8 @@ PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n%s\n' "$1" "${2:-}"; }
 
-# Stub Orca CLI. STUB_MODE picks the reply; every call's argv is appended to $STUB_LOG.
-STUB="$ROOT/stub-orca"
+# Stub Plugly CLI. STUB_MODE picks the reply; every call's argv is appended to $STUB_LOG.
+STUB="$ROOT/stub-plugly"
 cat > "$STUB" <<'E'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${STUB_LOG:?}"
@@ -32,7 +32,7 @@ case "${STUB_MODE:-ok}" in
   anywhere)  printf '{"ok":true,"result":{"shared":{"where":[{"href":"https://example.test/a/deep"}]}}}\n' ;;
   otherurl)  printf '{"ok":true,"result":{"docs":"https://example.test/docs","warnings":["https://example.test/warn"],"id":"i"}}\n' ;;
   multiline) printf '{\n  "ok": true,\n  "result": {\n    "url": "https://example.test/a/pretty"\n  }\n}\n' ;;
-  trailing)  printf '{"ok":true,"result":{"url":"https://example.test/a/before-notice"}}\nupdate available: run orca update\n{ not json' ;;
+  trailing)  printf '{"ok":true,"result":{"url":"https://example.test/a/before-notice"}}\nupdate available: run plugly update\n{ not json' ;;
   warn)      printf 'warning: slow link\n{ "level": "warn" }\n' >&2; printf '{"ok":true,"result":{"link":"https://example.test/a/warned"}}\n' ;;
   fail)      printf '{"ok":false,"error":{"code":"artifact_sharing_disabled","message":"Publishing artifacts is off"}}\n'; exit 1 ;;
   toplevel)  printf '{"ok":true,"result":{"id":"i"},"url":"https://example.test/a/top"}\n' ;;
@@ -50,7 +50,7 @@ case "${STUB_MODE:-ok}" in
 esac
 E
 chmod +x "$STUB"
-export ORCA_CLI_COMMAND="$STUB" STUB_LOG="$ROOT/stub.log"
+export PLUGLY_CLI_COMMAND="$STUB" STUB_LOG="$ROOT/stub.log"
 
 F="$ROOT/plan.md"; printf '# plan\n\nbody\n' > "$F"
 H="$ROOT/page.html"; printf '<p>x</p>\n' > "$H"
@@ -68,7 +68,7 @@ run ok share "$F"
 [ "$RC" = 0 ] && [ "$OUT" = "https://example.test/a/abc123" ] && ok "share prints the link on stdout" || bad "share link" "rc=$RC out=$OUT err=$ERR"
 [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 1 ] && ok "and only the link (one line)" || bad "extra stdout" "$OUT"
 case "$OUT$ERR" in *SECRET-TOKEN*) bad "token printed" "$OUT $ERR" ;; *) ok "the token in the reply is never printed" ;; esac
-grep -qx "artifacts share $F --json" "$STUB_LOG" && ok "it runs: artifacts share <file> --json (through the ORCA_CLI_COMMAND stub = cm_cli)" || bad "argv" "$(cat "$STUB_LOG")"
+grep -qx "artifacts share $F --json" "$STUB_LOG" && ok "it runs: artifacts share <file> --json (through the PLUGLY_CLI_COMMAND stub = cm_cli)" || bad "argv" "$(cat "$STUB_LOG")"
 
 run ok share "$H"
 [ "$RC" = 0 ] && ok "an .html file is accepted" || bad "html" "rc=$RC $ERR"
@@ -132,7 +132,7 @@ run ok share
 [ "$RC" = 2 ] && ok "no file is a usage error (exit 2)" || bad "no file" "rc=$RC"
 
 run fail share "$F"
-[ "$RC" = 1 ] && [ -z "$OUT" ] && case "$ERR" in *"Orca CLI failed"*"Publishing artifacts is off"*) true ;; *) false ;; esac && ok "a CLI that exits non-zero fails with the CLI's own message" || bad "cli fail" "rc=$RC err=$ERR"
+[ "$RC" = 1 ] && [ -z "$OUT" ] && case "$ERR" in *"Plugly CLI failed"*"Publishing artifacts is off"*) true ;; *) false ;; esac && ok "a CLI that exits non-zero fails with the CLI's own message" || bad "cli fail" "rc=$RC err=$ERR"
 run stderr share "$F"
 [ "$RC" = 1 ] && [ -z "$OUT" ] && case "$ERR" in *"exit 3"*"withheld"*) true ;; *) false ;; esac && ok "a stderr-only failure is reported without its text" || bad "stderr fail" "rc=$RC err=$ERR"
 run leak share "$F"
@@ -163,7 +163,7 @@ run badlink share "$F"
 [ "$RC" = 1 ] && [ -z "$OUT" ] && ok "a non-http(s) value is not taken for a link" || bad "bad link" "rc=$RC out=$OUT"
 
 # a CLI that cannot be found at all
-OUT="$(ORCA_CLI_COMMAND="$ROOT/no-such-cli" bash "$HF" share "$F" 2>"$ROOT/err")"; RC=$?
+OUT="$(PLUGLY_CLI_COMMAND="$ROOT/no-such-cli" bash "$HF" share "$F" 2>"$ROOT/err")"; RC=$?
 [ "$RC" = 1 ] && [ -z "$OUT" ] && ok "a missing CLI fails (exit 1, no stdout)" || bad "no cli" "rc=$RC out=$OUT $(cat "$ROOT/err")"
 
 # ---- check ----

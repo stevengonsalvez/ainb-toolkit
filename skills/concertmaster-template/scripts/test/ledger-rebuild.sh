@@ -35,13 +35,13 @@ case "$1 $2" in
 esac
 EOF
 chmod +x "$ROOT/bin/fleet"
-unset CM_ORG CM_REPO CM_LEDGER CM_LEDGER_BAK CM_PROJECT_ID CM_SELF_WORKTREE CM_PATH_MATCH CM_ORCA_REPO PLUGLY_CLI_COMMAND CM_CLI_KIND
-export PATH="$ROOT/bin:$PATH" STUB="$ROOT/stub" CM_HOME="$ROOT/cm" TMPDIR="$ROOT/tmp" ORCA_CLI_COMMAND="$ROOT/bin/fleet"
+unset CM_ORG CM_REPO CM_LEDGER CM_LEDGER_BAK CM_PROJECT_ID CM_SELF_WORKTREE CM_PATH_MATCH CM_PLUGLY_REPO PLUGLY_CLI_COMMAND CM_CLI_KIND
+export PATH="$ROOT/bin:$PATH" STUB="$ROOT/stub" CM_HOME="$ROOT/cm" TMPDIR="$ROOT/tmp" PLUGLY_CLI_COMMAND="$ROOT/bin/fleet"
 cat > "$ROOT/config.yaml" <<'EOF'
 schema: concertmaster.config/v1
 project: { id: acme, name: acme, owner: { name: owner, id: owner } }
 github: { org: AcmeOrg, main_repo: acme-app }
-worktrees: { orca_repo: acme-app, path_match: "/acme-app/", self_name: concertmaster, never_touch: [] }
+worktrees: { plugly_repo: acme-app, path_match: "/acme-app/", self_name: concertmaster, never_touch: [] }
 hosts:
   home: local
   defaults: { role: general, maxWorkers: 4 }

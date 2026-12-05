@@ -2,7 +2,7 @@
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # teardown-gates.sh: behaviour tests for teardown.sh's ledger, standing, beads and follow-up
 # gates. Builds a throwaway repo whose origin is a local bare repo (so
-# `git fetch` is real), linked worktrees, a ledger, and stubs for orca, gh and
+# `git fetch` is real), linked worktrees, a ledger, and stubs for plugly, gh and
 # bd, then dry-runs teardown.sh per case and checks the exit code and output.
 # Nothing outside a mktemp dir is touched. --apply runs only in the "apply"
 # section, against sandbox worktrees, with HOME and CM_HOME inside the dir.
@@ -87,22 +87,34 @@ cat > "$ROOT/bin/gh" <<G
 # STUB_GH=none: the branch has no PR at all; default MERGED
 if [ "\${STUB_GH:-}" = none ]; then echo '[]'; else echo '[{"number":1,"state":"MERGED","headRefOid":"$SHA"}]'; fi
 G
-cat > "$ROOT/bin/orca-stub" <<'O'
+cat > "$ROOT/bin/plugly-stub" <<'O'
 #!/usr/bin/env bash
 case "$1 $2" in
-  "worktree ps") [ "${STUB_ORCA_NONE:-0}" = 1 ] && { echo '{"result":{"worktrees":[]}}'; exit 0; }
-    jq -cn --arg p "$STUB_PATH" --arg n "${STUB_NAME:-x}" --arg id "${STUB_WID:-r::x}" --arg c "${STUB_COMMENT:-}" \
-    '{result:{worktrees:[{path:$p,worktreeId:$id,displayName:$n,comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0}]}}' ;;
+  # STUB_XSTORE=<instance id>: the worktree row carries that instance id, host list adds remote-1, and remote-1 holds a
+  # top-level worktree whose show names that instance as its cross-store parent (STUB_XSTORE_READ_FAIL=1: remote-1 unreadable)
+  "host list") echo '{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"}]}}' ;;
+  "worktree show") [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
+    # STUB_XSTORE_UNRELATED=1: the remote worktree has no cross-store parent at all
+    [ "${STUB_XSTORE_UNRELATED:-0}" = 1 ] && { echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":null}}}'; exit 0; }
+    jq -cn --arg i "${STUB_XSTORE:-}" '{ok:true,result:{worktree:{parentWorktreeId:null,crossStoreLineage:{parent:{installationId:"inst-local",instanceId:$i}}}}}' ;;
+  "worktree ps") [ "${STUB_PLUGLY_NONE:-0}" = 1 ] && { echo '{"result":{"worktrees":[]}}'; exit 0; }
+    case " $* " in *" --environment remote-1 "*) if [ -n "${STUB_XSTORE:-}" ]; then   # else remote-1 is the teardown host: the row below
+      [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
+      # STUB_XSTORE_PS: the whole result object of the remote list (a truncated or host-omitting reply)
+      [ -z "${STUB_XSTORE_PS:-}" ] || { printf '{"result":%s}\n' "$STUB_XSTORE_PS"; exit 0; }
+      echo '{"result":{"installationId":"inst-r1","worktrees":[{"worktreeId":"r2::/r1/xchild","parentWorktreeId":null,"isMainWorktree":false}]}}'; exit 0; fi ;; esac
+    jq -cn --arg p "$STUB_PATH" --arg n "${STUB_NAME:-x}" --arg id "${STUB_WID:-r::x}" --arg c "${STUB_COMMENT:-}" --arg x "${STUB_XSTORE:-}" \
+    '{result:{installationId:"inst-local",worktrees:[{path:$p,worktreeId:$id,displayName:$n,comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0} + (if $x != "" then {worktreeInstanceId:$x} else {} end)]}}' ;;
   # STUB_TERM_FILE present = one live claude terminal; close removes it
   # unless STUB_TERM_STICKY=1. Closes are logged to STUB_BD_LOG for ordering.
   "terminal list") if [ -n "${STUB_TERM_FILE:-}" ] && [ -e "$STUB_TERM_FILE" ]; then
       echo '{"result":{"terminals":[{"handle":"term_a","agentIdentity":"claude"}]}}'
     else echo '{"result":{"terminals":[]}}'; fi ;;
-  "terminal close") printf 'orca|terminal close %s\n' "$4" >> "${STUB_BD_LOG:-/dev/null}"
+  "terminal close") printf 'plugly|terminal close %s\n' "$4" >> "${STUB_BD_LOG:-/dev/null}"
     [ "${STUB_TERM_STICKY:-0}" = 1 ] || rm -f "${STUB_TERM_FILE:-/nonexistent}" ;;
-  # Orca without --force: a plain git worktree remove, which refuses untracked files.
-  "worktree rm") [ -n "${STUB_ORCA_RM_MAIN:-}" ] || exit 0
-    exec git -C "$STUB_ORCA_RM_MAIN" worktree remove "$STUB_PATH" ;;
+  # Plugly without --force: a plain git worktree remove, which refuses untracked files.
+  "worktree rm") [ -n "${STUB_PLUGLY_RM_MAIN:-}" ] || exit 0
+    exec git -C "$STUB_PLUGLY_RM_MAIN" worktree remove "$STUB_PATH" ;;
 esac
 O
 cat > "$ROOT/bin/bd-stub" <<'B'
@@ -140,8 +152,8 @@ if [ -n "${STUB_BD_ERR:-}" ]; then printf 'Warning: noise\n%s\n' "$STUB_BD_ERR" 
 [ "${STUB_BD_FAIL:-0}" = 1 ] && exit 1
 cat "${STUB_BD_JSON:-/dev/null}"
 B
-chmod +x "$ROOT/bin/gh" "$ROOT/bin/orca-stub" "$ROOT/bin/bd-stub"
-export PATH="$ROOT/bin:$PATH" ORCA_CLI_COMMAND="$ROOT/bin/orca-stub"
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/plugly-stub" "$ROOT/bin/bd-stub"
+export PATH="$ROOT/bin:$PATH" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly-stub"
 
 ledger() { printf '%s' "$1" > "$CM_HOME/ledger.json"; }
 # w <path> [extra json fields]: a ledger worker on host local.
@@ -192,6 +204,17 @@ run "no ledger worker for the path"                        3 'standing state unk
 ledger "{\"workers\":{\"w-a\":{\"host\":\"remote-1\",\"path\":\"$W1\",\"standing\":false}}}"
 run "worker on another host does not match"                3 'no live ledger worker' "$W1"
 
+echo "== cross-store children"
+one "$W1" '"standing":false'
+STUB_XSTORE=inst-wt-1 run "a child in another store names this worktree: refused" 3 'has cross-store child worktrees' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_READ_FAIL=1 run "another host unreadable: refused (state unknown)" 3 'could not read every other host' "$W1"
+# an unrelated top-level worktree on a paired host is not a child: the loop must not leak jq's status
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "an unrelated remote worktree does not block or refuse" 0 'no cross-store children' "$W1"
+# a partial remote list never clears the gate, even with no rows
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"truncated":true}' run "remote list truncated, no rows: refused (state unknown)" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"totalCount":3}' run "remote list shorter than its totalCount: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":["e2"]}}' run "remote list omits a host: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":[]}}' STUB_XSTORE_UNRELATED=1 run "remote list complete and empty: clear" 0 'no cross-store children' "$W1"
 echo "== standing: ledger only"
 one "$W1" '"standing":false'
 run "standing:false single-task worker: clean"            0 'single-task worker' "$W1"
@@ -221,7 +244,7 @@ run "gone record on a reused path is ignored"              0 'live worker(s) w-n
 ledger "{\"workers\":{\"w-old\":$(w "$W1" '"standing":false,"state":"repurposed"')}}"
 run "only a repurposed record: unknown"                    3 'no live ledger worker' "$W1"
 ledger "{\"workers\":{\"w-a\":{\"host\":\"local\",\"path\":\"/elsewhere\",\"worktreeId\":\"repo::wt-9\",\"standing\":true}}}"
-STUB_WID=repo::wt-9 run "match by Orca worktreeId when paths differ" 3 'standing lane (ledger standing:true' "$W1"
+STUB_WID=repo::wt-9 run "match by Plugly worktreeId when paths differ" 3 'standing lane (ledger standing:true' "$W1"
 
 echo "== --force-standing: structured, bound ask"
 ask() { # ask <json fields>: ledger with worker w-a (standing true) on W2 and one ask
@@ -472,16 +495,16 @@ else
   PASS=$((PASS + 1)); echo "PASS premise: plain git worktree remove refuses untracked bd files"
 fi
 bdrt "$W16"; one "$W16" '"standing":false'
-STUB_ORCA_NONE=1 CM_BD_CMD=bd-stub STUB_BD_JSON="$ROOT/bd-empty.json" \
+STUB_PLUGLY_NONE=1 CM_BD_CMD=bd-stub STUB_BD_JSON="$ROOT/bd-empty.json" \
   run "git-only, bd ok: --apply without --salvage refuses" 3 're-run with --salvage' "$W16" --apply
 exists "git-only refused: bd store kept" "$W16/.beads/embeddeddolt" yes
-# Orca-tracked with a live agent terminal named by --close-handle: the
+# Plugly-tracked with a live agent terminal named by --close-handle: the
 # terminal closes first, then the re-run reads beads and salvages.
 : > "$ROOT/term-16"; : > "$ROOT/seq.log"
-STUB_TERM_FILE="$ROOT/term-16" STUB_ORCA_RM_MAIN="$M" CM_BD_CMD=bd-stub STUB_BD_JSON="$ROOT/bd-empty.json" STUB_BD_LOG="$ROOT/seq.log" \
+STUB_TERM_FILE="$ROOT/term-16" STUB_PLUGLY_RM_MAIN="$M" CM_BD_CMD=bd-stub STUB_BD_JSON="$ROOT/bd-empty.json" STUB_BD_LOG="$ROOT/seq.log" \
   run "agent terminal closes before the proof: --apply"   0 'done: .* torn down' "$W16" --apply --salvage --close-handle term_a
 exists "agent terminal case: worktree gone" "$W16" no
-if awk -F'|' '$1 == "orca" { c = NR } $2 ~ /list --all/ && c && NR > c { ok = 1 } END { exit !ok }' "$ROOT/seq.log"; then
+if awk -F'|' '$1 == "plugly" { c = NR } $2 ~ /list --all/ && c && NR > c { ok = 1 } END { exit !ok }' "$ROOT/seq.log"; then
   PASS=$((PASS + 1)); echo "PASS beads read again after the terminal closed"
 else
   FAIL=$((FAIL + 1)); echo "FAIL no beads read after the terminal closed: $(tr '\n' ';' < "$ROOT/seq.log")"
@@ -489,15 +512,15 @@ fi
 SALV16="$(find "$HOME/.concertmaster/salvage" -path '*b-ops-m-*/.beads/embeddeddolt' 2>/dev/null | head -n 1)"
 exists "agent terminal case: store salvaged" "${SALV16:-$ROOT/none}" yes
 bdrt "$W17"; one "$W17" '"standing":false'
-STUB_ORCA_NONE=1 run "git-only, store kept: --apply --salvage removes it" 0 'removed untracked bd runtime files' "$W17" --apply --salvage
+STUB_PLUGLY_NONE=1 run "git-only, store kept: --apply --salvage removes it" 0 'removed untracked bd runtime files' "$W17" --apply --salvage
 exists "git-only salvaged: worktree gone" "$W17" no
 SALV="$(find "$HOME/.concertmaster/salvage" -path '*b-ops-n-*/.beads/embeddeddolt/beads/.dolt/config.json' 2>/dev/null | head -n 1)"
 exists "git-only salvaged: store copied out first" "${SALV:-$ROOT/none}" yes
 bdrt "$W18"; one "$W18" '"standing":false'
-STUB_ORCA_RM_MAIN="$M" run "Orca-tracked (rm without --force): --apply --salvage" 0 'done: .* torn down' "$W18" --apply --salvage
-exists "Orca-tracked: worktree gone" "$W18" no
+STUB_PLUGLY_RM_MAIN="$M" run "Plugly-tracked (rm without --force): --apply --salvage" 0 'done: .* torn down' "$W18" --apply --salvage
+exists "Plugly-tracked: worktree gone" "$W18" no
 bdrt "$W19"; : > "$W19/notes.txt"; one "$W19" '"standing":false'
-STUB_ORCA_NONE=1 run "real untracked file: --apply still refuses" 3 'dirty tree (1 paths)' "$W19" --apply --salvage
+STUB_PLUGLY_NONE=1 run "real untracked file: --apply still refuses" 3 'dirty tree (1 paths)' "$W19" --apply --salvage
 exists "real untracked file: worktree kept" "$W19/notes.txt" yes
 exists "real untracked file: bd store kept" "$W19/.beads/embeddeddolt" yes
 rm -f "$W19/notes.txt"
@@ -510,8 +533,8 @@ rm -f "$ROOT/term-19"
 # A delete that cannot finish stops loudly; the salvage is kept.
 if [ "$AS_ROOT" = 0 ]; then
   chmod 555 "$W19/.beads/backup"; sleep 1
-  STUB_ORCA_NONE=1 run "partial bd runtime delete: stops, salvage kept" 4 '' "$W19" --apply --salvage
-  sleep 1; OUT19="$(STUB_PATH="$W19" STUB_ORCA_NONE=1 "$TD" local "$W19" --apply --salvage 2>&1)"
+  STUB_PLUGLY_NONE=1 run "partial bd runtime delete: stops, salvage kept" 4 '' "$W19" --apply --salvage
+  sleep 1; OUT19="$(STUB_PATH="$W19" STUB_PLUGLY_NONE=1 "$TD" local "$W19" --apply --salvage 2>&1)"
   if printf '%s' "$OUT19" | grep -q 'only partly removed (still present: .*\.beads/backup.*salvage kept at'; then
     PASS=$((PASS + 1)); echo "PASS partial delete names what is left and the salvage"
   else
@@ -555,19 +578,19 @@ else
   PASS=$((PASS + 1)); echo "PASS premise: diff -rq fails a tree holding a dangling link"
 fi
 one "$W31" '"standing":false'
-STUB_CP_TAMPER="retarget:tool-b/note.md" STUB_ORCA_NONE=1 \
+STUB_CP_TAMPER="retarget:tool-b/note.md" STUB_PLUGLY_NONE=1 \
   run "link target text differs in the copy: fails closed" 4 'content mismatch on scratch-clone' "$W31" --apply --salvage
 exists "retargeted link: worktree kept" "$W31/scratch-clone/docs/real.md" yes
 sleep 1
-STUB_CP_TAMPER="drop:good.md" STUB_ORCA_NONE=1 \
+STUB_CP_TAMPER="drop:good.md" STUB_PLUGLY_NONE=1 \
   run "link missing from the copy: fails closed" 4 'content mismatch on scratch-clone' "$W31" --apply --salvage
 exists "missing link: worktree kept" "$W31/scratch-clone/docs/real.md" yes
 sleep 1
-STUB_CP_TAMPER="add:extra.md" STUB_ORCA_NONE=1 \
+STUB_CP_TAMPER="add:extra.md" STUB_PLUGLY_NONE=1 \
   run "extra link in the copy: fails closed" 4 'content mismatch on scratch-clone' "$W31" --apply --salvage
 exists "extra link: worktree kept" "$W31/scratch-clone/docs/real.md" yes
 sleep 1
-OUT31="$(STUB_PATH="$W31" STUB_ORCA_NONE=1 "$TD" local "$W31" --apply --salvage 2>&1)"; RC31=$?
+OUT31="$(STUB_PATH="$W31" STUB_PLUGLY_NONE=1 "$TD" local "$W31" --apply --salvage 2>&1)"; RC31=$?
 if [ "$RC31" = 0 ] && grep -q '^salvaged to ' <<<"$OUT31"; then
   PASS=$((PASS + 1)); echo "PASS dangling and good link: salvaged and verified"
 else
@@ -734,10 +757,10 @@ fi
 bdrt "$W26"; one "$W26" '"standing":false'
 printf 'v53-store-marker\n' > "$W26/.beads/embeddeddolt/beads/.dolt/noms-v53"
 rm -f "$CM_HOME/teardown-beads-unreadable.log"
-STUB_ORCA_NONE=1 CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV" \
+STUB_PLUGLY_NONE=1 CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV" \
   run "apply without --salvage: refuses, worktree kept"    3 'needs --salvage' "$W26" --apply --beads-unreadable-ok "v53 store bd v66"
 exists "refused apply: worktree kept" "$W26/.beads/embeddeddolt" yes
-STUB_ORCA_NONE=1 CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV" \
+STUB_PLUGLY_NONE=1 CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV" \
   run "apply with flag and --salvage: removes the worktree" 0 'done: .* torn down' "$W26" --apply --salvage --beads-unreadable-ok "v53 store bd v66"
 BW="$(find "$HOME/.concertmaster/salvage/local" -type d -name beads-whole -path '*b-schema-d-*' 2>/dev/null | head -n 1)"
 if [ -n "$BW" ] && [ -f "$BW/issues.jsonl" ] && [ "$(cat "$BW/embeddeddolt/beads/.dolt/noms-v53" 2>/dev/null)" = v53-store-marker ] && [ -f "$BW/backup/issues.jsonl" ]; then
@@ -847,15 +870,15 @@ STUB_COMMENT='cm:running note; cm:followup a-b owner=owner t' \
 STUB_COMMENT=$'cm:running\ncm:follow_up a-b owner=owner t' \
   run "a follow_up spelling refuses"                       3 'malformed follow-up line in live comment' "$W1"
 ledger "{\"workers\":{\"w-a\":$(w "$W1" '"standing":false,"lane":"lane-a","worktreeId":"r::x"')}}"
-STUB_ORCA_NONE=1 run "Orca row missing for a tracked worker refuses" 3 'Orca row missing' "$W1"
+STUB_PLUGLY_NONE=1 run "Plugly row missing for a tracked worker refuses" 3 'Plugly row missing' "$W1"
 one "$W1" '"standing":false,"lane":"lane-a"'
-STUB_ORCA_NONE=1 run "no worktreeId (git-only worker): no row is fine" 0 'none open' "$W1"
+STUB_PLUGLY_NONE=1 run "no worktreeId (git-only worker): no row is fine" 0 'none open' "$W1"
 STUB_COMMENT='cm:running plain note' run "a comment with no tags is fine"     0 'none open' "$W1"
 
 echo "== comment archive on --apply"
 W21="$(mkwt cmt-a)"; W22="$(mkwt cmt-b)"
 one "$W21" '"standing":false,"lane":"lane-a"'
-STUB_COMMENT=$'cm:done\nnote to keep' STUB_NAME=cmt-a STUB_ORCA_RM_MAIN="$M" \
+STUB_COMMENT=$'cm:done\nnote to keep' STUB_NAME=cmt-a STUB_PLUGLY_RM_MAIN="$M" \
   run "apply archives the comment, then removes"           0 'done: .* torn down' "$W21" --apply
 ARC="$(find "$CM_HOME/salvage/comments/local" -name 'cmt-a-*.txt' 2>/dev/null | head -n 1)"
 if [ -n "$ARC" ] && [ "$(stat -c %a "$ARC" 2>/dev/null || stat -f %Lp "$ARC")" = 600 ] && grep -q 'note to keep' "$ARC"; then
@@ -865,7 +888,7 @@ else
 fi
 one "$W22" '"standing":false,"lane":"lane-a"'
 mkdir -p "$CM_HOME/salvage"; rm -rf "$CM_HOME/salvage/comments"; : > "$CM_HOME/salvage/comments"
-STUB_COMMENT=$'cm:done\nnote' STUB_NAME=cmt-b STUB_ORCA_RM_MAIN="$M" \
+STUB_COMMENT=$'cm:done\nnote' STUB_NAME=cmt-b STUB_PLUGLY_RM_MAIN="$M" \
   run "archive write fails: nothing removed"               4 'comment archive (nothing removed)' "$W22" --apply
 if [ -d "$W22" ]; then PASS=$((PASS + 1)); echo "PASS worktree kept after the archive failure"; else FAIL=$((FAIL + 1)); echo "FAIL worktree removed anyway"; fi
 rm -f "$CM_HOME/salvage/comments"
@@ -1105,7 +1128,7 @@ if [ "$(treesum "$C4")" = "$SUM4" ]; then PASS=$((PASS + 1)); echo "PASS flag pa
 # --apply with the flag: the log records the count it found (or null when the read failed)
 mkstore "$C5"
 : > "$CM_HOME/teardown-beads-unreadable.log"
-STUB_ORCA_NONE=1 CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_LIST="$COPY_OPEN1" \
+STUB_PLUGLY_NONE=1 CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_LIST="$COPY_OPEN1" \
   run "flag, apply, 2 open on the copy: torn down"          0 'done: .* torn down' "$C5" --apply --salvage --beads-unreadable-ok "v18 store bd v66"
 if jq -e '.reason == "v18 store bd v66" and .copyRead == "ok" and .openBeads == 2' "$CM_HOME/teardown-beads-unreadable.log" >/dev/null 2>&1; then
   PASS=$((PASS + 1)); echo "PASS log records copyRead=ok and openBeads=2"
@@ -1114,7 +1137,7 @@ else
 fi
 C6="$(mkwt copy-f)"; mkstore "$C6"
 : > "$CM_HOME/teardown-beads-unreadable.log"
-STUB_ORCA_NONE=1 CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_MIGRATE_FAIL=1 \
+STUB_PLUGLY_NONE=1 CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_MIGRATE_FAIL=1 \
   run "flag, apply, copy-read fails: torn down, logged"     0 'done: .* torn down' "$C6" --apply --salvage --beads-unreadable-ok "v18 store bd v66"
 if jq -e '.copyRead == "failed" and .openBeads == null and (.copyReadError | contains("migrate"))' "$CM_HOME/teardown-beads-unreadable.log" >/dev/null 2>&1; then
   PASS=$((PASS + 1)); echo "PASS log records a failed copy-read with openBeads null"
@@ -1259,15 +1282,15 @@ one "$DT11" '"standing":true'
 STUB_COMMENT="$DGOOD" run "detached, standing lane: still refused"                   3 'standing lane' "$DT11"
 # the salvage dir of a detached worktree is named for the worktree and sha, so two salvages in one second cannot collide
 DT13="$(mkdet dt-13)"; dtled "$DT13"; printf 'secret\n' > "$DT13/review-notes.txt"
-STUB_COMMENT="$DGOOD" STUB_ORCA_RM_MAIN="$M" run "detached with an ignored file: --apply --salvage" 0 'done: .* torn down' "$DT13" --apply --salvage
+STUB_COMMENT="$DGOOD" STUB_PLUGLY_RM_MAIN="$M" run "detached with an ignored file: --apply --salvage" 0 'done: .* torn down' "$DT13" --apply --salvage
 SALV13="$(find "$HOME/.concertmaster/salvage" -path '*/detached-dt-13-*/review-notes.txt' 2>/dev/null | head -n 1)"
 exists "detached salvage dir carries the worktree name and sha" "${SALV13:-$ROOT/none}" yes
 # apply
 dtled "$DT12"
 : > "$ROOT/seq-detached.log"
-STUB_BD_LOG="$ROOT/seq-detached.log" STUB_COMMENT='cm:done x' STUB_ORCA_RM_MAIN="$M" run "apply with no cm:retire: refused" 3 'detach-retire .*NO cm:retire request' "$DT12" --apply
+STUB_BD_LOG="$ROOT/seq-detached.log" STUB_COMMENT='cm:done x' STUB_PLUGLY_RM_MAIN="$M" run "apply with no cm:retire: refused" 3 'detach-retire .*NO cm:retire request' "$DT12" --apply
 exists "refused detached apply: worktree kept" "$DT12" yes
-STUB_BD_LOG="$ROOT/seq-detached.log" STUB_COMMENT="$DGOOD" STUB_ORCA_RM_MAIN="$M" run "apply removes an accepted detached worktree" 0 'done: .* torn down' "$DT12" --apply
+STUB_BD_LOG="$ROOT/seq-detached.log" STUB_COMMENT="$DGOOD" STUB_PLUGLY_RM_MAIN="$M" run "apply removes an accepted detached worktree" 0 'done: .* torn down' "$DT12" --apply
 exists "accepted detached apply: worktree gone" "$DT12" no
 
 echo "== research salvage: --salvage files .agents/research and -spec.md into plugly-research before removal"
@@ -1286,16 +1309,16 @@ rfiles() { mkdir -p "$1/.agents/research" "$1/.agents/plans"; printf '# Lane not
 W21="$(mkwt ops-r1)"; W22="$(mkwt ops-r2)"; W23="$(mkwt ops-r3)"
 rfiles "$W21"; one "$W21" '"standing":false'
 printf 'token %s\n' "gh""p_$(printf 'a1B2c3D4e5F6g7H8i9J0%.0s' 1 2)" >> "$W21/.agents/research/lane-note.md"
-STUB_ORCA_NONE=1 run "secret-shaped research: the plan refuses"           3 'research salvage blocked, secret-shaped: .agents/research/lane-note.md' "$W21" --salvage --research-push
-STUB_ORCA_NONE=1 run "secret-shaped research: --apply refuses, nothing removed" 3 'research salvage blocked' "$W21" --apply --salvage --research-push
+STUB_PLUGLY_NONE=1 run "secret-shaped research: the plan refuses"           3 'research salvage blocked, secret-shaped: .agents/research/lane-note.md' "$W21" --salvage --research-push
+STUB_PLUGLY_NONE=1 run "secret-shaped research: --apply refuses, nothing removed" 3 'research salvage blocked' "$W21" --apply --salvage --research-push
 exists "secret-shaped research: worktree kept" "$W21/.agents/research/lane-note.md" yes
-STUB_ORCA_NONE=1 run "--no-research-salvage skips the filing and the block" 0 'skip filing research to plugly-research (--no-research-salvage: owner agreed)' "$W21" --salvage --no-research-salvage "owner agreed"
+STUB_PLUGLY_NONE=1 run "--no-research-salvage skips the filing and the block" 0 'skip filing research to plugly-research (--no-research-salvage: owner agreed)' "$W21" --salvage --no-research-salvage "owner agreed"
 rfiles "$W22"; one "$W22" '"standing":false'
-STUB_ORCA_NONE=1 run "clean research: the plan says it will be filed"     0 'file the research and spec files into plugly-research' "$W22" --salvage --research-push
+STUB_PLUGLY_NONE=1 run "clean research: the plan says it will be filed"     0 'file the research and spec files into plugly-research' "$W22" --salvage --research-push
 RC_BEFORE="$(git -C "$RB" rev-list --count main)"
-STUB_ORCA_NONE=1 run "clean research: dry run pushes nothing"             0 'dry-run: nothing changed' "$W22" --salvage
+STUB_PLUGLY_NONE=1 run "clean research: dry run pushes nothing"             0 'dry-run: nothing changed' "$W22" --salvage
 [ "$(git -C "$RB" rev-list --count main)" = "$RC_BEFORE" ] && { PASS=$((PASS + 1)); echo "PASS dry run left plugly-research untouched"; } || { FAIL=$((FAIL + 1)); echo "FAIL dry run pushed"; }
-out="$(env "${RSENV[@]}" CM_RESEARCH_PUSH=1 STUB_PATH="$W22" STUB_ORCA_NONE=1 "$TD" local "$W22" --apply --salvage 2>&1)"; rc=$?
+out="$(env "${RSENV[@]}" CM_RESEARCH_PUSH=1 STUB_PATH="$W22" STUB_PLUGLY_NONE=1 "$TD" local "$W22" --apply --salvage 2>&1)"; rc=$?
 if [ "$rc" = 0 ] && grep -q 'ok new=2 skipped=0' <<<"$out" && grep -q 'done: .* torn down' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS clean research: --apply files both, then removes"; else FAIL=$((FAIL + 1)); echo "FAIL clean research apply rc=$rc: $out"; fi
 exists "clean research: worktree gone" "$W22" no
 check_origin() { git -C "$RB" ls-tree -r --name-only main | grep -c "$1"; }
@@ -1304,7 +1327,7 @@ check_origin() { git -C "$RB" ls-tree -r --name-only main | grep -c "$1"; }
 # a failed push keeps the worktree
 rfiles "$W23"; printf 'different\n' >> "$W23/.agents/research/lane-note.md"; one "$W23" '"standing":false'
 printf '#!/bin/sh\nexit 1\n' > "$RB/hooks/pre-receive"; chmod +x "$RB/hooks/pre-receive"
-out="$(env "${RSENV[@]}" STUB_PATH="$W23" STUB_ORCA_NONE=1 "$TD" local "$W23" --apply --salvage --research-push 2>&1)"; rc=$?
+out="$(env "${RSENV[@]}" STUB_PATH="$W23" STUB_PLUGLY_NONE=1 "$TD" local "$W23" --apply --salvage --research-push 2>&1)"; rc=$?
 if [ "$rc" = 4 ] && grep -q 'APPLY FAILED at: research salvage (nothing removed)' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS failed push: teardown stops, rc=4"; else FAIL=$((FAIL + 1)); echo "FAIL failed push rc=$rc: $out"; fi
 exists "failed push: worktree kept" "$W23/.agents/research/lane-note.md" yes
 rm -f "$RB/hooks/pre-receive"
@@ -1314,10 +1337,10 @@ W24="$(mkwt ops-r4)"; W25="$(mkwt ops-r5)"
 rfiles "$W24"; one "$W24" '"standing":false'
 printf 'token %s\n' "gh""p_$(printf 'a1B2c3D4e5F6g7H8i9J0%.0s' 1 2)" >> "$W24/.agents/research/lane-note.md"
 RC_OFF="$(git -C "$RB" rev-list --count main)"
-STUB_ORCA_NONE=1 run "research push off by default: a secret-shaped note only reports" 0 'report only, NOT filed' "$W24" --salvage
-STUB_ORCA_NONE=1 run "research push off by default: the plan says nothing is filed" 0 'NOT filed to plugly-research' "$W24" --salvage
+STUB_PLUGLY_NONE=1 run "research push off by default: a secret-shaped note only reports" 0 'report only, NOT filed' "$W24" --salvage
+STUB_PLUGLY_NONE=1 run "research push off by default: the plan says nothing is filed" 0 'NOT filed to plugly-research' "$W24" --salvage
 rfiles "$W25"; one "$W25" '"standing":false'
-out="$(env "${RSENV[@]}" STUB_PATH="$W25" STUB_ORCA_NONE=1 "$TD" local "$W25" --apply --salvage 2>&1)"; rc=$?
+out="$(env "${RSENV[@]}" STUB_PATH="$W25" STUB_PLUGLY_NONE=1 "$TD" local "$W25" --apply --salvage 2>&1)"; rc=$?
 if [ "$rc" = 0 ] && grep -q 'report only, NOT filed' <<<"$out" && ! grep -q 'ok new=' <<<"$out" && grep -q 'done: .* torn down' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS push off by default: --apply --salvage reports, files nothing, then removes"; else FAIL=$((FAIL + 1)); echo "FAIL push-off apply rc=$rc: $out"; fi
 [ "$(git -C "$RB" rev-list --count main)" = "$RC_OFF" ] && { PASS=$((PASS + 1)); echo "PASS push off by default: plugly-research untouched"; } || { FAIL=$((FAIL + 1)); echo "FAIL push-off pushed"; }
 

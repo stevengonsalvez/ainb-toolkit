@@ -38,7 +38,7 @@
 #     from /, as above). Ignored by --retire-check.
 #   add --owner <lead-worktree> [--owner-host <host>] for LEAD MODE: a lead on ANY host tears
 #     down its OWN child. <lead-worktree> is the lead's worktree name or absolute path, read with
-#     `orca worktree list` on --owner-host (default local, the host the lead runs on). The child
+#     `plugly worktree list` on --owner-host (default local, the host the lead runs on). The child
 #     must be listed in that lead's comment (a `cm:child <name>` line or its `WORKERS I OWN:`
 #     list); an unlisted child is refused, and when another worktree's comment lists it the
 #     refusal names that one. A child on ANOTHER host than the lead's must be listed as
@@ -46,7 +46,7 @@
 #     name only matches a child on the lead's own host, so a remote child listed bare is refused
 #     as "not listed". Every safety gate still runs (PR merged or closed, clean tree,
 #     nothing unpushed, no live agent, no open bead, no open follow-up in its comment, salvage);
-#     they go through the child's own git (ssh) and Orca with --environment <host>. A child that
+#     they go through the child's own git (ssh) and Plugly with --environment <host>. A child that
 #     owns a beads epic is declared on its line as `cm:child <name> epic=<bead-id>` (or with
 #     --epic <bead-id>, repeatable): the epic gate then runs on those ids exactly as in
 #     concertmaster mode; with none declared only the unmerged-beads check runs. NO ledger
@@ -73,14 +73,14 @@
 #     guard before retiring a worker's agent terminal); never acts, and
 #     refuses unless the path resolved and a live ledger worker matched
 #
-# <host> is "local" or an Orca environment name (as listed by `orca host list`).
+# <host> is "local" or a Plugly environment name (as listed by `plugly host list`).
 # Remote git checks run over `ssh $(cm_ssh_target <host>)` (lib.sh: $CM_SSH_TARGET, else the ledger's hosts.<host>.sshTarget, else hostname when an address, else the host name),
 # and the remote `hostname -s` must equal $CM_SSH_EXPECT_HOSTNAME (default:
 # the ledger's hosts.<host>.hostname, else the host name). If ssh is
 # unavailable or lands on the wrong machine the teardown is refused.
 #
 # The path is canonicalised first (realpath, then git --show-toplevel); every
-# later check and the Orca row match use the canonical path. Remote paths must
+# later check and the Plugly row match use the canonical path. Remote paths must
 # be absolute.
 #
 # Refuses (exit 3) when ANY of these hold:
@@ -99,8 +99,8 @@
 #   - detached HEAD, unless ALL of these hold (a review worktree is detached on purpose, there is no branch to
 #     look a PR up by, so "no PR (detached)" is reported and never counts as a merged-PR proof). Each is its
 #     own check line (detach-*), any miss refuses, and a check that cannot run is UNKNOWN and refuses:
-#       1. the first line of the child's OWN Orca comment is an anchored `cm:retire <reason>` (same source in
-#          lead mode and concertmaster mode; a worktree with no Orca row has no request to read and is refused)
+#       1. the first line of the child's OWN Plugly comment is an anchored `cm:retire <reason>` (same source in
+#          lead mode and concertmaster mode; a worktree with no Plugly row has no request to read and is refused)
 #       2. no tracked change and no untracked file
 #       3. no precious ignored path unless --salvage copies AND verifies it (the salvage flow is unchanged)
 #       4. no stash entry at all: stashes are shared per repo, not per worktree, so none can be told apart
@@ -118,7 +118,7 @@
 #   - the branch has an OPEN PR
 #   - the branch has no MERGED or CLOSED PR (override: --allow-no-pr, only for
 #     items the owner approved on the first-boot kill list)
-#   - Orca shows a live agent (working/waiting/permission) or child worktrees
+#   - Plugly shows a live agent (working/waiting/permission) or child worktrees
 #   - a terminal hosts an agent, or a non-shell process has its cwd in the
 #     worktree, unless every such terminal is named with --close-handle (a leftover
 #     codex process and its children are the exception to the PROCESS check only: --apply
@@ -130,7 +130,7 @@
 #   - (concertmaster mode only, never with --owner) LEDGER: $CM_HOME/ledger.json is missing, empty, not an object with a
 #     workers object, or its paths cannot be canonicalised on the host; or no
 #     live ledger worker (state not gone/repurposed) matches this host and path
-#     (canonical path or Orca worktreeId). No override: adopt it first.
+#     (canonical path or Plugly worktreeId). No override: adopt it first.
 #   - STANDING LANE, from the ledger only: any live worker on the path has
 #     "standing": true or is a lanes.<lane>.lead. A "standing" that is not a
 #     boolean on any live worker refuses as "standing state unknown". Names are
@@ -186,7 +186,7 @@
 #     every other source (unmerged bead work; --accept-unmerged-beads).
 #
 # Acts (with --apply), in order:
-#   Orca-tracked:  orca terminal close per handle (never --all), then the
+#   Plugly-tracked:  plugly terminal close per handle (never --all), then the
 #                  script re-runs itself so every check, the beads read and
 #                  the salvage happen with those terminals closed (any
 #                  refusal then stops it, terminals closed, nothing removed)
@@ -205,13 +205,13 @@
 #   both:          delete the untracked bd runtime files
 #                  (allow-listed paths only; each must be gone and git status
 #                  empty, else stop with the salvage kept)
-#   Orca-tracked:  orca worktree rm (no --force;
-#                  Orca deletes the branch only when it can prove it merged)
+#   Plugly-tracked:  plugly worktree rm (no --force;
+#                  Plugly deletes the branch only when it can prove it merged)
 #   git-only:      git worktree remove (no --force), then git branch -d only
 #                  when GitHub says the PR MERGED; -D only when the local tip
 #                  equals the merged PR's head sha
 # The codex and Supabase stops are not undone when a later step refuses or fails (the beads read, the bd
-# runtime cleanup, the Orca or git removal): the worktree then stays, its processes and stack already
+# runtime cleanup, the Plugly or git removal): the worktree then stays, its processes and stack already
 # stopped. Both are safe to repeat and leave nothing that blocks a re-run.
 # Then emits a worktree.teardown event via mc-emit.sh (fire and forget).
 #
@@ -326,7 +326,7 @@ TERMS_CLOSED="${CM_TD_TERMINALS_CLOSED:-0}"
 [ "$MODE" = apply ] || TERMS_CLOSED=0
 [ "$TERMS_CLOSED" != 1 ] || CLOSE_HANDLES=" "
 
-ORCA="$(cm_cli)" || exit 2
+PLUGLY="$(cm_cli)" || exit 2
 SSH_TARGET="$(cm_ssh_target "$HOST")"   # lib.sh: CM_SSH_TARGET, ledger sshTarget, a ledger hostname that is an address, else the host name
 case "$SSH_TARGET" in
   -*|*[[:space:]]*|'') cm_warn "invalid ssh target: '$SSH_TARGET'"; exit 2 ;;
@@ -352,8 +352,8 @@ plan() { PLAN="${PLAN}  $*
 "; }
 check() { printf '  %-14s %s\n' "$1" "$2"; }
 UNPUSHED_DEFER=0  # commits on no known remote ref of a detached HEAD: judged again after the detached fetch
-DETACHED=0     # 1 when HEAD is detached: judged by the detached HEAD section, after the Orca row is read
-ROW=""         # the child's Orca row; set by the Orca state section
+DETACHED=0     # 1 when HEAD is detached: judged by the detached HEAD section, after the Plugly row is read
+ROW=""         # the child's Plugly row; set by the Plugly state section
 # origin_default_branch: the branch origin/HEAD names, else main. It is repo data: judge it with branch_name_ok.
 origin_default_branch() {
   local b
@@ -370,7 +370,7 @@ branch_name_ok() {
 # the refusal text itself is not a reliable signal).
 DT_FAILED=0
 dt_refuse() { DT_FAILED=1; refuse "$@"; }
-# child_retire_request: the child's OWN Orca comment must START with an anchored `cm:retire <reason>` (the reason
+# child_retire_request: the child's OWN Plugly comment must START with an anchored `cm:retire <reason>` (the reason
 # holds a letter or digit). Sets RETIRE_WHY and RETIRE_ST: ok, none (no such request), unreadable, norow.
 child_retire_request() {
   RETIRE_WHY=""; RETIRE_ST=ok
@@ -450,11 +450,44 @@ cm_safe_name() {
   printf '%s' "$n"
 }
 env_flag() { cm_cli_host "$HOST"; }
-orca_cmd() {
-  # orca_cmd <args...>: runs the CLI against the right host.
+plugly_cmd() {
+  # plugly_cmd <args...>: runs the CLI against the right host.
   local -a hsel
   cm_cli_host_into hsel "$HOST" || return 2
-  cm_timeout 30 "$ORCA" "$@" ${hsel[@]+"${hsel[@]}"}
+  cm_timeout 30 "$PLUGLY" "$@" ${hsel[@]+"${hsel[@]}"}
+}
+
+# xstore_children <instanceId> <installationId>: prints "<host>:<worktreeId>" for every worktree on another host whose
+# `worktree show` names this one as its cross-store parent. Status 2 when any host, list or show cannot be read (the
+# caller refuses: an unread host may hold a child), or when more than XSTORE_MAX top-level worktrees would need a show.
+# Same-host children are in childWorktreeIds already, so $HOST is skipped; ssh targets and health.ignore_hosts too.
+xstore_children() {
+  local pinst="$1" pinstall="${2:-}" hl h ps wid sh n=0 ign
+  local -a hs
+  ign="$(cm_cfg_json .health.ignore_hosts '[]')"
+  hl="$(cm_timeout 30 "$PLUGLY" host list --json 2>/dev/null)" || return 2
+  while IFS= read -r h; do
+    [ -n "$h" ] && [ "$h" != "$HOST" ] || continue
+    cm_cli_host_into hs "$h" || return 2
+    ps="$(cm_timeout 30 "$PLUGLY" worktree ps --limit 10000 --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
+    # a partial list must never clear the gate: no rows, a truncated list or an omitted host leaves a child unseen
+    printf '%s' "$ps" | jq -e '(.result.worktrees | type == "array") and (.result.truncated != true)
+      and ((.result.totalCount | type) != "number" or .result.totalCount <= (.result.worktrees | length))
+      and ((.result.hostScope.omittedHostIds // []) | length == 0)' >/dev/null 2>&1 || return 2
+    while IFS= read -r wid; do
+      [ -n "$wid" ] || continue
+      n=$((n + 1)); [ "$n" -le "${XSTORE_MAX:-300}" ] || return 2
+      sh="$(cm_timeout 30 "$PLUGLY" worktree show --worktree "id:$wid" --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
+      printf '%s' "$sh" | jq -e '.ok == true' >/dev/null 2>&1 || return 2
+      # an if, not `jq && printf`: an unrelated worktree (jq false) must not leave the loop with status 1
+      if printf '%s' "$sh" | jq -e --arg i "$pinst" --arg n "$pinstall" \
+        '.result.worktree.crossStoreLineage.parent | . != null and .instanceId == $i and ($n == "" or (.installationId // "") == $n)' >/dev/null 2>&1; then
+        printf '%s:%s\n' "$h" "$wid"
+      fi
+    done < <(printf '%s' "$ps" | jq -r '.result.worktrees[]? | select((.parentWorktreeId // "") == "" and (.isMainWorktree | not)) | .worktreeId // empty') || return 2
+  done < <(printf '%s' "$hl" | jq -r --argjson ign "$ign" '.result.hosts[]? | select(.kind != "ssh") | (if .kind == "local" then "local" else (.name // .id // empty) end) | select(. as $x | ($ign | index($x)) == null)') || return 2
+  printf '%s' "$hl" | jq -e '.result.hosts | type == "array"' >/dev/null 2>&1 || return 2
+  return 0
 }
 
 # Git-ignored file names the project regenerates (config
@@ -646,7 +679,7 @@ exit 0' "$GITDIR" 2>/dev/null)"; then
   check branch "${BRANCH:-(detached)} at ${HEADSHA:0:12}"
   if [ -z "$BRANCH" ]; then
     # rc 1 is git's "not a symbolic ref" (detached); anything else is a failed check, never read as detached.
-    # A detached HEAD is judged by the detached HEAD section below, once the Orca row (the cm:retire request) is read.
+    # A detached HEAD is judged by the detached HEAD section below, once the Plugly row (the cm:retire request) is read.
     if [ "$BRANCH_RC" -eq 1 ] && [ -n "$HEADSHA" ]; then
       DETACHED=1
     else
@@ -691,13 +724,13 @@ if [ "$GITOK" -eq 1 ] && [ -n "${SLUG:-}" ] && [ -n "${BRANCH:-}" ]; then
   fi
 fi
 
-# ---- Orca state ------------------------------------------------------------
+# ---- Plugly state ------------------------------------------------------------
 ROW=""
 TERMS_READ=0   # 1 only when the terminal list was read and parsed
 if [ -z "$WT" ]; then
-  check orca "skipped (no canonical path)"
-elif PS="$(orca_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
-  # Match on the canonical path: every Orca row path is canonicalised on the
+  check plugly "skipped (no canonical path)"
+elif PS="$(plugly_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
+  # Match on the canonical path: every Plugly row path is canonicalised on the
   # host too, so a relative or symlinked input cannot miss its row.
   MATCH="$(printf '%s' "$PS" | jq -r '.result.worktrees[]?.path // empty' | canon_paths 2>/dev/null \
            | CM_WT="$WT" awk -F '\t' '$2 == ENVIRON["CM_WT"] || $1 == ENVIRON["CM_WT"] { print $1; exit }')"
@@ -705,14 +738,14 @@ elif PS="$(orca_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
     ROW="$(printf '%s' "$PS" | jq -c --arg p "$MATCH" '[.result.worktrees[]? | select(.path == $p)][0] // empty')"
   fi
   if [ -z "$ROW" ]; then
-    check orca "not tracked (git-only worktree)"
+    check plugly "not tracked (git-only worktree)"
   else
     WID="$(printf '%s' "$ROW" | jq -r '.worktreeId')"
     LIVE="$(printf '%s' "$ROW" | jq -r '[.agents[]? | select(.state as $s | ["working","waiting","permission","blocked","running"] | index($s)) | "\(.agentType):\(.state)"] | join(" ")')"
     STATUS="$(printf '%s' "$ROW" | jq -r '.status // "?"')"
     KIDS="$(printf '%s' "$ROW" | jq -r '(.childWorktreeIds // []) | length')"
     TERMS="$(printf '%s' "$ROW" | jq -r '.liveTerminalCount // 0')"
-    check orca "tracked $WID, status=$STATUS, terminals=$TERMS"
+    check plugly "tracked $WID, status=$STATUS, terminals=$TERMS"
     if [ "$(printf '%s' "$ROW" | jq -r '.displayName // ""')" = "$CM_SELF_WORKTREE" ]; then
       refuse "the concertmaster worktree is never torn down"
     fi
@@ -724,8 +757,26 @@ elif PS="$(orca_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
       check children "$KIDS child worktree(s)"
       refuse "has child worktrees: tear those down first"
     fi
+    # A child in ANOTHER store (another host's Plugly) is not in childWorktreeIds: only the child knows its parent
+    # (crossStoreLineage.parent {installationId, instanceId}). Scan the other hosts for one that names this worktree.
+    # A row with no instance id cannot be named by any lineage, so there is nothing to scan for.
+    XINST="$(printf '%s' "$ROW" | jq -r '.worktreeInstanceId // .identity.instanceId // empty')"
+    if [ -z "$XINST" ]; then
+      check xstore "skipped (row has no instance id)"
+    else
+      XKIDS="$(xstore_children "$XINST" "$(printf '%s' "$PS" | jq -r '.result.installationId // empty')")"; XRC=$?
+      if [ "$XRC" = 2 ]; then
+        check xstore "UNKNOWN (another host could not be read)"
+        refuse "could not read every other host for cross-store children: state unknown"
+      elif [ -n "$XKIDS" ]; then
+        check children "cross-store child worktree(s): $(printf '%s' "$XKIDS" | tr '\n' ' ')"
+        refuse "has cross-store child worktrees: tear those down first"
+      else
+        check xstore "no cross-store children"
+      fi
+    fi
     # Per-terminal: an agent terminal closes only when named via --close-handle.
-    TLIST="$(orca_cmd terminal list --worktree "id:$WID" --json 2>/dev/null)" || TLIST=""
+    TLIST="$(plugly_cmd terminal list --worktree "id:$WID" --json 2>/dev/null)" || TLIST=""
     if [ -z "$TLIST" ] || ! printf '%s' "$TLIST" | jq -e '.result.terminals | type == "array"' >/dev/null 2>&1; then
       check terminals "UNKNOWN (terminal list failed)"
       refuse "could not list terminals: state unknown"
@@ -745,8 +796,8 @@ elif PS="$(orca_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
     fi
   fi
 else
-  check orca "UNREACHABLE on $HOST"
-  refuse "Orca host $HOST unreachable: host-offline, no teardown"
+  check plugly "UNREACHABLE on $HOST"
+  refuse "Plugly host $HOST unreachable: host-offline, no teardown"
 fi
 
 # ---- detached HEAD -----------------------------------------------------------------
@@ -758,13 +809,13 @@ fi
 DT_REFS=""
 if [ "$GITOK" -eq 1 ] && [ "$DETACHED" -eq 1 ]; then
   check nopr "no PR (detached): no branch to look up, never a merged-PR proof; the commit on a remote ref is the proof"
-  # 1. the child's own request, from the Orca row comment (the one source lead mode and concertmaster mode share)
+  # 1. the child's own request, from the Plugly row comment (the one source lead mode and concertmaster mode share)
   child_retire_request
   case "$RETIRE_ST" in
     ok) check detach-retire "cm:retire request: $(printf '%s' "$RETIRE_WHY" | tr -cd 'A-Za-z0-9 ._:,()/=#@-' | cut -c 1-120)" ;;
     norow)
-      check detach-retire "no Orca row: no cm:retire request to read"
-      dt_refuse "detached HEAD: needs the child's cm:retire request in its Orca comment, and this worktree has no Orca row" ;;
+      check detach-retire "no Plugly row: no cm:retire request to read"
+      dt_refuse "detached HEAD: needs the child's cm:retire request in its Plugly comment, and this worktree has no Plugly row" ;;
     unreadable)
       check detach-retire "UNKNOWN (the child's comment could not be read)"
       dt_refuse "detached HEAD: child comment unreadable, the cm:retire request cannot be proven" ;;
@@ -869,21 +920,13 @@ GIT_TERMINAL_PROMPT=0 exec git -C "$1" ls-remote --heads origin'
 fi
 
 # ---- processes with cwd in the worktree --------------------------------------
-# Scan cwds on the host (lsof, else /proc) and map each process to its Orca
-# terminal through the PLUGLY_TERMINAL_HANDLE (first, when non-empty) else the ORCA_TERMINAL_HANDLE in its
-# environment (/proc environ on Linux, ps eww on macOS). A non-shell process is exempt ONLY when its
-# handle was named with --close-handle; with no handle (started outside a
-# Plugly or Orca terminal, or the mapping failed) it always refuses.
-# handle_of reads the whole environ NUL-safe (a value may hold a newline), takes the FIRST value of each
-# name and applies the lib.sh cm_environ_handle rule (this scan is shell text run on the host, so it keeps
-# its own copy of it): PLUGLY_TERMINAL_HANDLE and ORCA_TERMINAL_HANDLE both set, non-empty and different is
-# AMBIGUOUS (an agent in an Orca terminal can carry a Plugly handle it inherited, or the reverse); otherwise
-# PLUGLY when it is non-empty, else ORCA, kept as a plain token only (no leading "-", nothing outside
-# [A-Za-z0-9._:-], so no newline): a hostile PLUGLY value alone gives an empty handle and never falls back to
-# ORCA. An ambiguous process is printed as "?plugly=<a>,orca=<b>" (each a plain token, else "<invalid>"):
-# it is never a leftover codex and never exempt by --close-handle, so it refuses (fail closed) and the
-# refusal names both candidates. The macOS ps eww branch (no /proc) is split on spaces, so a value that
-# holds a space is cut at it; that is best effort and cannot be made exact. It goes through the same rule.
+# Scan cwds on the host (lsof, else /proc) and map each process to its Plugly
+# terminal through PLUGLY_TERMINAL_HANDLE in its environ (ps eww fallback when environ is
+# unreadable). A non-shell process is exempt ONLY when its handle was named with --close-handle;
+# with no handle (started outside a Plugly terminal, or the mapping failed) it always refuses.
+# handle_of reads the whole environ NUL-safe (a value may hold a newline), takes the FIRST value
+# and applies the lib.sh cm_environ_handle rule (kept as a plain token only, no leading "-",
+# nothing outside [A-Za-z0-9._:-], so no newline).
 # Leftover codex processes. A codex app-server (and the node or shell children it spawned) outlives its
 # terminal and keeps burning CPU after the worktree is gone. They are found by cwd and by tree, never by
 # name alone, and stopped by EXACT pid on --apply, before the worktree is removed:
@@ -974,7 +1017,7 @@ if [ -n "$WT" ]; then
 pick() {
   case "$1" in
     PLUGLY_TERMINAL_HANDLE=*) if [ "$sp" = 0 ]; then sp=1; hp="${1#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
-    ORCA_TERMINAL_HANDLE=*)   if [ "$so" = 0 ]; then so=1; ho="${1#ORCA_TERMINAL_HANDLE=}"; fi ;;
+    ORCA_TERMINAL_HANDLE=*)   if [ "$so" = 0 ]; then so=1; ho="${1#ORCA_TERMINAL_HANDLE=}"; fi ;;   # legacy Orca compat (D-orca-compat)
   esac
 }
 tok() { case "$1" in ""|-*|*[!A-Za-z0-9._:-]*) printf "%s" "<invalid>" ;; *) printf "%s" "$1" ;; esac; }
@@ -987,9 +1030,13 @@ handle_of() {
     while IFS= read -r -d "" kv || [ -n "$kv" ]; do pick "$kv"; done < <(printf "%s" "$e" | tr " " "\000")
   fi
   if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then
-    printf "?plugly=%s,orca=%s\n" "$(tok "$hp")" "$(tok "$ho")"; return 0
+    printf "?plugly=%s,orca=%s\n" "$(tok "$hp")" "$(tok "$ho")"; return 0   # legacy Orca compat (D-orca-compat)
   fi
-  if [ -n "$hp" ]; then h="$hp"; else h="$ho"; fi
+  if [ -n "$hp" ]; then
+    h="$hp"
+  elif [ -n "$ho" ]; then
+    printf "?orca=%s\n" "$(tok "$ho")"; return 0   # legacy Orca compat (D-orca-compat)
+  fi
   case "$h" in -*|*[!A-Za-z0-9._:-]*) h="" ;; esac
   printf "%s\n" "$h"
 }
@@ -1005,30 +1052,33 @@ list() {
   fi
 }
 list | while read -r pid comm; do printf "%s\t%s\t%s\n" "$pid" "$comm" "$(handle_of "$pid")"; done'
-  EXEMPT=""; AMBIG=0
+  EXEMPT=""
   TAB=$'\t'
   if PROCS="$(rrun "$SCAN" "$WT" 2>/dev/null)"; then
-    NONSHELL=""
+    NONSHELL=""; AMBIG=0; LEGACY_PROC=0
     while IFS= read -r pl; do
       [ -n "$pl" ] || continue
       # one line per process, TAB separated: pid, comm, handle. A handle is a plain token that cannot hold a TAB, and the
       # pid comes first, so a ":" in the handle (or in comm) cannot move the fields.
       pp="${pl%%"$TAB"*}"; ph="${pl##*"$TAB"}"; pc="${pl#*"$TAB"}"; pc="${pc%"$TAB"*}"
-      # "?plugly=<a>,orca=<b>": an AMBIGUOUS handle (handle_of). "?" is not a handle character, so no real handle reads as one.
       pa=""; case "$ph" in "?"*) pa="${ph#\?}"; ph="" ;; esac
       case "$pc" in bash|zsh|sh|dash|fish|login|tmux|-bash|-zsh|-sh) continue ;; esac
       # a leftover codex process (or its child) is stopped by pid on --apply, so it does not block
-      # unless it still belongs to a LIVE terminal of this worktree that --close-handle does not name: that is
-      # a running session, not a leftover, and it refuses like any other process. An ambiguous handle is never
-      # a leftover: either candidate could be a live terminal, so it falls through and refuses.
+      # unless it still belongs to a LIVE terminal of this worktree that --close-handle does not name (or carries a
+      # legacy terminal handle that Plugly cannot rule out): that is a running session, not a leftover, and it refuses.
       case " $CODEX_PIDS " in *" $pp "*)
         if [ -z "$pa" ]; then
           if [ -z "$ph" ] || ! printf '%s\n' "${HANDLES:-}" | grep -qxF -- "$ph"; then continue; fi
           case "$CLOSE_HANDLES" in *" $ph "*) continue ;; esac
         fi ;;
       esac
-      # never exempt either: --close-handle names one terminal, and this process may be in the other
-      if [ -n "$pa" ]; then NONSHELL="$NONSHELL $pp:$pc@ambiguous($pa)"; AMBIG=1; continue; fi
+      if [ -n "$pa" ]; then
+        case "$pa" in
+          plugly=*) NONSHELL="$NONSHELL $pp:$pc@ambiguous($pa)"; AMBIG=1 ;;
+          *) NONSHELL="$NONSHELL $pp:$pc@$pa"; LEGACY_PROC=1 ;;
+        esac
+        continue
+      fi
       if [ -n "$ph" ]; then
         case "$CLOSE_HANDLES" in *" $ph "*) EXEMPT="$EXEMPT $pp:$pc@$ph"; continue ;; esac
       fi
@@ -1037,7 +1087,7 @@ list | while read -r pid comm; do printf "%s\t%s\t%s\n" "$pid" "$comm" "$(handle
 $PROCS
 EOF_PROCS
   else
-    NONSHELL="scan-failed"
+    NONSHELL="scan-failed"; AMBIG=0; LEGACY_PROC=0
   fi
   [ -z "$EXEMPT" ] || check processes "closing with named terminals:$EXEMPT"
   if [ -z "$NONSHELL" ]; then
@@ -1045,7 +1095,8 @@ EOF_PROCS
   else
     check processes "BLOCKING:$NONSHELL"
     refuse "non-shell processes run in the worktree:$NONSHELL (stop them first)"
-    [ "$AMBIG" = 0 ] || refuse "a process carries two different terminal handles (PLUGLY_TERMINAL_HANDLE and ORCA_TERMINAL_HANDLE, shown as ambiguous(plugly=...,orca=...)): which terminal it runs in cannot be told, so it is neither a leftover nor exempt. Close its terminal by hand, or restart the agent from a shell that carries only one of the two"
+    [ "$AMBIG" = 0 ] || refuse "a process carries two different terminal handles (PLUGLY_TERMINAL_HANDLE and ORCA_TERMINAL_HANDLE): close its terminal by hand"   # legacy Orca compat (D-orca-compat)
+    [ "$LEGACY_PROC" = 0 ] || refuse "a process carries a legacy Orca terminal handle (ORCA_TERMINAL_HANDLE): close its terminal by hand"   # legacy Orca compat (D-orca-compat)
   fi
 fi
 
@@ -1058,7 +1109,7 @@ fi
 # mount into the worktree), so the id comes from (a) this worktree's supabase/config.toml and (b) any
 # container with a bind mount inside this worktree (a path boundary match, kept for stacks that do
 # have one). The checked-in default id is shared by every worktree that does not override it, so an id
-# is stopped only when NO other live worktree (Orca rows and git worktrees of this repo, on this host)
+# is stopped only when NO other live worktree (Plugly rows and git worktrees of this repo, on this host)
 # carries it and the list of them was read in full; a mount (b) never overrides that. Otherwise it is
 # warned about and left running. Only containers
 # labelled as a Supabase CLI project are ever looked at, and never by name. No docker, an unreadable
@@ -1073,7 +1124,7 @@ if [ -n "$WT" ] && [ "$RETIRE_CHECK" -eq 0 ]; then
   SB_OTHERS="$({ [ -z "${PS:-}" ] || printf '%s' "$PS" | jq -r '.result.worktrees[]?.path // empty' 2>/dev/null
                  printf '%s\n' "$SB_GITLIST" | sed -n 's/^worktree //p'; } \
                | canon_paths 2>/dev/null | CM_WT="$WT" awk -F '\t' '$2 != "" && $2 != ENVIRON["CM_WT"] { print $2 }' | sort -u)"
-  [ -n "${PS:-}" ] || SB_PARTIAL=1   # no Orca list (the call failed): the other Orca worktrees are unknown
+  [ -n "${PS:-}" ] || SB_PARTIAL=1   # no Plugly list (the call failed): the other Plugly worktrees are unknown
   [ -z "${PS:-}" ] || ! printf '%s' "$PS" | jq -e '(.result.truncated == true) or ((.result.totalCount // 0) > ((.result.worktrees // []) | length))' >/dev/null 2>&1 || SB_PARTIAL=1
   # This worktree is a linked one, so `git worktree list` always names at least the main checkout: an empty
   # list of OTHER worktrees means a source failed (ssh timeout, git error), and "nobody else has this id" can
@@ -1136,12 +1187,12 @@ EOF_SBC
 fi
 
 # ---- lead mode: ownership proof ----------------------------------------------
-# --owner: the lead's own comment is the proof, read now with `orca worktree list` on the
+# --owner: the lead's own comment is the proof, read now with `plugly worktree list` on the
 # lead's host. No ledger. The child must be listed (cm:child <name> or WORKERS I OWN: ...).
-owner_orca() {
+owner_plugly() {
   local -a hsel
   cm_cli_host_into hsel "$OWNER_HOST" || return 2
-  cm_timeout 30 "$ORCA" "$@" ${hsel[@]+"${hsel[@]}"}
+  cm_timeout 30 "$PLUGLY" "$@" ${hsel[@]+"${hsel[@]}"}
 }
 # A listing names the child as <name> (a child on the lead's own host) or <name>@<host> (any other host);
 # it only proves ownership of the child on THAT host, so two same-named worktrees on different hosts are
@@ -1250,12 +1301,12 @@ if [ "$OWNER_MODE" -eq 1 ] && [ -n "$WT" ]; then
   [ -n "$RIVAL_MK" ] || RIVAL_MK='["cm:child","workers i own"]'
   RIVAL_STOP="$(printf '%s' "${CM_CFG_JSON:-}" | jq -c '(.ownership.comment_stop_words // []) | map(select(type == "string" and length > 0))' 2>/dev/null)" || RIVAL_STOP=""
   [ -n "$RIVAL_STOP" ] || RIVAL_STOP='[]'
-  # Only this project's worktrees can prove ownership: the lead list is cut to the configured Orca repo, so a
+  # Only this project's worktrees can prove ownership: the lead list is cut to the configured Plugly repo, so a
   # lead of another project on the same host never authorizes a teardown here.
-  OREPO="${CM_ORCA_REPO:-$(cm_cfg .worktrees.orca_repo)}"
+  OREPO="$(cm_plugly_repo)"
   OLARGS=(worktree list --json --limit 500)
   [ -z "$OREPO" ] || OLARGS+=(--repo "name:$OREPO")
-  if ! OL="$(owner_orca "${OLARGS[@]}" 2>/dev/null)" \
+  if ! OL="$(owner_plugly "${OLARGS[@]}" 2>/dev/null)" \
      || ! printf '%s' "$OL" | jq -e '.result.worktrees | type == "array"' >/dev/null 2>&1; then
     check owner "UNREACHABLE: cannot read the lead's comment on $OWNER_HOST"
     refuse "owner host $OWNER_HOST unreachable or its worktree list unreadable: ownership unproven, nothing torn down"
@@ -1275,7 +1326,7 @@ if [ "$OWNER_MODE" -eq 1 ] && [ -n "$WT" ]; then
             AMB="$(printf '%s' "${PS:-}" | jq -r --argjson names "$NAMES" '[.result.worktrees[]? | . as $r
                   | select(any($names[]; . == ($r.displayName // "")) or any($names[]; . == (($r.path // "") | split("/") | last)))] | length' 2>/dev/null)" || AMB=0
             case "${AMB:-0}" in ''|*[!0-9]*) AMB=0 ;; esac
-            # The census lists Orca-tracked worktrees only. A target with no row of its own (git-only) whose name a
+            # The census lists Plugly-tracked worktrees only. A target with no row of its own (git-only) whose name a
             # tracked worktree already carries is a different worktree: the lead's listing cannot be this one.
             if [ -z "$ROW" ] && [ "$AMB" -ge 1 ]; then AMB=$((AMB + 1)); fi
             if [ "$AMB" -gt 1 ]; then
@@ -1602,7 +1653,7 @@ cat -- "$c/issues.jsonl"' "$WT" "${REDIR_WANT:-}" 2>/dev/null)"
   # Read-only: started from / (never with its cwd in the worktree), pointed at
   # the worktree with -C, with --readonly (writes blocked) and --sandbox (no
   # auto-push). A bd too old for these flags fails, and the gate refuses.
-  # CM_BD_CMD names the bd binary (default bd), like ORCA_CLI_COMMAND for orca.
+  # CM_BD_CMD names the bd binary (default bd), like PLUGLY_CLI_COMMAND for plugly.
   BD_CMD="${CM_BD_CMD:-bd}"
   case "$BD_CMD" in *[!A-Za-z0-9._/-]*|-*|'') cm_warn "invalid CM_BD_CMD"; BD_CMD=bd ;; esac
   # A worktree whose bd never opened a store has no database: bd exits 1 and
@@ -1992,8 +2043,8 @@ if [ "$NOPR_LEAD" -eq 1 ]; then
   child_retire_request
   case "$RETIRE_ST" in
     norow)
-      check nopr "no Orca row: no cm:retire request to read"
-      refuse "no-PR retirement needs the child's cm:retire request in its Orca comment, and this worktree has no Orca row" ;;
+      check nopr "no Plugly row: no cm:retire request to read"
+      refuse "no-PR retirement needs the child's cm:retire request in its Plugly comment, and this worktree has no Plugly row" ;;
     unreadable)
       check nopr "UNKNOWN (the child's comment could not be read)"
       refuse "child comment unreadable: the cm:retire request cannot be proven" ;;
@@ -2048,8 +2099,7 @@ if [ "$OWNER_MODE" -eq 1 ]; then
       check followups "none open in the child's comment"
     fi
     # A child that itself declares children (cm:child / WORKERS I OWN in its comment) owns work this run cannot
-    # see: spawn uses --no-parent, so Orca's own child check does not catch it, and the ledger's descendant
-    # follow-up walk is not available here. Refuse until those are torn down (their lines removed).
+    # see: refuse until those are torn down (their lines removed) so the descendant follow-up check stays covered.
     # shellcheck disable=SC2016  # jq program
     if ! GK="$(printf '%s' "$ROW" | jq -r '
         def segs: (.comment // "") | tostring | gsub("\\\\n"; "\n")
@@ -2071,10 +2121,10 @@ if [ "$OWNER_MODE" -eq 1 ]; then
     # No row is "git-only, no comment" only when the census was complete; a census cut off at the limit
     # proves nothing about this worktree, and its comment may hold an open follow-up.
     if printf '%s' "${PS:-}" | jq -e '.result.truncated == true or ((.result.totalCount // 0) > (.result.worktrees | length))' >/dev/null 2>&1; then
-      check followups "UNKNOWN (the Orca census was cut off and has no row for this worktree: comment unread)"
-      gate "Orca census truncated and this worktree's row is missing: open follow-up state unknown"
+      check followups "UNKNOWN (the Plugly census was cut off and has no row for this worktree: comment unread)"
+      gate "Plugly census truncated and this worktree's row is missing: open follow-up state unknown"
     else
-      check followups "no Orca row: no comment to read"
+      check followups "no Plugly row: no comment to read"
     fi
   fi
 elif [ -n "$LW" ]; then
@@ -2091,8 +2141,8 @@ elif [ -n "$LW" ]; then
   # The live comment can hold an item the last reconcile has not folded in yet (a lead posts it, then
   # this runs in the same tick): every open tag in it must already be done in the ledger for this lane.
   if [ -z "$ROW" ] && [ -n "$(lw '.wids | join("")')" ]; then
-    check followups "UNKNOWN (Orca row missing for a worker with a worktreeId: comment unread)"
-    gate "Orca row missing for $HOST:$WT: live comment unknown, cannot prove no open follow-up"
+    check followups "UNKNOWN (Plugly row missing for a worker with a worktreeId: comment unread)"
+    gate "Plugly row missing for $HOST:$WT: live comment unknown, cannot prove no open follow-up"
   elif [ -n "$ROW" ]; then
     if ! LIVE_RAW="$(printf '%s' "$ROW" | jq -r '.comment // ""' | "$HERE/followups.sh" comment-open --texts 2>/dev/null)"; then
       check followups "UNKNOWN (live comment could not be read)"
@@ -2142,7 +2192,7 @@ fi
 ENVF="$(env_flag | tr '\n' ' ' | sed 's/ $//')"
 CLOSE_FIRST=""
 if [ -n "$ROW" ] && [ -n "${HANDLES:-}" ]; then
-  for h in $HANDLES; do plan "$ORCA terminal close --terminal $h --json ${ENVF}"; done
+  for h in $HANDLES; do plan "$PLUGLY terminal close --terminal $h --json ${ENVF}"; done
   plan "re-run every check (beads read included) with those terminals closed; any refusal stops here"
   CLOSE_FIRST=1
 fi
@@ -2215,8 +2265,8 @@ if [ -n "$SB_STOP" ]; then
 fi
 if [ -n "$ROW" ]; then
   [ -z "${BDRT_PLAN:-}" ] || plan "$BDRT_PLAN"
-  plan "$ORCA worktree rm --worktree id:$WID --json ${ENVF}"
-  if [ "$DETACHED" -eq 1 ]; then plan "(detached: no branch to delete)"; else plan "(Orca deletes branch ${BRANCH:-n/a} only if it can prove it merged)"; fi
+  plan "$PLUGLY worktree rm --worktree id:$WID --json ${ENVF}"
+  if [ "$DETACHED" -eq 1 ]; then plan "(detached: no branch to delete)"; else plan "(Plugly deletes branch ${BRANCH:-n/a} only if it can prove it merged)"; fi
 elif [ "$GITOK" -eq 1 ]; then
   [ -z "${BDRT_PLAN:-}" ] || plan "$BDRT_PLAN"
   plan "git -C ${MAINDIR:-?} worktree remove $WT"
@@ -2255,7 +2305,7 @@ fail() { printf 'APPLY FAILED at: %s\n' "$*" >&2; exit 4; }
 if [ -n "$CLOSE_FIRST" ]; then
   [ "$TERMS_CLOSED" != 1 ] || fail "terminals still listed on the re-run after closing them"
   for h in $HANDLES; do
-    orca_cmd terminal close --terminal "$h" --json >/dev/null || fail "terminal close $h (nothing removed)"
+    plugly_cmd terminal close --terminal "$h" --json >/dev/null || fail "terminal close $h (nothing removed)"
   done
   printf 'closed terminals: %s; re-checking with them closed\n' "$(printf '%s\n' "$HANDLES" | tr '\n' ' ')"
   sleep 2
@@ -2401,7 +2451,7 @@ if [ "$SALVAGE" -eq 1 ] && [ -z "$NO_RESEARCH_REASON" ] && [ "$RESEARCH_PUSH" -e
   esac
   printf '%s\n' "$RS_OUT"
 fi
-# Untracked bd runtime files make git (and Orca, without --force) refuse to
+# Untracked bd runtime files make git (and Plugly, without --force) refuse to
 # remove the worktree. They are always salvaged first (the refusal above
 # guarantees it), and the agent terminals are already closed. Delete exactly
 # those paths, re-validated against the allow-list on the host, with the bd
@@ -2466,7 +2516,7 @@ stop_sb_stacks() {
 }
 stop_sb_stacks
 if [ -n "$ROW" ]; then
-  # Keep the comment (open follow-up lines, notes): Orca drops it with the worktree.
+  # Keep the comment (open follow-up lines, notes): Plugly drops it with the worktree.
   CMT="$(printf '%s' "$ROW" | jq -r '.comment // ""')"
   if [ -n "$CMT" ]; then
     CMT_NAME="$(printf '%s' "$ROW" | jq -r '.displayName // empty')"
@@ -2478,7 +2528,7 @@ if [ -n "$ROW" ]; then
       || fail "comment archive (nothing removed)"
   fi
   rm_bd_runtime
-  orca_cmd worktree rm --worktree "id:$WID" --json || fail "orca worktree rm"
+  plugly_cmd worktree rm --worktree "id:$WID" --json || fail "plugly worktree rm"
 else
   rm_bd_runtime
   if [ "$HOST" = local ]; then

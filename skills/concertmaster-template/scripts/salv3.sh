@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # salv3.sh: salvage a worktree's unsaved work to $CM_HOME/salvage before it is removed.
 # The salvage step before a worktree on a remote host is removed (teardown.sh covers the local host
-# and holds the removal gates; a hook denies a raw `orca worktree rm`).
+# and holds the removal gates; a hook denies a raw `plugly worktree rm`).
 #
 #   scripts/salv3.sh <worktree-name-or-absolute-path>...
 #

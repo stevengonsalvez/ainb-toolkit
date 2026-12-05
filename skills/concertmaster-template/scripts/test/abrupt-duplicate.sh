@@ -19,7 +19,7 @@
 # grandparent comm and cmdline, age, tty, own cmdline; control characters stripped, 200 chars) and a timestamped
 # line in $CM_HOME/abrupt-duplicates.log (0600, capped ~200 KB, best effort, never fatal); the DUPLICATE row and
 # the counting rules are unchanged (the cases above compare only the non-detail rows).
-# A fake pgrep, ps and sleep on PATH, a fake /proc root, a stub Orca with no sessions, synthetic paths under
+# A fake pgrep, ps and sleep on PATH, a fake /proc root, a stub Plugly with no sessions, synthetic paths under
 # /acme/, a mktemp dir. No real process, no real wait, nothing else touched.
 #
 #   scripts/test/abrupt-duplicate.sh     # exit 0 when every case passes
@@ -38,8 +38,8 @@ export HOME="$ROOT/home" CM_HOME="$ROOT/cm"
 mkdir -p "$HOME" "$CM_HOME"
 
 BIN="$ROOT/bin"; mkdir -p "$BIN"
-# stub orca: no worktrees, no terminals, no remote hosts
-cat > "$BIN/orca" <<'STUB'
+# stub plugly: no worktrees, no terminals, no remote hosts
+cat > "$BIN/plugly" <<'STUB'
 #!/usr/bin/env bash
 printf '{"ok":true,"result":{"worktrees":[],"terminals":[],"hosts":[]}}\n'
 STUB
@@ -63,7 +63,7 @@ pid=""; what=etimes; while [ $# -gt 0 ]; do [ "$1" = -p ] && pid="$2"; [ "$1" = 
 [ -r "$PGFX/$what.$pid" ] && { cat "$PGFX/$what.$pid"; exit 0; }
 exit 1
 STUB
-chmod +x "$BIN/orca" "$BIN/pgrep" "$BIN/sleep" "$BIN/ps"
+chmod +x "$BIN/plugly" "$BIN/pgrep" "$BIN/sleep" "$BIN/ps"
 
 N=0
 fresh() {
@@ -84,7 +84,7 @@ samples() { printf '%s\n' $1 > "$FX/pgrep.1"; [ $# -ge 2 ] && printf '%s\n' $2 >
 # run [VAR=value ...]: abrupt.sh against the fake root, stdout only
 run() {
   env PATH="$BIN:$PATH" PGFX="$FX" CM_TEST=1 CM_PROC_ROOT="$FX/proc" CM_PATH_MATCH=/acme/ \
-    CM_CONFIG="$HERE/fixtures/config.test.yaml" ORCA_CLI_COMMAND="$BIN/orca" "$@" bash "$ABRUPT" 2>"$FX/stderr" \
+    CM_CONFIG="$HERE/fixtures/config.test.yaml" PLUGLY_CLI_COMMAND="$BIN/plugly" "$@" bash "$ABRUPT" 2>"$FX/stderr" \
     | tee "$FX/full" | grep -v 'DUPLICATE detail:'
 }
 # full: every stdout row of the last run, detail rows included
@@ -249,7 +249,7 @@ echo "--- evidence: DUPLICATE detail rows and the log"
 # a tree: 1 init -> 200 bash (grandparent) -> 300 node (parent) -> 101 claude (tty) and 102 claude (no tty)
 fresh; W="$FX/wt/acme/one"
 mkproc 101 "$W" claude --resume; mkproc 102 "$W" claude --dangerously-skip-permissions
-mkproc 300 "$W" node /opt/agent/spawn.js --task x; mkproc 200 "$W" bash -lc "orca run"
+mkproc 300 "$W" node /opt/agent/spawn.js --task x; mkproc 200 "$W" bash -lc "plugly run"
 mkmeta 101 300 34816 claude; mkmeta 102 300 0 claude; mkmeta 300 200 0 node; mkmeta 200 1 34817 bash
 printf '125\n' > "$FX/etimes.101"; printf ' 63\n' > "$FX/etimes.102"
 samples "101 102" "101 102"
@@ -260,7 +260,7 @@ check "every row has exactly four tab-separated columns" '[ "$(awk -F"\t" "NF !=
 D1="$(grep 'pid=101 ' <<<"$FULL")"; D2="$(grep 'pid=102 ' <<<"$FULL")"
 check "pid 101: ppid, age, tty set, comm and cmdline" 'grep -qF "pid=101 ppid=300 age=125s tty=set:34816 comm=[claude] cmd=[claude --resume]" <<<"$D1"' "$D1"
 check "pid 102: no controlling tty, its own age and cmdline" 'grep -qF "pid=102 ppid=300 age=63s tty=none comm=[claude] cmd=[claude --dangerously-skip-permissions]" <<<"$D2"' "$D2"
-check "parent and grandparent: pid, comm and cmdline" 'grep -qF "parent=[300:node:node /opt/agent/spawn.js --task x] grandparent=[200:bash:bash -lc orca run]" <<<"$D1"' "$D1"
+check "parent and grandparent: pid, comm and cmdline" 'grep -qF "parent=[300:node:node /opt/agent/spawn.js --task x] grandparent=[200:bash:bash -lc plugly run]" <<<"$D1"' "$D1"
 check "detail row names the worktree and keeps the DUPLICATE detail: marker" '[ "$(cut -f1-3 <<<"$D1")" = "$(printf "local\tone\t-")" ] && [ "$(cut -f4 <<<"$D1" | cut -c1-17)" = "DUPLICATE detail:" ]' "$D1"
 LOG="$CM_HOME/abrupt-duplicates.log"
 check "log written: one timestamped line per pid, worktree path and the detail text" '[ "$(wc -l < "$LOG" | tr -d " ")" = 2 ] && grep -qE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z	local	$FX/wt/acme/one	DUPLICATE detail: pid=101 ppid=300 age=125s" "$LOG"' "$(cat "$LOG" 2>/dev/null)"
@@ -425,7 +425,7 @@ fresh; W="$FX/wt/acme/one"
 mkproc 101 "$W" claude; mkproc 102 "$W" claude
 samples "101 102" "101 102"
 env PATH="$BIN:$PATH" PGFX="$FX" CM_TEST=1 CM_PROC_ROOT="$FX/proc" CM_PATH_MATCH=/acme/ CM_HOME="$BADHOME" \
-  CM_CONFIG="$HERE/fixtures/config.test.yaml" ORCA_CLI_COMMAND="$BIN/orca" bash "$ABRUPT" >/dev/null 2>&1
+  CM_CONFIG="$HERE/fixtures/config.test.yaml" PLUGLY_CLI_COMMAND="$BIN/plugly" bash "$ABRUPT" >/dev/null 2>&1
 RC=$?
 check "an unwritable log leaves the exit status 0" '[ "$RC" -eq 0 ]' "rc=$RC"
 
@@ -494,9 +494,9 @@ OUT="$(run)"
 check "an unreadable cmdline keeps the pid (cannot be told apart): counted" '[ "$(dups "$OUT")" = 1 ]' "$(full)"
 chmod 600 "$FX/proc/102/cmdline"
 
-# the agent-gone live check of abrupt.sh: a stub Orca with one claude terminal sitting at a bare prompt
+# the agent-gone live check of abrupt.sh: a stub Plugly with one claude terminal sitting at a bare prompt
 agent_stub() {
-  cat > "$FX/orca" <<STUB
+  cat > "$FX/plugly" <<STUB
 #!/usr/bin/env bash
 case "\$1 \$2" in
   "worktree ps") printf '{"ok":true,"result":{"worktrees":[{"path":"$W","displayName":"one"}]}}\n' ;;
@@ -505,17 +505,17 @@ case "\$1 \$2" in
   "host list") printf '{"ok":true,"result":{"hosts":[]}}\n' ;;
 esac
 STUB
-  chmod +x "$FX/orca"
+  chmod +x "$FX/plugly"
 }
 fresh; W="$FX/wt/acme/one"; agent_stub
 mkproc 101 "$W" ugrep -r needle .
 samples "101"
-OUT="$(run ORCA_CLI_COMMAND="$FX/orca")"
+OUT="$(run PLUGLY_CLI_COMMAND="$FX/plugly")"
 check "bare prompt and only an embedded helper has the cwd: agent gone, bare shell" '[ "$OUT" = "$(printf "local\tone\th1\tagent gone, bare shell")" ]' "$OUT"
 fresh; W="$FX/wt/acme/one"; agent_stub
 mkproc 101 "$W" claude
 samples "101"
-OUT="$(run ORCA_CLI_COMMAND="$FX/orca")"
+OUT="$(run PLUGLY_CLI_COMMAND="$FX/plugly")"
 check "control: a real claude holds the cwd: no row" '[ -z "$OUT" ]' "$OUT"
 
 # resume.sh claude_cwds (the respawn guard input) takes the same helper
@@ -532,7 +532,7 @@ mkproc 101 "$W" claude; mkproc 102 "$W" claude
 samples "101 102" "101 102"
 OUT="$(run)"
 check "control: the same fake root with CM_TEST=1 flags the pair (so the next case is not vacuous)" '[ "$(dups "$OUT")" = 1 ]' "$OUT"
-OUT="$(env PATH="$BIN:$PATH" PGFX="$FX" CM_PROC_ROOT="$FX/proc" CM_PATH_MATCH=/acme/ CM_CONFIG="$HERE/fixtures/config.test.yaml" ORCA_CLI_COMMAND="$BIN/orca" bash "$ABRUPT" 2>"$FX/stderr")"
+OUT="$(env PATH="$BIN:$PATH" PGFX="$FX" CM_PROC_ROOT="$FX/proc" CM_PATH_MATCH=/acme/ CM_CONFIG="$HERE/fixtures/config.test.yaml" PLUGLY_CLI_COMMAND="$BIN/plugly" bash "$ABRUPT" 2>"$FX/stderr")"
 check "CM_PROC_ROOT without CM_TEST=1 is ignored: not flagged, and stderr says why" '[ "$(dups "$OUT")" = 0 ] && grep -q "CM_PROC_ROOT ignored" "$FX/stderr"' "$OUT / $(cat "$FX/stderr")"
 
 echo
