@@ -3,7 +3,7 @@
 # shellcheck disable=SC2015,SC2016  # pass() always succeeds; check bodies are single-quoted on purpose
 # unlinked-worktrees.sh (test): the tick check that lists live worktrees with no linked issue, hermetic. A stub fleet
 # CLI (host list, worktree list per host) with replies in the real plugly shape (`linkedIssue` number or null, `linkedItems`),
-# no network, no real plugly or orca call.
+# no network, no real plugly call.
 # Covers: an unlinked worktree is listed (with its PR number or none); a worktree with `linkedIssue` is not; one linked only
 # through `linkedItems` (type issue) is not; one with only a linked PR IS listed; the exempt set (the concertmaster's own
 # worktree, a configured lane, a lane-shaped name, a ledger standing worktree, a main checkout, an archived worktree, a
@@ -42,8 +42,8 @@ ownership:
   leads: { buildboss: build }
 CFG
 export CM_CONFIG="$ROOT/config.yaml" CM_TEST=1
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER ORCA_CLI_COMMAND PLUGLY_CLI_COMMAND
-export CM_CLI_KIND="${CM_CLI_KIND:-orca}"
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER PLUGLY_CLI_COMMAND
+export CM_CLI_KIND=plugly
 
 # the stub fleet CLI: `host list` and `worktree list [--environment <h>]` read $STUB_DIR files; the argv is logged
 mkdir -p "$ROOT/bin" "$ROOT/stub"
@@ -62,7 +62,7 @@ case "$1 $2" in
 esac
 E
 chmod +x "$ROOT/bin/fleet-stub"
-if [ "$CM_CLI_KIND" = plugly ]; then export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub"; else export ORCA_CLI_COMMAND="$ROOT/bin/fleet-stub"; fi
+export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub"
 
 # row <path> <linkedIssue|null> <linkedPR|null> [extra jq object merged in]: a worktree row in the real shape
 row() {
@@ -286,7 +286,7 @@ exec "$ORIG_STUB" "$@"
 E
 chmod +x "$ROOT/bin/fleet-stub-slow"; ORIG_STUB="$ROOT/bin/fleet-stub"; export ORIG_STUB
 hostlist h1 h2 h3 h4 h5 h6; for h in h1 h2 h3 h4 h5 h6; do put $h "$(row $W/dev-$h null null)"; done
-if [ "$CM_CLI_KIND" = plugly ]; then export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub-slow"; else export ORCA_CLI_COMMAND="$ROOT/bin/fleet-stub-slow"; fi
+export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub-slow"
 S0=$SECONDS; STUB_SLEEP=2 run; EL=$((SECONDS - S0))
 check "six hosts that each take 2 s are read in parallel (well under the 12 s a sequential loop needs), all six rows listed" '[ "$EL" -lt 9 ] && grep -q "^unlinked-worktrees: 6 (target 0)\$" <<<"$OUT"' "elapsed=$EL $OUT"
 S0=$SECONDS; STUB_SLEEP=8 CM_UNLINKED_BUDGET=3 run; EL=$((SECONDS - S0))
@@ -301,23 +301,23 @@ if cmp -s "$SKILL/scripts/unlinked-worktrees.sh" "$M"; then fail "mutant budget 
   S0=$SECONDS; STUB_SLEEP=6 CM_UNLINKED_BUDGET=2 run "$M"; EL=$((SECONDS - S0))
   if [ "$EL" -ge 6 ]; then pass "mutant budget cut removed is caught (waited ${EL}s past a 2 s budget)"; else fail "mutant budget cut" "still bounded: ${EL}s"; fi
 fi
-if [ "$CM_CLI_KIND" = plugly ]; then export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub"; else export ORCA_CLI_COMMAND="$ROOT/bin/fleet-stub"; fi
+export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub"
 
 # ---- the concertmaster exemption is a name AND a repo: a same-named worktree of another repo is an ordinary worktree ----
-cat > "$ROOT/orca.yaml" <<'CFG'
+cat > "$ROOT/plugly.yaml" <<'CFG'
 schema: concertmaster.config/v1
 worktrees:
   path_match: "/acme/|/learning/"
   self_name: concertmaster
-  orca_repo: acme
+  plugly_repo: acme
 CFG
 hostlist local
 put local "$(row /work/acme/concertmaster null null)" "$(row /work/learning/concertmaster null null)"
-CM_CONFIG="$ROOT/orca.yaml" run
-check "with worktrees.orca_repo set, the concertmaster under /acme/ is exempt and a same-named worktree under /learning/ is LISTED" '! grep -q "UNLINKED concertmaster @ local: /work/acme/" <<<"$OUT" && grep -q "UNLINKED concertmaster @ local: /work/learning/concertmaster" <<<"$OUT"' "$OUT"
-cp "$SKILL/scripts/unlinked-worktrees.sh" "$M"; perl -0pi -e 's/ and \(\$orca == "" or [^\n]*? then "concertmaster worktree"/ then "concertmaster worktree"/' "$M"
+CM_CONFIG="$ROOT/plugly.yaml" run
+check "with worktrees.plugly_repo set, the concertmaster under /acme/ is exempt and a same-named worktree under /learning/ is LISTED" '! grep -q "UNLINKED concertmaster @ local: /work/acme/" <<<"$OUT" && grep -q "UNLINKED concertmaster @ local: /work/learning/concertmaster" <<<"$OUT"' "$OUT"
+cp "$SKILL/scripts/unlinked-worktrees.sh" "$M"; perl -0pi -e 's/ and \(\$prepo == "" or [^\n]*? then "concertmaster worktree"/ then "concertmaster worktree"/' "$M"
 if cmp -s "$SKILL/scripts/unlinked-worktrees.sh" "$M"; then fail "mutant repo check on the concertmaster exemption" "the edit changed nothing"; else
-  CM_CONFIG="$ROOT/orca.yaml" run "$M"
+  CM_CONFIG="$ROOT/plugly.yaml" run "$M"
   if grep -q "learning/concertmaster" <<<"$OUT"; then fail "mutant repo check on the concertmaster exemption" "still listed"; else pass "mutant repo check removed is caught (the other repo's concertmaster hidden)"; fi
 fi
 

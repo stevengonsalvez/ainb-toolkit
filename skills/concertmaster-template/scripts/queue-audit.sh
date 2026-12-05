@@ -19,10 +19,10 @@
 # rate-limit check (SKILL.md, The tick). Hosts that could not be read are listed on stderr
 # as `unread: <host>`, with ` (<reason>)` added when a repo_not_found host could not be proven project-less.
 #
-# Read-only. Network use: ONE gh call plus one Orca worktree list per host (two more Orca calls on a host that
+# Read-only. Network use: ONE gh call plus one Plugly worktree list per host (two more Plugly calls on a host that
 # answered repo_not_found, see fleet-read.sh cm_fleet_repo_absent).
-# Needs: gh, jq, the Orca CLI. Scope comes from config (github.org/main_repo,
-# worktrees.orca_repo, worktrees.path_match) through lib.sh.
+# Needs: gh, jq, the Plugly CLI. Scope comes from config (github.org/main_repo,
+# worktrees.plugly_repo, worktrees.path_match) through lib.sh.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -31,12 +31,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/fleet-read.sh"
 [ -n "$CM_ORG" ] && [ -n "$CM_REPO" ] || { cm_warn "queue-audit.sh: set github.org and github.main_repo in config"; exit 2; }
 [ -n "$CM_PATH_MATCH" ] || { cm_warn "queue-audit.sh: set worktrees.path_match in config (or CM_PATH_MATCH)"; exit 2; }
-ORCA="$(cm_cli)" || exit 2
+PLUGLY="$(cm_cli)" || exit 2
 SAN="$HERE/jsanitize"
 L="$CM_HOME/ledger.json"
 [ -r "$L" ] || { cm_warn "queue-audit.sh: no ledger at $L"; exit 2; }
 STALL_MIN="${CM_QUEUE_STALL_MIN:-30}"
-ORCA_REPO="${CM_ORCA_REPO:-$(cm_cfg .worktrees.orca_repo)}"   # same override as fleet-read.sh
+PLUGLY_REPO="$(cm_plugly_repo)"   # same override as fleet-read.sh
 
 now=$(date -u +%s)
 # Portable ISO-8601 to epoch (no GNU date): jq parses it, fractions dropped.
@@ -54,19 +54,19 @@ fi
 # Every worktree comment on every host, one "name :: comment" line each.
 cm=""
 hosts="local"
-for e in $("$ORCA" host list --json 2>/dev/null </dev/null | jq -r '.result.hosts[]? | select(.name != "this machine") | .name'); do
+for e in $("$PLUGLY" host list --json 2>/dev/null </dev/null | jq -r '.result.hosts[]? | select(.name != "this machine") | .name'); do
   hosts="$hosts $e"
 done
 unread=""
 for h in $hosts; do
   cm_cli_host_into largs "$h"
-  [ -n "$ORCA_REPO" ] && largs+=(--repo "name:$ORCA_REPO")
+  [ -n "$PLUGLY_REPO" ] && largs+=(--repo "name:$PLUGLY_REPO")
   rc=0
-  raw=$(cm_timeout 30 "$ORCA" worktree list ${largs[@]+"${largs[@]}"} --limit 500 --json 2>/dev/null </dev/null | "$SAN") || rc=$?
+  raw=$(cm_timeout 30 "$PLUGLY" worktree list ${largs[@]+"${largs[@]}"} --limit 500 --json 2>/dev/null </dev/null | "$SAN") || rc=$?
   # repo_not_found on a scoped list: no worktrees of this project there, if provable (fleet-read.sh, cm_fleet_repo_absent)
-  if [ -n "$ORCA_REPO" ] && cm_fleet_is_repo_not_found "$rc" "$raw"; then
+  if [ -n "$PLUGLY_REPO" ] && cm_fleet_is_repo_not_found "$rc" "$raw"; then
     cm_cli_host_into sel "$h"
-    if CM_FLEET_REPO="$ORCA_REPO" cm_fleet_repo_absent 30 "$ORCA" "$SAN" ${sel[@]+"${sel[@]}"}; then
+    if CM_FLEET_REPO="$PLUGLY_REPO" cm_fleet_repo_absent 30 "$PLUGLY" "$SAN" ${sel[@]+"${sel[@]}"}; then
       continue
     fi
     unread="$unread $h"; echo "unread: $h ($CM_FLEET_WHY)" >&2; continue

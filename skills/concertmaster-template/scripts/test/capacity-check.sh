@@ -3,7 +3,7 @@
 # shellcheck disable=SC2015,SC2016  # pass() always succeeds; check bodies are single-quoted on purpose
 # capacity-check.sh (test): the tick check that counts agent terminals per host against the cap and lists teardown candidates
 # for a host over its cap, hermetic. A stub fleet CLI (host list, terminal list per host) with replies in the real
-# plugly shape (`agentIdentity` string or null), a classify.sh-shaped JSON fixture, no network, no real plugly or orca call.
+# plugly shape (`agentIdentity` string or null), a classify.sh-shaped JSON fixture, no network, no real plugly call.
 # Covers: per-host count vs cap on the HOST lines; a host over its cap lists done-merged and task-done workers and bare shells;
 # NEVER a standing lane (configured, lane-shaped, ledger standing, flagged standing or cm:keep), the concertmaster's own
 # worktree, a worker with an open PR, dirty or unpushed git, a beads epic, a child agent or any running worker, nor a bare shell
@@ -47,8 +47,8 @@ hosts:
     box3:  { role: general, maxWorkers: 2 }
 CFG
 export CM_CONFIG="$ROOT/config.yaml" CM_TEST=1
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER CM_SELF_PATH CM_CAPACITY_CLASSIFY_CMD CM_CAPACITY_DEFAULT_CAP ORCA_CLI_COMMAND PLUGLY_CLI_COMMAND
-export CM_CLI_KIND="${CM_CLI_KIND:-orca}"
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER CM_SELF_PATH CM_CAPACITY_CLASSIFY_CMD CM_CAPACITY_DEFAULT_CAP PLUGLY_CLI_COMMAND
+export CM_CLI_KIND=plugly
 
 # the stub fleet CLI: `host list` and `terminal list [--environment <h>]` read $STUB_DIR files; the argv is logged
 mkdir -p "$ROOT/bin" "$ROOT/stub"
@@ -67,7 +67,7 @@ case "$1 $2" in
 esac
 E
 chmod +x "$ROOT/bin/fleet-stub"
-if [ "$CM_CLI_KIND" = plugly ]; then export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub"; else export ORCA_CLI_COMMAND="$ROOT/bin/fleet-stub"; fi
+export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub"
 
 # term <handle> <path> <agentIdentity|null>: one terminal row in the real shape
 term() { jq -cn --arg h "$1" --arg p "$2" --argjson a "$3" '{handle: $h, worktreePath: $p, worktreeId: ("repo::" + $p), title: "t", agentIdentity: $a}'; }
@@ -464,12 +464,12 @@ hosts:
 CFG
 hostlist h1 h2 h3 h4 h5 h6; for h in h1 h2 h3 h4 h5 h6; do putt $h "$(term "$h-1" "$W/dev-$h-1" '"claude"')"; done
 ORIG_STUB="$ROOT/bin/fleet-stub"; export ORIG_STUB
-if [ "$CM_CLI_KIND" = plugly ]; then export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub-slow"; else export ORCA_CLI_COMMAND="$ROOT/bin/fleet-stub-slow"; fi
+export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub-slow"
 S0=$SECONDS; STUB_SLEEP=2 CM_CONFIG="$ROOT/six.yaml" run "$S" --no-candidates; EL=$((SECONDS - S0))
 check "six hosts that each take 2 s are read in parallel: well under the 12 s a sequential loop needs, all six counted" '[ "$EL" -lt 9 ] && grep -q "^capacity: 0 of 6 hosts over cap (target 0)\$" <<<"$OUT"' "elapsed=$EL $OUT"
 S0=$SECONDS; STUB_SLEEP=8 CM_CAPACITY_BUDGET=3 CM_CONFIG="$ROOT/six.yaml" run "$S" --no-candidates; EL=$((SECONDS - S0))
 check "a host that outlives the time budget is 'not checked: time budget' (CHECK INCOMPLETE, never silent, never within cap), the run ends near the budget" '[ "$EL" -lt 7 ] && grep -q "CHECK INCOMPLETE" <<<"$OUT" && grep -q "not checked: time budget" <<<"$OUT"' "elapsed=$EL $OUT"
-if [ "$CM_CLI_KIND" = plugly ]; then export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub"; else export ORCA_CLI_COMMAND="$ROOT/bin/fleet-stub"; fi
+export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub"
 check "the capacity reads are background jobs joined by wait, not a sequential loop" 'grep -q "read_host \"\$n\" \"\$host\" &" "$SKILL/scripts/capacity-check.sh"'
 
 # ---- mutants on a scratch copy: each guard broken must fail a case ----
@@ -546,7 +546,7 @@ mutant_big "defaults-cap warning removed" 's/printf \x27%s\\t%s\\n\x27 "\$host" 
 
 # the parallel read and the budget cut, each removed: the slow-host cases must then fail
 hostlist h1 h2 h3 h4 h5 h6; for h in h1 h2 h3 h4 h5 h6; do putt $h "$(term "$h-1" "$W/dev-$h-1" '"claude"')"; done
-if [ "$CM_CLI_KIND" = plugly ]; then export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub-slow"; else export ORCA_CLI_COMMAND="$ROOT/bin/fleet-stub-slow"; fi
+export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub-slow"
 cp "$SKILL/scripts/capacity-check.sh" "$M"; perl -0pi -e 's/read_host "\$n" "\$host" & JOBS\+=\("\$!"\)/read_host "\$n" "\$host"/' "$M"
 if cmp -s "$SKILL/scripts/capacity-check.sh" "$M"; then fail "mutant sequential reads" "the edit changed nothing"; else
   S0=$SECONDS; STUB_SLEEP=2 CM_CONFIG="$ROOT/six.yaml" run "$M" --no-candidates; EL=$((SECONDS - S0))
@@ -557,7 +557,7 @@ if cmp -s "$SKILL/scripts/capacity-check.sh" "$M"; then fail "mutant budget cut"
   S0=$SECONDS; STUB_SLEEP=6 CM_CAPACITY_BUDGET=2 CM_CONFIG="$ROOT/six.yaml" run "$M" --no-candidates; EL=$((SECONDS - S0))
   if [ "$EL" -ge 6 ]; then pass "mutant budget cut removed is caught (waited ${EL}s past a 2 s budget)"; else fail "mutant budget cut" "still bounded: ${EL}s"; fi
 fi
-if [ "$CM_CLI_KIND" = plugly ]; then export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub"; else export ORCA_CLI_COMMAND="$ROOT/bin/fleet-stub"; fi
+export PLUGLY_CLI_COMMAND="$ROOT/bin/fleet-stub"
 
 printf '\npassed=%s failed=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

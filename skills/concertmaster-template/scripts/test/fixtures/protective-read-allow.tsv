@@ -11,9 +11,6 @@ clock-check.sh	select(((.state // "") | IN("done", "skipped", "stopped") | not)	
 clock-check.sh	(.state // "" | tostring | gsub(	display text of a deploy window row in the clock report; the window state decision uses the exact finished set elsewhere
 clock-check.sh	(.workers // {})[$w] | type == "object" and ((.state // "") | IN("spawning", "running", "blocked-on-owner"))	worker_live: only an exact live state counts as a live deploy worker; a missing, wrong-typed or unknown state reads as not live, which the report says (the safe direction here)
 config-check.sh	(.issue // null) == null or (.issue | type == "number" and . >= 1 and . == floor)	config validation, not a ledger read: the lanes[].issue is checked to be absent or a whole number of 1 or more
-cutover-host.sh	elif (.standing or (.id | test($shape))	reads the row built by WORKERS_JQ above it, where standing is already the boolean cm_standing_any
-cutover-host.sh	(.standing | tostring)	prints the WORKERS_JQ row, where standing is already the boolean cm_standing_any
-cutover-host.sh	select((.value.state // "running") | cm_state_dead | not)	a null, false or garbled state reads as running through the default, and cm_state_dead then says not dead: the row is kept (the protective direction); this read only decides dead or not dead
 digest.sh	((.state // "active") | tostring | ascii_downcase	a queue or project item state, display only; the worker state use is covered by the seam inventory
 digest.sh	(.issue // null) != null	display of an ask issue reference only; the field is in the seam inventory digest-fields.tsv
 digest.sh	"#\(.issue // "?")	display of an ask issue reference only; the field is in the seam inventory digest-fields.tsv

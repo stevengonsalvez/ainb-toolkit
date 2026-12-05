@@ -3,11 +3,11 @@
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
 # fleet-read.sh (test): a reachable host that answers the project-scoped worktree list with
 # repo_not_found (ok:false, exit 1) is a host with no worktrees of the project, read as COMPLETE with
-# an empty list, but ONLY when it is proven: the host answers `orca repo list`, no repo there has a
+# an empty list, but ONLY when it is proven: the host answers `plugly repo list`, no repo there has a
 # path matching worktrees.path_match, and an unscoped worktree list is ok, whole, and has no matching
 # path. Everything else stays unreachable (fail closed), with a reason: a repo that exists under another
 # name, a matching worktree, a failed or hung repo list, a cut-off unscoped list, another error code,
-# garbage. Stub Orca answering per --environment; synthetic hosts host-a..host-i and a synthetic path_match.
+# garbage. Stub Plugly answering per --environment; synthetic hosts host-a..host-i and a synthetic path_match.
 #
 #   scripts/test/fleet-read.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -21,7 +21,7 @@ pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
 BIN="$ROOT/bin"; mkdir -p "$BIN"
-cat > "$BIN/orca" <<'STUB'
+cat > "$BIN/plugly" <<'STUB'
 #!/usr/bin/env bash
 # Per-host answers. host-a and the local host: a normal list. host-b: no such repo, nothing matching.
 # host-c: no such repo under this name, but a repo whose path matches exists under another name.
@@ -74,15 +74,15 @@ cat > "$BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '[]'
 STUB
-chmod +x "$BIN/orca" "$BIN/gh"
+chmod +x "$BIN/plugly" "$BIN/gh"
 cat > "$ROOT/config.yaml" <<'CFG'
 schema: concertmaster.config/v1
 github: { org: Acme, main_repo: app }
-worktrees: { path_match: "/proj-x/", orca_repo: app-x }
+worktrees: { path_match: "/proj-x/", plugly_repo: app-x }
 CFG
-export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" ORCA_CLI_COMMAND="$BIN/orca" PATH="$BIN:$PATH" CM_HOST_TIMEOUT=1
+export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" PLUGLY_CLI_COMMAND="$BIN/plugly" PATH="$BIN:$PATH" CM_HOST_TIMEOUT=1
 export STUB_LOG="$ROOT/calls.log"
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_ORCA_REPO CM_NEVER_TOUCH
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO CM_NEVER_TOUCH
 mkdir -p "$CM_HOME"
 
 # shellcheck source=SCRIPTDIR/../lib.sh
@@ -110,7 +110,7 @@ jq -e '.result.worktrees | length == 1' "$f" >/dev/null 2>&1 && pass "host-a nor
 why host-c | grep -q '/w/proj-x/main' && pass "host-c (repo under another name): incomplete, reason names the matching repo path" || fail "host-c reason" "$(why host-c)"
 why host-d | grep -q '/w/proj-x/lane-z' && pass "host-d (matching worktree in the unscoped list): incomplete, reason names the path" || fail "host-d reason" "$(why host-d)"
 why host-e | grep -q 'repo list failed' && pass "host-e (repo list fails): incomplete, fail closed" || fail "host-e reason" "$(why host-e)"
-why host-f | grep -q 'orca worktree list failed' && ! why host-f | grep -q 'repo list' && pass "host-f (another error code): unreachable" || fail "host-f reason" "$(why host-f)"
+why host-f | grep -q 'plugly worktree list failed' && ! why host-f | grep -q 'repo list' && pass "host-f (another error code): unreachable" || fail "host-f reason" "$(why host-f)"
 why host-g | grep -q 'not a worktree list' && pass "host-g (garbage): unreachable" || fail "host-g reason" "$(why host-g)"
 why host-h | grep -q 'cut off' && pass "host-h (unscoped list truncated): incomplete" || fail "host-h reason" "$(why host-h)"
 why host-i | grep -q 'repo list failed' && pass "host-i (repo list hangs past the timeout): incomplete" || fail "host-i reason" "$(why host-i)"

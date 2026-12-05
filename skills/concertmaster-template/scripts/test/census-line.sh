@@ -19,7 +19,7 @@ unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_E
 cat > "$ROOT/scoped.yaml" <<'Y'
 schema: concertmaster.config/v1
 worktrees:
-  orca_repo: acme-app
+  plugly_repo: acme-app
   self_name: concertmaster
   never_touch: [tool-x]
 ownership:
@@ -36,8 +36,8 @@ J
 NOW=1791600000000; OLD=$((NOW - 600000))
 row() { # row <host> <name> <repo> <extra-json>
   jq -cn --arg h "$1" --arg n "$2" --arg repo "$3" --argjson x "${4:-{\}}" --argjson old "$OLD" '
-    ({host: $h, path: ("/w/" + $n), displayName: $n, repo: $repo, status: "idle", comment: "", source: "orca",
-      worktreeId: null, isMainWorktree: false, childWorktreeIds: [], inOrca: true, liveTerminalCount: 0,
+    ({host: $h, path: ("/w/" + $n), displayName: $n, repo: $repo, status: "idle", comment: "", source: "plugly",
+      worktreeId: null, isMainWorktree: false, childWorktreeIds: [], inPlugly: true, liveTerminalCount: 0,
       agents: [], lastOutputAt: $old, lastActivityAt: $old,
       git: {exists: true, statusOk: true, dirty: 0, unpushed: 0}, pr: null}) + $x'
 }
@@ -66,11 +66,11 @@ eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2' want '$3'"; fi; 
   row host-a tool-x acme-app                                                # never_touch exact name, clean: other-project, not counted
   row host-a elsewhere other-app '{"git": null}'                            # other-project, unknown: not counted
   row host-a acme-main acme-app '{"isMainWorktree": true, "git": {"exists": true, "statusOk": true, "dirty": 4, "unpushed": 0}}'
-} | doc '[{"host":"host-a","ok":false,"via":null,"error":"git state not collected: orca terminal: create failed; ssh: exit 255"}]' > "$ROOT/d1.json"
+} | doc '[{"host":"host-a","ok":false,"via":null,"error":"git state not collected: plugly terminal: create failed; ssh: exit 255"}]' > "$ROOT/d1.json"
 OUT="$(CM_CONFIG="$ROOT/scoped.yaml" "$HERE/../classify.sh" --census < "$ROOT/d1.json" 2>/dev/null)"
 eq "first line is the census line with the three counts" "$(printf '%s\n' "$OUT" | head -1)" "census: orphans 1, unknown-git 2, dirty 2 (target 0)"
 has "orphan row named: worktree, host, reason"        "$OUT" "  orphans: zzz-nobody @ host-a: no owner"
-has "unknown-git row names the Orca and ssh failure"  "$OUT" "  unknown-git: lane-unk @ host-a: git state not collected: orca terminal: create failed; ssh: exit 255"
+has "unknown-git row names the Plugly and ssh failure"  "$OUT" "  unknown-git: lane-unk @ host-a: git state not collected: plugly terminal: create failed; ssh: exit 255"
 has "unknown-git row on a host with no scope entry"   "$OUT" "  unknown-git: lane-unk2 @ host-b: git state not collected on host-b"
 has "dirty row names dirty and unpushed"              "$OUT" "  dirty: lane-dirty @ host-a: dirty:2, unpushed:1"
 has "a standing lane with dirt is counted"            "$OUT" "  dirty: lane-standing @ host-a"

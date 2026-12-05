@@ -49,7 +49,7 @@ J
 NOW=1791600000000; OLD=$((NOW - 3600000))
 item() { # item <path> <name> <status> <agent-state> <comment> <pr-state> [worktreeId] [source]
   jq -cn --arg p "$1" --arg n "$2" --arg s "$3" --arg a "$4" --arg c "$5" --arg pr "$6" \
-    --arg id "${7:-}" --arg src "${8:-orca}" --argjson old "$OLD" '
+    --arg id "${7:-}" --arg src "${8:-plugly}" --argjson old "$OLD" '
     {host: "local", path: $p, displayName: $n, status: $s, comment: $c, source: $src,
      worktreeId: (if $id == "" then null else $id end), isMainWorktree: false, childWorktreeIds: [],
      agents: (if $a == "" then [] else [{state: $a, paneKey: "p1", updatedAt: $old}] end),

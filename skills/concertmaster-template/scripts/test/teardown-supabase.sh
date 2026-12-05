@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # teardown-supabase.sh: behaviour tests for teardown.sh stopping the worktree's local Supabase stack.
-# Hermetic: a throwaway repo whose origin is a local bare repo, linked worktrees, a stubbed orca, gh,
+# Hermetic: a throwaway repo whose origin is a local bare repo, linked worktrees, a stubbed plugly, gh,
 # docker and supabase (all PATH stubs: no real container is ever read or stopped). Lead mode (--owner),
 # so no ledger. Synthetic names only. Nothing outside a mktemp dir is touched.
 #
@@ -51,9 +51,9 @@ cat > "$ROOT/bin/gh" <<G
 #!/usr/bin/env bash
 echo '[{"number":1,"state":"MERGED","headRefOid":"$SHA"}]'
 G
-# orca: one row for the worktree under test, plus STUB_PS_EXTRA (a JSON array of more rows).
+# plugly: one row for the worktree under test, plus STUB_PS_EXTRA (a JSON array of more rows).
 # worktree list answers the lead's comment from STUB_LIST. worktree rm is logged (ordering) and a no-op.
-cat > "$ROOT/bin/orca-stub" <<'O'
+cat > "$ROOT/bin/plugly-stub" <<'O'
 #!/usr/bin/env bash
 case "$1 $2" in
   "host list") jq -cn '{ok:true,result:{hosts:[{kind:"local",name:"this machine"}]}}' ;;
@@ -64,7 +64,7 @@ case "$1 $2" in
   "worktree list") jq -c '. + {ok:true}' "$STUB_LIST" ;;
   "terminal list") echo '{"result":{"terminals":[]}}' ;;
   "terminal close") : ;;
-  "worktree rm") printf 'orca worktree rm\n' >> "${STUB_LOG:-/dev/null}"; exit 0 ;;
+  "worktree rm") printf 'plugly worktree rm\n' >> "${STUB_LOG:-/dev/null}"; exit 0 ;;
 esac
 O
 # docker: containers/mounts come from files in STUB_SB_DIR; STUB_DOCKER_DOWN=1 makes the daemon unreachable.
@@ -89,15 +89,15 @@ if [ "$1" = stop ] && [ "$2" = --project-id ]; then
 fi
 exit 0
 S
-chmod +x "$ROOT/bin/gh" "$ROOT/bin/orca-stub" "$ROOT/bin/docker" "$ROOT/bin/supabase"
-export PATH="$ROOT/bin:$PATH" ORCA_CLI_COMMAND="$ROOT/bin/orca-stub"
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/plugly-stub" "$ROOT/bin/docker" "$ROOT/bin/supabase"
+export PATH="$ROOT/bin:$PATH" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly-stub"
 # A PATH with the same stubs and the plain tools teardown.sh needs, but no docker at all.
 mkdir -p "$ROOT/binmin"
 for t in env bash sh git jq sed awk tr cut head tail sort uniq cat date mkdir dirname basename readlink realpath printf grep sleep ps wc \
          chmod ls find expr xargs timeout diff cp mv touch tee hostname uname id ssh column yq mktemp rm python3 perl; do
   p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$ROOT/binmin/$t"
 done
-for t in gh orca-stub supabase; do ln -sf "$ROOT/bin/$t" "$ROOT/binmin/$t"; done
+for t in gh plugly-stub supabase; do ln -sf "$ROOT/bin/$t" "$ROOT/binmin/$t"; done
 
 LIST="$ROOT/list.json"
 export STUB_LIST="$LIST" STUB_SB_DIR="$ROOT/sb"
@@ -133,8 +133,8 @@ if [ "$(wc -l < "$STUB_SB_DIR/containers")" = 5 ]; then ok "dry-run stops nothin
 LOG="$ROOT/log-a"; : > "$LOG"
 td "$A" STUB_LOG="$LOG" STUB_PS_EXTRA="$MAIN_ROW" -- --apply
 if [ "$rc" = 0 ] && has "stopped supabase stack sbuniq-a on local"; then ok "apply reports the stack stopped"; else bad "apply output" "$OUT"; fi
-if [ "$(grep -c '^supabase stop' "$LOG")" = 1 ] && [ "$(sed -n 1p "$LOG" | cut -d' ' -f1-3)" = "supabase stop sbuniq-a" ] && [ "$(sed -n 2p "$LOG")" = "orca worktree rm" ]; then
-  ok "supabase stop --project-id runs once, BEFORE orca worktree rm"; else bad "ordering" "$(cat "$LOG")"; fi
+if [ "$(grep -c '^supabase stop' "$LOG")" = 1 ] && [ "$(sed -n 1p "$LOG" | cut -d' ' -f1-3)" = "supabase stop sbuniq-a" ] && [ "$(sed -n 2p "$LOG")" = "plugly worktree rm" ]; then
+  ok "supabase stop --project-id runs once, BEFORE plugly worktree rm"; else bad "ordering" "$(cat "$LOG")"; fi
 if ! grep -q -- '--no-backup' "$LOG" && grep -q 'cwd=/ ' "$LOG"; then ok "no --no-backup (volumes kept) and run from /, not from the worktree"; else bad "stop flags or cwd" "$(cat "$LOG")"; fi
 if ! grep -q sbuniq-a "$STUB_SB_DIR/containers" && grep -q 'other-proj' "$STUB_SB_DIR/containers" && grep -q 'shared-default' "$STUB_SB_DIR/containers"; then
   ok "only this worktree's stack went; other projects and the shared default id keep running"; else bad "wrong containers stopped" "$(cat "$STUB_SB_DIR/containers")"; fi
@@ -146,7 +146,7 @@ setc "c1 shared-default" "c2 shared-default"
 LOG="$ROOT/log-b"; : > "$LOG"
 td "$B" STUB_LOG="$LOG" STUB_PS_EXTRA="$MAIN_ROW" -- --apply
 if [ "$rc" = 0 ] && has "WARNING stack shared-default (2 containers) NOT stopped" && has "live worktree(s) main "; then ok "warns, names the live worktree that shares the id"; else bad "shared id warning" "$OUT"; fi
-if ! grep -q '^supabase stop' "$LOG" && grep -q '^orca worktree rm' "$LOG"; then ok "no stop, the teardown still completes"; else bad "shared id was stopped or teardown stopped" "$(cat "$LOG")"; fi
+if ! grep -q '^supabase stop' "$LOG" && grep -q '^plugly worktree rm' "$LOG"; then ok "no stop, the teardown still completes"; else bad "shared id was stopped or teardown stopped" "$(cat "$LOG")"; fi
 setc "c1 dup-id"
 C1="$(mkwt sb-c1 dup-id)"; mkwt sb-c2 dup-id >/dev/null
 lists $'cm:running\ncm:child sb-c1'
@@ -243,13 +243,13 @@ G="$(mkwt sb-g sbuniq-g)"
 lists $'cm:running\ncm:child sb-g'
 setc "c1 sbuniq-g"
 LOG="$ROOT/log-g"; : > "$LOG"
-OUT="$(env PATH="$ROOT/binmin" ORCA_CLI_COMMAND="$ROOT/bin/orca-stub" STUB_LOG="$LOG" STUB_PATH="$G" STUB_NAME=sb-g STUB_PS_EXTRA="$MAIN_ROW" "$TD" local "$G" --owner lane-a --apply 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && has "WARNING docker is not installed" && grep -q '^orca worktree rm' "$LOG" && ! grep -q '^supabase stop' "$LOG"; then ok "docker missing: warns, teardown completes"; else bad "no docker" "$OUT"; fi
+OUT="$(env PATH="$ROOT/binmin" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly-stub" STUB_LOG="$LOG" STUB_PATH="$G" STUB_NAME=sb-g STUB_PS_EXTRA="$MAIN_ROW" "$TD" local "$G" --owner lane-a --apply 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && has "WARNING docker is not installed" && grep -q '^plugly worktree rm' "$LOG" && ! grep -q '^supabase stop' "$LOG"; then ok "docker missing: warns, teardown completes"; else bad "no docker" "$OUT"; fi
 H="$(mkwt sb-h sbuniq-h)"
 lists $'cm:running\ncm:child sb-h'
 LOG="$ROOT/log-h"; : > "$LOG"
 td "$H" STUB_DOCKER_DOWN=1 STUB_LOG="$LOG" STUB_PS_EXTRA="$MAIN_ROW" -- --apply
-if [ "$rc" = 0 ] && has "WARNING docker did not answer" && grep -q '^orca worktree rm' "$LOG"; then ok "docker unreachable: warns, teardown completes"; else bad "docker down" "$OUT"; fi
+if [ "$rc" = 0 ] && has "WARNING docker did not answer" && grep -q '^plugly worktree rm' "$LOG"; then ok "docker unreachable: warns, teardown completes"; else bad "docker down" "$OUT"; fi
 
 echo "== no supabase CLI on the host: warned, stack left running"
 G2="$(mkwt sb-g2 sbuniq-g2)"
@@ -258,10 +258,10 @@ for t in env bash sh git jq sed awk tr cut head tail sort uniq cat date mkdir di
          chmod ls find expr xargs timeout diff cp mv touch tee hostname uname id ssh column yq mktemp rm python3 perl; do
   p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$ROOT/bincli/$t"
 done
-for t in gh orca-stub docker; do ln -sf "$ROOT/bin/$t" "$ROOT/bincli/$t"; done
+for t in gh plugly-stub docker; do ln -sf "$ROOT/bin/$t" "$ROOT/bincli/$t"; done
 lists $'cm:running\ncm:child sb-g2'
 setc "c1 sbuniq-g2"
-OUT="$(env PATH="$ROOT/bincli" ORCA_CLI_COMMAND="$ROOT/bin/orca-stub" STUB_PATH="$G2" STUB_NAME=sb-g2 STUB_PS_EXTRA="$MAIN_ROW" "$TD" local "$G2" --owner lane-a 2>&1)"; rc=$?
+OUT="$(env PATH="$ROOT/bincli" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly-stub" STUB_PATH="$G2" STUB_NAME=sb-g2 STUB_PS_EXTRA="$MAIN_ROW" "$TD" local "$G2" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 0 ] && has "the supabase CLI is not on local: left running" && ! has "supabase stop --project-id"; then ok "no CLI: warns, plans no stop, teardown not refused"; else bad "no supabase CLI" "$OUT"; fi
 
 echo "== a failed stop is a warning and the teardown goes on"
@@ -270,7 +270,7 @@ lists $'cm:running\ncm:child sb-i'
 setc "c1 sbuniq-i"
 LOG="$ROOT/log-i"; : > "$LOG"
 td "$I" STUB_SUPABASE_FAIL=1 STUB_LOG="$LOG" STUB_PS_EXTRA="$MAIN_ROW" -- --apply
-if [ "$rc" = 0 ] && has "may still be running" && grep -q '^orca worktree rm' "$LOG"; then ok "stop failure: warned, worktree still removed"; else bad "stop failure" "$OUT"; fi
+if [ "$rc" = 0 ] && has "may still be running" && grep -q '^plugly worktree rm' "$LOG"; then ok "stop failure: warned, worktree still removed"; else bad "stop failure" "$OUT"; fi
 
 echo "== no stack for this worktree"
 J="$(mkwt sb-j sbuniq-j)"

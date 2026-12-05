@@ -12,7 +12,7 @@
 # merge that exceeds its bound is BLOCKED reason=ff-refused (check `git status` by hand), never left to a caller's kill. Which worktree: --repo, else CM_SELF_PATH, else
 # `worktrees.self_path` in config, else the worktree holding this script (the concertmaster runs its scripts from it), else, for
 # an INSTALLED copy (~/.concertmaster/bin, in no git worktree), the one live worktree of the fleet CLI's `worktree list` whose
-# name is `worktrees.self_name`, that sits under a /<worktrees.orca_repo>/ directory of the MAIN repo (never an extra managed repo such
+# name is `worktrees.self_name`, that sits under a /<worktrees.plugly_repo>/ directory of the MAIN repo (never an extra managed repo such
 # as Extra-Repo) and whose `origin` url is github.org/github.main_repo (else INFO not configured, nothing fetched or moved). When none or several qualify the worktree is "not
 # configured": one INFO line, exit 0, never a blocker (a host that does not run the concertmaster has no such worktree).
 # EVERY path that was resolved (CM_SELF_PATH, worktrees.self_path, the worktree holding this script, the lookup; not an explicit --repo)
@@ -67,20 +67,20 @@ done
 REPO_SRC=explicit
 if [ -z "$REPO" ]; then REPO="${CM_SELF_PATH:-$(cm_cfg .worktrees.self_path "")}"; REPO_SRC=configured; fi
 # find_self_worktree: the path of the ONE live worktree of THIS repo named worktrees.self_name, from the fleet CLI; nothing when 0 or 2+
-# qualify. This repo = the main Orca repo (worktrees.orca_repo, env CM_ORCA_REPO; the extra managed repos are NOT this repo): the path
-# must sit under a /<orca_repo>/ directory (case-insensitive), and a row that names its repo (repoName or repo) must name that one.
+# qualify. This repo = the main Plugly repo (worktrees.plugly_repo, env CM_PLUGLY_REPO; the extra managed repos are NOT this repo): the path
+# must sit under a /<plugly_repo>/ directory (case-insensitive), and a row that names its repo (repoName or repo) must name that one.
 # worktrees.path_match alone is not enough: it also covers the extra repos, and a same-named worktree there would be synced instead.
 find_self_worktree() {
-  local cli orca
-  orca="${CM_ORCA_REPO:-$(cm_cfg .worktrees.orca_repo)}"; [ -n "$orca" ] || return 1
+  local cli prepo
+  prepo="$(cm_plugly_repo)"; [ -n "$prepo" ] || return 1
   cli="$(cm_cli 2>/dev/null)" || return 1
   cm_timeout "${CM_SYNC_LOOKUP_TIMEOUT:-15}" "$cli" worktree list --limit 500 --json </dev/null 2>/dev/null | cm_wt_dedupe 2>/dev/null \
-    | jq -r --arg n "$(cm_lower "$CM_SELF_WORKTREE")" --arg re "$CM_PATH_MATCH" --arg orca "$(cm_lower "$orca")" '
+    | jq -r --arg n "$(cm_lower "$CM_SELF_WORKTREE")" --arg re "$CM_PATH_MATCH" --arg prepo "$(cm_lower "$prepo")" '
         [ .result.worktrees[]? | select((.path | type) == "string" and .path != "") | select((.isArchived // false) | not)
           | select($re == "" or (.path | test($re)))
           | (.path | sub("/+$"; "") | split("/")) as $seg
-          | select(($seg[:-1] | map(ascii_downcase) | index($orca)) != null)
-          | select((((.repoName // .repo // "") | tostring | ascii_downcase) as $rp | $rp == "" or $rp == $orca))
+          | select(($seg[:-1] | map(ascii_downcase) | index($prepo)) != null)
+          | select((((.repoName // .repo // "") | tostring | ascii_downcase) as $rp | $rp == "" or $rp == $prepo))
           | select((($seg | last | ascii_downcase) == $n) or (((.displayName // "") | ascii_downcase) == $n))
           | .path | sub("/+$"; "") ] | unique | if length == 1 then .[0] else empty end' 2>/dev/null
 }

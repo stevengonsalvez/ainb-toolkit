@@ -7,10 +7,10 @@
 # $CM_HOME/config.yaml. An env var (CM_ORG, CM_REPO, ...) beats the file.
 schema: concertmaster.config/v1
 
-# Which CLI the scripts drive: orca (default) or plugly. [script] scripts/lib.sh cm_cli. Any other value
-# makes every script stop with status 2. orca resolves $ORCA_CLI_COMMAND, else orca-ide on Linux outside an
-# Orca terminal, else orca; plugly resolves $PLUGLY_CLI_COMMAND, else plugly. Env CM_CLI_KIND beats this key.
-cli: orca
+# Which CLI the scripts drive: plugly (default). [script] scripts/lib.sh cm_cli. Any other value
+# makes every script stop with status 2. plugly resolves $PLUGLY_CLI_COMMAND, else plugly.
+# Env CM_CLI_KIND beats this key.
+cli: plugly
 
 project:
   name: Acme                       # [script] digest title, report headers
@@ -38,10 +38,10 @@ github:
   out_of_scope_examples: [dotfiles, personal-tools]
 
 worktrees:
-  orca_repo: acme-app              # `orca worktree create --repo name:<this>`
+  plugly_repo: acme-app            # `plugly worktree create --repo name:<this>`
   path_match: "/acme-app/"         # [script] ERE on worktree paths (abrupt.sh, waiting.sh)
   self_name: concertmaster         # [script] the concertmaster's own worktree, never torn down
-  # Optional pin for the fleet state line (scripts/fleet-state.sh): the Orca host name (`local` or the environment
+  # Optional pin for the fleet state line (scripts/fleet-state.sh): the Plugly host name (`local` or the environment
   # name) and the exact path of the concertmaster worktree. Set both once it runs somewhere fixed: a same-named copy
   # elsewhere is then not heard, and the gate blocks while that host cannot be read. Unset = any host answers
   # (ambiguity still blocks). self_path needs self_host. Env CM_SELF_HOST / CM_SELF_PATH win.
@@ -92,7 +92,7 @@ lessons:
 
 # Ownership accounting [script]: scripts/classify.sh gives every in-scope worktree one owner lane
 # and flags ORPHAN (nobody owns it) and LEAD-DEAD (a lane lead's session is gone while it still
-# owns open work). Needs worktrees.orca_repo, worktrees.self_name and worktrees.never_touch above.
+# owns open work). Needs worktrees.plugly_repo, worktrees.self_name and worktrees.never_touch above.
 # Without this block, or with a malformed one, ownership is skipped and reported as off.
 ownership:
   # lane lead worktree name -> lane label. Their comments are read for worker lists.
@@ -126,17 +126,17 @@ ownership:
 census:
   # Untracked paths that never make a worktree dirty: tool scratch every lane writes. A tracked
   # change or an untracked source file is still dirt. A pattern starting with "/" is anchored at
-  # the repo root (a "*" never crosses a "/"), so "/.orca/" does not hide src/.orca/x.ts; one
+  # the repo root (a "*" never crosses a "/"), so "/.plugly/" does not hide src/.plugly/x.ts; one
   # ending in "/" is a directory prefix anywhere; one holding "/" matches the whole path (or its
   # tail); any other matches the file name. Absent: this default list (tool scratch plus the bd
   # runtime files a running bd writes; "/.beads/*.jsonl" also covers .auto-import-issues.jsonl).
   # [] ignores nothing. Env CM_IGNORE_UNTRACKED (space separated) wins.
-  ignore_untracked: ["/.beads/*.jsonl", "/.beads/dolt.gate.lock", "/.beads/embeddeddolt/", "/.beads/embeddeddolt.gate.lock", "/.beads/backup.lock", "/.beads/backup/", "/.beads.gate.lock", "/.agents/scratch/", "/.orca/", "/.wrangler/", "*.log"]
+  ignore_untracked: ["/.beads/*.jsonl", "/.beads/dolt.gate.lock", "/.beads/embeddeddolt/", "/.beads/embeddeddolt.gate.lock", "/.beads/backup.lock", "/.beads/backup/", "/.beads.gate.lock", "/.agents/scratch/", "/.plugly/", "/.wrangler/", "*.log"]
 
 hosts:
   home: local                      # host the concertmaster runs on
   min_free_disk_gb: 8              # under this, spawn nothing on that host
-  # Rediscovered every tick with `orca host list`; these are defaults the
+  # Rediscovered every tick with `plugly host list`; these are defaults the
   # ledger copies into hosts.<name> on first sight. role: general | native | overflow
   # maxWorkers is the agent-terminal cap that scripts/capacity-check.sh counts against (a whole number, 1 or more):
   # per_host entry, else the ledger's host entry, else defaults. A host with none of them is not counted.
@@ -146,7 +146,7 @@ hosts:
     # build-mac: { role: native, maxWorkers: 2, hostname: build-mac }
     # hostname = what `hostname -s` prints on that host (case is ignored, a FQDN is cut to its short name).
     # Set it for every remote host: teardown.sh runs `hostname -s` over ssh and refuses ("ssh target is not
-    # host <h>") when the answer differs from this key; with no key the host's own name (the Orca
+    # host <h>") when the answer differs from this key; with no key the host's own name (the Plugly
     # environment name) is expected, which a host whose real name differs never matches. An ssh alias that
     # differs from the host name is given per run in CM_SSH_TARGET, or kept in the ledger as hosts.<h>.sshTarget
     # (a dotless hostname is never used as an ssh target: it is the identity above, not an address).
@@ -155,13 +155,13 @@ hosts:
   same_machine: []                 # [script] not health.host_aliases: that maps a host to the names `hostname -s` answers as
 
 # Agent types the project does not allow. Each census (discover.sh, classify.sh) lists every
-# terminal under worktrees.path_match whose Orca agentIdentity is one of these as a
+# terminal under worktrees.path_match whose Plugly agentIdentity is one of these as a
 # violation, and says CHECK INCOMPLETE (never "none") when a host could not be read. The scan sees
-# Orca terminals only, so every reachable remote host also makes the check incomplete (a process
-# with no Orca terminal there is not seen); a local-only fleet is complete.
+# Plugly terminals only, so every reachable remote host also makes the check incomplete (a process
+# with no Plugly terminal there is not seen); a local-only fleet is complete.
 # Empty (the default) turns the census off. Example: [codex]
 agents:
-  forbidden: []                    # [script] lowercase Orca agentIdentity values; CM_FORBIDDEN_AGENTS overrides
+  forbidden: []                    # [script] lowercase Plugly agentIdentity values; CM_FORBIDDEN_AGENTS overrides
 
 schedule:
   timezone: Europe/London          # [script] digest times and deploy windows use this zone
@@ -219,7 +219,7 @@ health:
   host_aliases: {}                 # configured host name -> the other names `hostname -s` may answer as there, e.g. { build-mac: [mac-mini-7], cloud-1: [vm-0-12] }. A host that answers as its configured hostname (hosts.per_host.<h>.hostname) or as any alias is the host asked about; any other name is a wrong machine and is not read. A name must not belong to two hosts, as a key, per_host hostname, alias or ledger hostname (scripts/config-check.sh fails it: the identity check would take that machine for this host)
   cloud: none                      # gce: ask the GCE metadata server whether the VM was preempted (Spot); none: only the previous boot's power-key line counts
   ignore_hosts: []                 # hosts gone for good: never probed and never counted as unread (their comments)
-  daemon_units: []                 # systemd units of the terminal runtime (user units first, then system), e.g. [orca-serve.service]; a restart after boot is a daemon-restart event
+  daemon_units: []                 # systemd units of the terminal runtime (user units first, then system), e.g. [plugly-serve.service]; a restart after boot is a daemon-restart event
   # limit_regex and error_regex (extended, case-insensitive, judged on the pane's bottom 6 lines) replace the defaults when set
   alerts:
     # The four alerts (lead stopped after its one resume try, host rebooted or preempted, stuck 30 min, two copies of one
@@ -430,7 +430,7 @@ unlinked_prs:
   include_drafts: false
   timeout_s: 60
 
-# scripts/automations-audit.sh: audit Orca automations that match the project or a lane. [script]
+# scripts/automations-audit.sh: audit Plugly automations that match the project or a lane. [script]
 automations:
   names: []                        # extra name fragments to match besides project.name and the lane names
   expected: []                     # exact names of deliberate automations: never flagged DUPLICATE

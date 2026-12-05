@@ -11,7 +11,7 @@
 # next to SKILL.md, else $CM_HOME/config.yaml (config.example.yaml is never read
 # unless named with --config).
 # Required: schema, project.name, project.owner.name and id, github.org and
-# main_repo, worktrees.orca_repo and self_name, hosts.home, backup.host. Optional keys are
+# main_repo, worktrees.plugly_repo and self_name, hosts.home, backup.host. Optional keys are
 # checked only when set: the shape of the schedule, merge, messaging, lanes,
 # telemetry, ci, unlinked_prs and health blocks. Run it after every config edit.
 # shellcheck disable=SC2016  # the single-quoted filters are jq programs, not shell
@@ -53,13 +53,25 @@ hhmm='(type == "array" and all(.[]; type == "string" and test("^([01][0-9]|2[0-3
 
 printf 'config: %s\n' "$CFG"
 req "schema is concertmaster.config/v1"        '.schema == "concertmaster.config/v1"'
-req "cli is orca or plugly (or unset)"          '(.cli // "orca") | (. == "orca" or . == "plugly")'
+if printf '%s' "$JSON" | jq -e '(.cli // "plugly") == "plugly"' >/dev/null 2>&1; then
+  ok "cli is plugly (or unset)"
+elif printf '%s' "$JSON" | jq -e '.cli == "orca"' >/dev/null 2>&1; then   # legacy Orca compat (D-orca-compat)
+  bad "cli is legacy 'orca': migrate to cli: plugly (or remove cli)"   # legacy Orca compat (D-orca-compat)
+else
+  bad "cli is plugly (or unset)"
+fi
 req "project.name"                              ".project.name | $nonempty_str"
 req "project.owner.name"                        ".project.owner.name | $nonempty_str"
 req "project.owner.id"                          ".project.owner.id | $nonempty_str"
 req "github.org"                                ".github.org | $nonempty_str"
 req "github.main_repo"                          ".github.main_repo | $nonempty_str"
-req "worktrees.orca_repo"                       ".worktrees.orca_repo | $nonempty_str"
+if printf '%s' "$JSON" | jq -e ".worktrees.plugly_repo | $nonempty_str" >/dev/null 2>&1; then
+  ok "worktrees.plugly_repo"
+elif printf '%s' "$JSON" | jq -e ".worktrees.orca_repo | $nonempty_str" >/dev/null 2>&1; then   # legacy Orca compat (D-orca-compat)
+  bad "worktrees.plugly_repo missing: only legacy worktrees.orca_repo is set; rename to worktrees.plugly_repo"   # legacy Orca compat (D-orca-compat)
+else
+  bad "worktrees.plugly_repo"
+fi
 req "worktrees.self_name"                       ".worktrees.self_name | $nonempty_str"
 req "hosts.home"                                ".hosts.home | $nonempty_str"
 # The off-host copy is the only way back for a ledger whose host is lost: an empty peer means no copy at all.

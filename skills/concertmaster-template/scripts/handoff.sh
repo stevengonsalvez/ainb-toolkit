@@ -2,12 +2,12 @@
 # handoff.sh: cross-host handoff helpers (SKILL.md hard rule 24, § Spawn recipe).
 #
 #   scripts/handoff.sh share <file.md|file.html> [--environment <sel>] [--allow <ERE>] [--no-check] [--no-secret-scan]
-#       Share the file through Orca (`artifacts share <file> --json`) and print the link on stdout,
+#       Share the file through Plugly (`artifacts share <file> --json`) and print the link on stdout,
 #       and nothing else there. A lane on another host cannot open a path on this host, so a plan,
 #       a spec or evidence it must read goes as a link. Exit 1, with one clear line on stderr, when
 #       the file is missing or is not .md/.html, the CLI fails or refuses, or the reply holds no link.
 #       Only the CLI's own error message is echoed on failure, never the reply body (it may carry a
-#       token). --environment picks the saved Orca server to share through. The file is first linted
+#       token). --environment picks the saved Plugly server to share through. The file is first linted
 #       like a brief (`check`), because its reader is on another host too: --allow <ERE> passes a
 #       path that is remote on purpose (matched against the flagged text), --no-check skips the path lint, and a
 #       secret scan (scan-secrets.sh) refuses a secret-shaped string, strict and advisory classes alike, unless --no-secret-scan.
@@ -26,7 +26,7 @@
 # The inbox and $CM_HOME stay local to the concertmaster's host by design: never tell a lane to
 # read them. Durable content (plans, specs, evidence kept after the task) goes to a GitHub issue
 # or Discussion instead of a shared file. Every CLI call goes through cm_cli, under cm_timeout.
-# Env: CM_HOME, CM_CONFIG, ORCA_CLI_COMMAND, PLUGLY_CLI_COMMAND, CM_CLI_KIND, CM_HANDOFF_TIMEOUT (seconds for the CLI, default 60).
+# Env: CM_HOME, CM_CONFIG, PLUGLY_CLI_COMMAND, CM_CLI_KIND, CM_HANDOFF_TIMEOUT (seconds for the CLI, default 60).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -36,7 +36,7 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 die() { printf 'handoff: %s\n' "$*" >&2; exit 1; }
 
 cmd_share() {
-  local file="" env_sel="" lower all json rc msg link orca nocheck=0 noscan=0 crc src_rc scan_err
+  local file="" env_sel="" lower all json rc msg link plugly nocheck=0 noscan=0 crc src_rc scan_err
   local -a allow_args=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -58,7 +58,7 @@ cmd_share() {
   lower="$(cm_lower "$file")"
   case "$lower" in
     *.md|*.html) ;;
-    *) die "share: $file is not .md or .html (Orca shares only those two)" ;;
+    *) die "share: $file is not .md or .html (Plugly shares only those two)" ;;
   esac
 
   # The shared file is read by a remote reader too: it gets the same host-local lint as a brief.
@@ -79,14 +79,14 @@ cmd_share() {
       *) die "share: the secret scan could not run on $file (exit $src_rc${scan_err:+: $(printf '%s' "$scan_err" | head -c 200 | tr '\n' ' ')}); fix that, do not bypass it" ;;
     esac
   fi
-  orca="$(cm_cli)" || exit 2
+  plugly="$(cm_cli)" || exit 2
   local -a args=(artifacts share "$(case "$file" in -*) printf './%s' "$file" ;; *) printf '%s' "$file" ;; esac)" --json)
-  # The caller names a saved server verbatim, and `artifacts share` takes --environment on both CLIs
+  # The caller names a saved server verbatim, and `artifacts share` takes --environment
   # (it has no --host: a share goes through the account, not a host), so no cm_cli_host here.
   [ -z "$env_sel" ] || args+=(--environment "$env_sel")
   # stdout only, no temp file: stderr is dropped (it could carry a token, and a warning there could
   # break the parse). The JSON object is cut out of stdout from its first line that starts with `{`.
-  all="$(cm_timeout "${CM_HANDOFF_TIMEOUT:-60}" "$orca" "${args[@]}" </dev/null 2>/dev/null)"; rc=$?
+  all="$(cm_timeout "${CM_HANDOFF_TIMEOUT:-60}" "$plugly" "${args[@]}" </dev/null 2>/dev/null)"; rc=$?
   # first object only: from a line starting with `{` to its end (same line, or the next line that is `}`)
   json="$(printf '%s\n' "$all" | awk '/^\{/ && !s { s = 1; print; if ($0 ~ /\}[[:space:]]*$/) exit; next } s { print; if ($0 ~ /^\}/) exit }')"
 
@@ -97,10 +97,10 @@ cmd_share() {
     msg="output withheld (not JSON)"   # raw text could carry a token
   fi
   if [ -n "$msg" ] && printf '%s' "$msg" | cm_text_looks_secret; then msg="message withheld (secret-shaped)"; fi
-  [ "$rc" -eq 0 ] || die "share: the Orca CLI failed (exit $rc)${msg:+: $msg}"
-  printf '%s' "$json" | jq -e 'type == "object"' >/dev/null 2>&1 || die "share: the Orca CLI reply was not JSON"
+  [ "$rc" -eq 0 ] || die "share: the Plugly CLI failed (exit $rc)${msg:+: $msg}"
+  printf '%s' "$json" | jq -e 'type == "object"' >/dev/null 2>&1 || die "share: the Plugly CLI reply was not JSON"
   if [ "$(printf '%s' "$json" | jq -r 'if .ok == false then "false" else "true" end' 2>/dev/null)" = false ]; then
-    die "share: the Orca CLI refused${msg:+: $msg}"
+    die "share: the Plugly CLI refused${msg:+: $msg}"
   fi
   # The link: the first http(s) value of result.url, .link, .shareUrl, .publicUrl or the same under
   # result.artifact. Named fields only: a docs or warning URL elsewhere in the reply is never taken, and
@@ -113,7 +113,7 @@ cmd_share() {
                 elif type == "object" then ([.url?, .link?, .shareUrl?, .publicUrl?, .artifact?.url?, .artifact?.link?, .artifact?.shareUrl?] | map(web) | first)
                 else null end;
       [(.result? | pick), pick] | map(select(. != null)) | first // empty' 2>/dev/null | head -n 1)"
-  [ -n "$link" ] || die "share: the Orca CLI reply held no link (the share may exist: check \`artifacts list\` before retrying)"
+  [ -n "$link" ] || die "share: the Plugly CLI reply held no link (the share may exist: check \`artifacts list\` before retrying)"
   printf '%s\n' "$link"
 }
 

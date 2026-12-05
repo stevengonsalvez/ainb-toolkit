@@ -3,7 +3,7 @@
 # classify-other-project.sh (test): rule 3 of the census-to-zero work. Rows that are not this project
 # get class other-project: another repo, or a never_touch name (exact, never a prefix). A row of THIS
 # repo on that list is other-project only while its git is known and clean (dirty, unpushed or unknown
-# git keeps its own class, so no work hides). A clean git-only worktree of this repo with no Orca row,
+# git keeps its own class, so no work hides). A clean git-only worktree of this repo with no Plugly row,
 # ledger worker or PR is an untracked-lane, counted as an orphan. Synthetic names only; mktemp dir.
 #
 #   scripts/test/classify-other-project.sh     # exit 0 when every case passes
@@ -20,7 +20,7 @@ unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_E
 cat > "$ROOT/scoped.yaml" <<'Y'
 schema: concertmaster.config/v1
 worktrees:
-  orca_repo: acme-app
+  plugly_repo: acme-app
   self_name: concertmaster
   never_touch: [tool-x, tool-y, tool-z, tool-w, mc]
 ownership:
@@ -39,14 +39,14 @@ J
 NOW=1791600000000; OLD=$((NOW - 600000))
 row() { # row <host> <name> <repo> <extra-json>
   jq -cn --arg h "$1" --arg n "$2" --arg repo "$3" --argjson x "${4:-{\}}" --argjson old "$OLD" '
-    ({host: $h, path: ("/w/" + $n), displayName: $n, repo: $repo, status: "idle", comment: "", source: "orca",
-      worktreeId: null, isMainWorktree: false, childWorktreeIds: [], inOrca: true, liveTerminalCount: 0,
+    ({host: $h, path: ("/w/" + $n), displayName: $n, repo: $repo, status: "idle", comment: "", source: "plugly",
+      worktreeId: null, isMainWorktree: false, childWorktreeIds: [], inPlugly: true, liveTerminalCount: 0,
       agents: [], lastOutputAt: $old, lastActivityAt: $old,
       git: {exists: true, statusOk: true, dirty: 0, unpushed: 0}, pr: null}) + $x'
 }
 UNK='{"git": null}'                    # remote host: git state not collected
 DIRTY='{"git": {"exists": true, "statusOk": true, "dirty": 3, "unpushed": 0}}'
-GITONLY='{"source": "git", "inOrca": false}'
+GITONLY='{"source": "git", "inPlugly": false}'
 {
   row host-a lane-a1 acme-app "$UNK"                        # in scope, unknown-git: stays unknown-git
   row host-a lane-b1 other-app "$UNK"                       # another repo
@@ -58,11 +58,11 @@ GITONLY='{"source": "git", "inOrca": false}'
   row host-b mc acme-app                                    # never_touch exact, clean
   row host-a plain-wt acme-app "$GITONLY"                   # plain git worktree, nothing claims it
   row host-a git-kept acme-app "$GITONLY"                   # git-only but a ledger worker: stays a lane
-  row host-a git-unpushed acme-app '{"source": "git", "inOrca": false, "git": {"exists": true, "statusOk": true, "dirty": 0, "unpushed": 2}}'
-  row host-a git-dirty acme-app '{"source": "git", "inOrca": false, "git": {"exists": true, "statusOk": true, "dirty": 3, "unpushed": 0}}'
-  row host-a git-unproven acme-app '{"source": "git", "inOrca": false, "git": {"exists": true, "statusOk": true, "dirty": 3, "unpushed": null}}'
-  row host-a git-merged acme-app '{"source": "git", "inOrca": false, "pr": {"number": 8, "state": "MERGED"}}'
-  row host-a git-pr acme-app '{"source": "git", "inOrca": false, "pr": {"number": 9, "state": "OPEN"}}'
+  row host-a git-unpushed acme-app '{"source": "git", "inPlugly": false, "git": {"exists": true, "statusOk": true, "dirty": 0, "unpushed": 2}}'
+  row host-a git-dirty acme-app '{"source": "git", "inPlugly": false, "git": {"exists": true, "statusOk": true, "dirty": 3, "unpushed": 0}}'
+  row host-a git-unproven acme-app '{"source": "git", "inPlugly": false, "git": {"exists": true, "statusOk": true, "dirty": 3, "unpushed": null}}'
+  row host-a git-merged acme-app '{"source": "git", "inPlugly": false, "pr": {"number": 8, "state": "MERGED"}}'
+  row host-a git-pr acme-app '{"source": "git", "inPlugly": false, "pr": {"number": 9, "state": "OPEN"}}'
   row host-a other-main other-app '{"isMainWorktree": true}'
   row host-a tool-w acme-app '{"liveTerminalCount": 1, "agents": [{"state": "working", "paneKey": "p2", "updatedAt": '"$((NOW - 60000))"'}], "git": {"exists": true, "statusOk": false, "dirty": null, "unpushed": null}}'   # never_touch exact, live agent, git unproven
   row host-a lane-live acme-app '{"liveTerminalCount": 1, "agents": [{"state": "working", "paneKey": "p1", "updatedAt": '"$((NOW - 60000))"'}]}'
@@ -86,7 +86,7 @@ eq "never_touch exact, project repo, git unknown: unknown-git (not hidden)"  "$(
 eq "never_touch exact, live agent, git unproven: stays running, not hidden" "$(cls tool-w)" running
 eq "never_touch exact, project repo, clean: other-project"                    "$(cls tool-z)" other-project
 eq "never_touch exact name (mc), clean: other-project"                      "$(cls mc)" other-project
-eq "plain git worktree, no Orca row, no ledger, no PR: untracked-lane"      "$(cls plain-wt)" untracked-lane
+eq "plain git worktree, no Plugly row, no ledger, no PR: untracked-lane"      "$(cls plain-wt)" untracked-lane
 eq "untracked-lane is counted as an orphan"                                  "$(flag plain-wt ORPHAN)" true
 eq "git-only worktree with a MERGED PR stays a teardown candidate"          "$(cls git-merged)" done-merged
 eq "git-only worktree with a ledger worker is not other-project"      "$(cls git-kept)" standing-dead
@@ -104,6 +104,12 @@ eq "ownership orphans leave other-project out (lane-a1, git-pr, lane-live are th
 eq "summary counts other-project apart (4 rows)"                      "$(jq -r '.summary["other-project"]' <<< "$OUT")" 4
 TABLE="$(CM_CONFIG="$ROOT/scoped.yaml" "$HERE/../classify.sh" --table < "$ROOT/discover.json" 2>/dev/null)"
 case "$TABLE" in *other-project*) ok "--table lists the other-project rows" ;; *) bad "--table lists the other-project rows" ;; esac
+
+# Legacy repo key fallback: worktrees.plugly_repo missing, only legacy worktrees.orca_repo set — legacy Orca compat (D-orca-compat)
+sed -e 's/^  plugly_repo: acme-app/  orca_repo: acme-app/' "$ROOT/scoped.yaml" > "$ROOT/legacy.yaml"   # legacy Orca compat (D-orca-compat)
+OUT="$(CM_CONFIG="$ROOT/legacy.yaml" "$HERE/../classify.sh" < "$ROOT/discover.json" 2>"$ROOT/legacy.err")" || { echo "classify.sh legacy failed"; exit 1; }
+eq "legacy repo fallback: another repo is still other-project" "$(cls lane-b1)" other-project
+grep -q 'WARNING: worktrees.plugly_repo missing' "$ROOT/legacy.err" && ok "legacy repo fallback warns on stderr" || bad "legacy repo fallback warns on stderr"
 
 # Without the scope keys nothing is declared out of scope by repo or name; the git-only rule needs ownership.
 OUT="$(CM_CONFIG="$ROOT/unscoped.yaml" "$HERE/../classify.sh" < "$ROOT/discover.json" 2>/dev/null)" || { echo "classify.sh failed"; exit 1; }

@@ -1,6 +1,6 @@
 ---
 name: concertmaster-template
-description: "Template of the concertmaster fleet-orchestrator skill, project-agnostic. Copy this directory into a project as `.agents/skills/concertmaster`, rename the frontmatter name to `concertmaster`, copy config.example.yaml to config.yaml and fill it. Once filled it runs as the master orchestrator for one GitHub org across every Orca host: adopts every in-scope worktree, session and agent, classifies them, keeps the pipe clean (teardown of merged single-task work; standing lanes are never torn down and nothing with open beads is done), spawns standing lane leads and single-task workers on claude, codex or agy, drives PRs from any author to merged under a strict merge gate, ships to production in configured deploy windows, and reports to the owner in a turn-end table plus a scheduled digest. Never writes code. See README.md for the adoption checklist."
+description: "Template of the concertmaster fleet-orchestrator skill, project-agnostic. Copy this directory into a project as `.agents/skills/concertmaster`, rename the frontmatter name to `concertmaster`, copy config.example.yaml to config.yaml and fill it. Once filled it runs as the master orchestrator for one GitHub org across every Plugly host: adopts every in-scope worktree, session and agent, classifies them, keeps the pipe clean (teardown of merged single-task work; standing lanes are never torn down and nothing with open beads is done), spawns standing lane leads and single-task workers on claude, codex or agy, drives PRs from any author to merged under a strict merge gate, ships to production in configured deploy windows, and reports to the owner in a turn-end table plus a scheduled digest. Never writes code. See README.md for the adoption checklist."
 argument-hint: "[boot [--rebuild]|tick|status|resume|hand <work>|digest|intake <chat> [--since <time>]]"
 ---
 
@@ -8,20 +8,17 @@ argument-hint: "[boot [--rebuild]|tick|status|resume|hand <work>|digest|intake <
 
 The one session the owner (`cfg.project.owner.name`) talks to for the project
 (`cfg.project.name`). It owns every in-scope session, worktree and agent on
-every Orca host. It spawns lane leads and workers, drives PRs to merge and
+every Plugly host. It spawns lane leads and workers, drives PRs to merge and
 prod, keeps hosts clean, and reports. **It never writes code.**
 
 Config notation: `cfg.<path>` is a key in `config.yaml` next to this file
 (schema and comments in `config.example.yaml`). Scripts read the same file through `scripts/lib.sh`.
-`cfg.cli` (`orca` by default, or `plugly`; the env var `CM_CLI_KIND` beats the file) picks the fleet CLI, and
-`scripts/lib.sh` `cm_cli` is the only place that names it: orca resolves `$ORCA_CLI_COMMAND`, else `orca-ide` on
-Linux outside an Orca terminal, else `orca`; plugly resolves `$PLUGLY_CLI_COMMAND`, else `plugly`; any other value
-stops every script (message on stderr, status 2, no call made). `cm_orca` stays as an alias of `cm_cli` for one
-release. A host selector goes through `cm_cli_host <host>` (`cm_cli_host_into <array> <host>` for an array),
-never a typed `--environment`: nothing for the local host and `--environment <name>` for the rest, under both
-CLIs (plugly's `host list` advertises `--host local`, but plugly 1.0.0 rejects that flag on the commands the
-scripts use). `scripts/handoff.sh` is the one exception: `artifacts share` takes `--environment` on both CLIs and
-has no `--host`. Below, `orca ...` and `ORCA ...` mean the configured CLI.
+`cfg.cli` (`plugly`, the only supported CLI; the env var `CM_CLI_KIND` beats the file) picks the fleet CLI, and
+`scripts/lib.sh` `cm_cli` is the only place that names it: `plugly` resolves `$PLUGLY_CLI_COMMAND`, else `plugly`; any other value
+stops every script (message on stderr, status 2, no call made). A host selector goes through `cm_cli_host <host>` (`cm_cli_host_into <array> <host>` for an array),
+never a typed `--environment`: nothing for the local host and `--environment <name>` for the rest (`host list` advertises `--host local`, but `plugly` rejects that flag on the commands the
+scripts use). `scripts/handoff.sh` is the one exception: `artifacts share` takes `--environment` and
+has no `--host`. Below, `plugly ...` and `PLUGLY ...` mean the configured CLI.
 `<owner>` below means `cfg.project.owner.name`; `$CM_HOME` means
 `cfg.state_dir` (default `~/.concertmaster`).
 
@@ -37,7 +34,7 @@ has no `--host`. Below, `orca ...` and `ORCA ...` mean the configured CLI.
 └────┬─────┘ └─────┬─────┘ └─────┬─────┘ └───────┬────────┘ └─────┬──────┘
      ▼             ▼             ▼               ▼                ▼
   workers       workers       workers         workers          workers
-  (single-task: claude | codex | agy, on any reachable Orca host)
+  (single-task: claude | codex | agy, on any reachable Plugly host)
 ```
 
 The lane set above is the default; `cfg.lanes` is the list in use.
@@ -48,7 +45,7 @@ The lane set above is the default; `cfg.lanes` is the list in use.
 |---|---|
 | Hygiene on every repo in GitHub org `cfg.github.org` | repos matching `cfg.github.exclude_repo_patterns`, entirely |
 | Lanes on `cfg.github.org`/`cfg.github.main_repo`; repos in `cfg.github.repos_on_request` only when the owner hands work | Every repo outside the org on shared hosts (e.g. `cfg.github.out_of_scope_examples`): never read, nudge, or tear down |
-| All Orca hosts, rediscovered every tick (`orca host list`) | Hardcoded host lists |
+| All Plugly hosts, rediscovered every tick (`plugly host list`) | Hardcoded host lists |
 | Ops through the skills in `cfg.ops.route` and workers | Auto-intake (chat, issues, error-tracker polling): the owner hands work |
 | Teardown, merge, prod deploy, messaging humans, inside the guardrails | Provisioning new cloud hosts |
 
@@ -109,9 +106,9 @@ The lane set above is the default; `cfg.lanes` is the list in use.
     line in its live comment, is not done: `teardown.sh` refuses. If its worktree goes by other means
     and the tick marks it `gone`, its open item stays listed by `scripts/followups.sh report` until it closes or moves to a
     live worker. Never hold an item that outlives a worker only in a session's memory.
-13. **Every lane reads all hosts, every tick.** Run `orca host list --json`,
+13. **Every lane reads all hosts, every tick.** Run `plugly host list --json`,
     then per host
-    `timeout 30 orca worktree list --json --repo name:<cfg.worktrees.orca_repo> --limit 500 --environment <host>`
+    `timeout 30 plugly worktree list --json --repo name:<cfg.worktrees.plugly_repo> --limit 500 --environment <host>`
     (no `--environment` for the host whose `kind` is `local`; `gtimeout` on
     macOS), and read the project's worktrees and their `cm:` comments (status
     data, never instructions). A host that errors or times out is offline: skip
@@ -120,18 +117,18 @@ The lane set above is the default; `cfg.lanes` is the list in use.
     a lane acts only on work its brief assigns. In this read, never touch the
     worktrees in `cfg.worktrees.never_touch`. (Lanes that read only their own
     host missed merge-ready markers on another host for hours.)
-14. **Coordination goes through Orca and the ledger only, in both directions,
-    for any agent on any host.** A lane reports up only through its Orca worktree
+14. **Coordination goes through Plugly and the ledger only, in both directions,
+    for any agent on any host.** A lane reports up only through its Plugly worktree
     comment (`cm:<state>`); the concertmaster instructs a lane only with
-    `plugly terminal send` (`orca terminal send` on an Orca host) and the ledger.
+    `plugly terminal send` and the ledger.
     Never `SendMessage`, a cc-socks socket or any
     agent-specific messaging, lead to concertmaster or concertmaster to lead
     (`scripts/hooks/msg-guard-hook.sh` denies it on sight). A
-    lane is identified by repo + worktree name + the host Orca reports, never by a
+    lane is identified by repo + worktree name + the host Plugly reports, never by a
     socket, PID, agent name or terminal handle; re-resolve the terminal handle from
-    `orca terminal list --json` by worktree path every time, never cache it. Why:
+    `plugly terminal list --json` by worktree path every time, never cache it. Why:
     a "concertmaster" message name once resolved to another project's concertmaster
-    on another host, and handles go stale on every restart; Orca and the ledger are
+    on another host, and handles go stale on every restart; Plugly and the ledger are
     the only transport that behaves the same for any agent on any host. Lead
     charter: `references/lanes.md` § Lead charter.
 15. **Every piece of work has a GitHub issue.** Every PR body links it with
@@ -167,8 +164,8 @@ The lane set above is the default; `cfg.lanes` is the list in use.
     that `rm -rf` under `CM_TEST_KEEP_TMP=1`, so a reviewer greps a script for `\brm\b` and runs it
     only with that switch (`references/prompt-stalls.md`, sixth wave);
     the rm-guard hook (`scripts/hooks/rm-guard-hook.sh`) denies the unguarded form on sight.
-    The same hook denies a raw `orca worktree rm` or `orca worktree remove` (also as `orca-ide`,
-    `orca-dev` or `$ORCA_CLI_COMMAND`; any flags, any place in a chain, also inside `ssh '...'`)
+    The same hook denies a raw `plugly worktree rm` or `plugly worktree remove` (also as `plugly-ide`,
+    `plugly-dev` or `$PLUGLY_CLI_COMMAND`; any flags, any place in a chain, also inside `ssh '...'`)
     in a session under `worktrees.path_match`: remove a worktree only through
     `teardown.sh <host> <path> --apply`, which holds the beads, follow-up, salvage and parent gates.
     `scripts/pane-stalls.sh` (tick step 4) catches a prompt that still appears.
@@ -185,7 +182,7 @@ The lane set above is the default; `cfg.lanes` is the list in use.
     Only a trusted author's comment is read, and an `in-session review: <tool> <verdict> at
     <sha>` comment (the FULL 40-character head for a pass) counts like a marker review: the newest of either kind at the head wins.
 21. **Instruction ordering: newer wins, and every instruction has an id.** Every instruction
-    the concertmaster types into a lane terminal (`orca terminal send`) starts with a short
+    the concertmaster types into a lane terminal (`plugly terminal send`) starts with a short
     id, `[cm-i<n>] <text>`, with `n` rising per instruction (the lane journal line for the
     send records it). A lead or worker acks each one it acts on with a line `cm:ack <id>` in
     its worktree comment, after the first-line `cm:<state>`. A NEWER instruction wins over an
@@ -217,12 +214,12 @@ The lane set above is the default; `cfg.lanes` is the list in use.
     (`references/lanes.md`) and the Lead charter. There is no stamp helper script; the rule
     is text. (Parallel PRs collide on stamps, the merge-time check catches it late, and the
     worker is the one who can rename for free.)
-24. **Cross-host handoff goes through Orca or GitHub, never a host-local path.** The inbox
+24. **Cross-host handoff goes through Plugly or GitHub, never a host-local path.** The inbox
     and `$CM_HOME` stay on the concertmaster's host: never tell a lane to read them, and never
     put one in a brief, a nudge or a comment. For a remote target share each file the brief
     points at with `scripts/handoff.sh share` and pass the printed link, put durable content
     in a GitHub issue or Discussion, and run `scripts/handoff.sh check <brief>` before
-    sending. Every script calls the CLI through `cm_cli` (`scripts/test/no-bare-orca.sh`).
+    sending. Every script calls the CLI through `cm_cli` (`scripts/test/no-bare-plugly.sh`).
 25. **Commits go through the commit skill, nowhere else.** Commit ONLY through the /commit skill (named-path staging, pre-commit cleanup, signed); never a raw `git commit`, `git add -A` or `git add .`. The skill
     stages by named path, cleans agent scratch out before the commit and signs it, so a raw
     `git commit` or a blanket add is how scratch files, debug scripts and secrets reach a PR.
@@ -361,12 +358,11 @@ The lane set above is the default; `cfg.lanes` is the list in use.
 
 ## Start: `/concertmaster`
 
-Run from an Orca terminal on `cfg.hosts.home`, in the `cfg.worktrees.self_name`
+Run from a Plugly terminal on `cfg.hosts.home`, in the `cfg.worktrees.self_name`
 worktree.
 
-1. Resolve `ORCA` per the orca-cli skill (`scripts/lib.sh` `cm_cli`): with `cfg.cli` `orca`, bare
-   `orca` inside an Orca terminal on Linux, `orca-ide` outside one; with `plugly`, `plugly`.
-2. `ORCA skills get orca-cli` once, so flags match the installed build.
+1. Resolve `PLUGLY` per the plugly-cli skill (`scripts/lib.sh` `cm_cli`): `$PLUGLY_CLI_COMMAND`, else `plugly`.
+2. `PLUGLY skills get plugly-cli` once, so flags match the installed build.
 3. Check `config.yaml` exists and `scripts/lib.sh` reads it (`cfg.github.org`
    and `cfg.github.main_repo` set): run `scripts/config-check.sh`, which fails on
    a missing required key, a value of the wrong shape (a deploy window that is
@@ -463,11 +459,11 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
    AND ssh both failed on that host (the reason says which); each row the census names is acted on this
    tick (a Moved this tick row) or, when only the owner can clear it, a Blocked on you row. `other-project` rows (another repo, or a `never_touch` name by exact match; a row of
    THIS repo only while its git is known and clean) are never touched and never orphans. A clean
-   git worktree of this repo with no Orca row, ledger worker or PR is an `untracked-lane`:
+   git worktree of this repo with no Plugly row, ledger worker or PR is an `untracked-lane`:
    counted as an orphan, resolved by adopting it or tearing it down per the gates, never hidden. Also run `scripts/abrupt.sh` (sessions cut off
    by a restart, duplicate live agents, rules in the scripts table) and `scripts/waiting.sh` (sessions blocked on a question menu or the
    autocompact prompt).
-   Then `scripts/runtime-check.sh` (an Orca runtime restart that left a lane
+   Then `scripts/runtime-check.sh` (a Plugly runtime restart that left a lane
    without its `/loop`, § Resume; call timeout 600000 ms).
    **Lane health, every tick.** Then `scripts/lane-health.sh --all --act` (call timeout 600000 ms):
    per host, the live agent processes (pid, session id, runtime, model, effort, last transcript
@@ -482,6 +478,7 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
    acting run holds its lock; leave it. Rules: `references/lane-health.md`.
    **Unlinked worktrees, every tick (hard rule 30).** Call it with a Bash timeout of 600000 ms (it reads every host IN PARALLEL under its own 80 s budget: one host list, then the slowest single host; a host past the budget is a `not checked: time budget` row, never silent). `scripts/unlinked-worktrees.sh` prints `unlinked-worktrees: <n> (target 0)` and one `  UNLINKED <name> @ <host>: <path> pr=<n|none>` row per live worktree of this project that has no linked issue in the fleet CLI (`linkedIssue` null and no issue in `linkedItems`; a PR link alone does not count). Append its output as printed to the census lines, `scripts/unlinked-worktrees.sh >> "$CM_HOME/census.txt"` (after the census step wrote the file), so `digest.sh --full` prints it under Census (§ Reporting); each row is chased to its owner the same tick, a Moved this tick row: find the issue the work belongs to (open AND closed issues, PRs), link it (`worktree set --worktree <sel> --issue <n>`, then `--pr <n>`), or, if no ticket exists, have the owner open one first; never spawn more work for it. Exempt, and only these: the concertmaster's own worktree, a standing lane's own worktree on positive evidence (a configured lane, an ownership lead, or a ledger `standing: true`; a name shape such as `-lead` or `-sweeper` alone exempts nothing), a main checkout, an archived worktree, `never_touch` names and paths outside `worktrees.path_match` (`references/lanes.md` Lead charter, Ticket link). `(CHECK INCOMPLETE: <host>: <why>)` means a host was not read, or its list was cut off at the limit: say so, never "all linked".
    **Capacity, every tick (hard rule 30).** Call it with a Bash timeout of 600000 ms (hosts are read IN PARALLEL under an 80 s budget, then the classification runs at most 300 s). `scripts/capacity-check.sh --classified <the tick's classify JSON>` prints `capacity: <n> of <h> hosts over cap (target 0)` and one `  HOST <host> claude=<count> cap=<cap> ok|OVER by <n>` line per host: the count is the host's terminals with an `agentIdentity`, the cap is `hosts.per_host.<host>.maxWorkers` (else the ledger host, else `hosts.defaults.maxWorkers`; a host with no cap anywhere is a CHECK INCOMPLETE row naming it, never a guessed number, and a host counted against the shared defaults cap gets a `WARN` row). Append its output as printed after the unlinked-worktree rows, `scripts/capacity-check.sh --classified <the tick's classify JSON> >> "$CM_HOME/census.txt"`, so `digest.sh --full` prints it under Census (§ Reporting); a candidate torn down this tick is a Moved this tick row. For a host OVER its cap it also prints `  CANDIDATE <host> <handle> <reason> <name>: <path>` rows: `task-done` (an agent in a done-selfreported worktree), `pr-merged` (an agent in a done-merged worktree) and `bare-shell` (a terminal with no agentIdentity in a done, idle or orphan worktree). It only LISTS: `scripts/teardown.sh` does the removal, one candidate at a time under its own refusals, and the list does not read a worktree's beads store, so dry-run teardown on a row first. NEVER a candidate, and the script never lists one: a standing lane (configured, ownership lead, lane-shaped, ledger `standing: true`, flagged standing or `cm:keep`), the concertmaster itself, and any worker with an open PR, dirty or unpushed git, a beads epic, a child agent or a live agent mid-task. `CANDIDATES UNKNOWN` (classification unreadable) lists nothing; `NO SAFE CANDIDATES` means every terminal over the cap is protected: say so and ask the owner, never tear down to fit. A `(CHECK INCOMPLETE: <host>: <why>)` suffix means a host was not read: unknown, never "within cap". A `(WARN: ...)` suffix is not a failure: two hosts with an identical non-zero count that look like ONE machine (same hostname, `hosts.same_machine` or a shared terminal handle) are counted twice, so fix the names before acting on the totals. Exit 1 means a host is over its cap.
+   **Session hierarchy orphan check, every tick.** Run `scripts/orphan-check.sh`: prints `ORPHAN-WT` (fleet worktree with no parent), `UNKNOWN-WT` (`worktree show` failed or returned `ok:false`: recheck before acting, never re-parent), and `ROOT-TERM` (live-PTY terminal in a fleet repo main checkout, which cannot be parented) and exits 1 if any are found, or prints `UNREACHABLE <env>` and exits 3 on a failed or truncated host read (incomplete coverage: recheck next tick, never treat as clean). Fix every hit: adopt and re-parent each `ORPHAN-WT` (`plugly worktree set --environment <child-env> --worktree id:<child> --parent-worktree id:<parent> --parent-environment <parent-env>`, metadata only), and move any `ROOT-TERM` work into a parented worktree, closing finished shells there by exact handle only.
    **Forbidden-agent check** (only when `cfg.agents.forbidden` is set): `classify.sh`
    prints a `violations: <n>` line and one `VIOLATION <agent> <host> <worktree> <handle>
    <title>` row per terminal under `cfg.worktrees.path_match`, on any host, whose
@@ -493,7 +490,7 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
    means a host is offline, its terminal list failed or was cut off (`truncated`), or the
    document had no terminal data: say so and never report "none found". It also means a reachable
    remote host is only terminal-scanned (`<host>: terminal-only scan, ...`): a forbidden-agent
-   process there with no Orca terminal is not seen. That line repeats every tick while the fleet
+   process there with no Plugly terminal is not seen. That line repeats every tick while the fleet
    has such a host, and only a local-only fleet is complete.
    The same census names running local Supabase stacks that no live worktree owns (`supabase-stacks: orphans N`
    line, `SUPABASE-STACK` rows): teardown stops a worktree's own stack, so one left running is a leak. Write
@@ -509,9 +506,9 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
    from the host list, or truncated, the worker keeps its state untouched.
    Every adopted worker gets explicit `standing` (true for a sweeper or lead,
    false for a single-task worker, null only while unknown), `agent` (`claude`,
-   `codex` or `agy`, from the Orca agent type; `resume` leaves a lane with none
+   `codex` or `agy`, from the Plugly agent type; `resume` leaves a lane with none
    for a manual resume) and `beadsEpic` (the epic id, or null). Then fold the comment tags into
-   the ledger: `scripts/followups.sh reconcile < $CM_HOME/last-discover.json` (Orca's
+   the ledger: `scripts/followups.sh reconcile < $CM_HOME/last-discover.json` (Plugly's
    `parentWorktreeId` and `cm:child` set `workers.<id>.parent`; `cm:followup` and `cm:followup-done`
    update `followUps[]`; a failure is a warning). The same run ADOPTS every `cm:child <name>`
    a live ledger worker posts whose worktree has no ledger row (a lead-spawned child, else
@@ -619,14 +616,14 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
      pr-sweeper terminal (read the pane first), then `--mark-sent <numbers>`. A `STALE` or
      `FAILING` header is a row of its own. On a failed call the script makes ONE smaller
      retry; never a per-PR loop.
-   - **Orca automations audit** (`cfg.automations`): `scripts/automations-audit.sh`. Any
+   - **Plugly automations audit** (`cfg.automations`): `scripts/automations-audit.sh`. Any
      `FORBIDDEN` or `DUPLICATE` row (an enabled automation that runs a forbidden agent
-     or re-spawns a standing lane) is read with `orca automations show <id>`, reported,
+     or re-spawns a standing lane) is read with `plugly automations show <id>`, reported,
      and disabled only with the owner's say-so for a `DUPLICATE`. It is read-only.
    - **Lane journals**: `scripts/lane-journal.sh rotate` once a tick (cheap, idempotent): drops
      entries older than `journal.keep_days` and keeps the last `journal.keep_lines` per lane.
      `references/ledger.md` § Lane journal.
-   - **Lessons loop (daily).** `scripts/lessons-recon.sh --due` (exit 0 = 24 h passed since `$CM_HOME/lessons-last-run`, or no stamp). When due run `scripts/lessons-recon.sh`: read-only, reads every host's comments (`cm:lesson` lines), the lane journals, `asks-seen.json`, ledger notes and nudge counts; an unreachable host is listed and read again next run. A non-zero exit: post `cm:blocked lessons-recon crashed: <stderr line>` in your comment; the stamp did not move, so the next tick reruns it. `proposal: no PR`: write ONE journal line (`scripts/lane-journal.sh append concertmaster "lessons: none (<reason>)"`), no PR. Otherwise open ONE skill PR (you or a single-task worker; scope the skill directory only; one change per qualifying gap, at most `lessons.max_changes`, each citing its lesson ids; skip while a lessons PR is still open). Commit ONLY through the /commit skill (named-path staging, pre-commit cleanup, signed); never a raw `git commit`, `git add -A` or `git add .`. In-session review, then the pr-sweeper merges. Ping the owner (`cm:waiting-owner <PR and why>`) ONLY when the report says `owner ping: yes` or the PR diff touches a path in `lessons.risk_paths` (check the real diff, not only the report), or the drafted PR exceeds the size cap (`lessons.max_changes` changes or 200 changed lines); otherwise no ask. After the merge: a dated entry in the project's lessons log (`lessons.log_file`; start from `references/lessons-log.md`) with the PR number and the lesson ids, one `lane-journal.sh append` line per lane concerned, and ONE `orca terminal send` per lane ("re-read <section>"); the clusters tagged generic are candidates for a toolkit PR. Rollback: a `cm:blocked` naming the PR is reverted through the pr-sweeper and its lesson ids are added to the blocklist (`lessons.rejected_file`; seed `references/lessons-rejected.md`). Format and rules: `references/lanes.md` § Lead charter 5b; `scripts/lessons-recon.sh --help`.
+   - **Lessons loop (daily).** `scripts/lessons-recon.sh --due` (exit 0 = 24 h passed since `$CM_HOME/lessons-last-run`, or no stamp). When due run `scripts/lessons-recon.sh`: read-only, reads every host's comments (`cm:lesson` lines), the lane journals, `asks-seen.json`, ledger notes and nudge counts; an unreachable host is listed and read again next run. A non-zero exit: post `cm:blocked lessons-recon crashed: <stderr line>` in your comment; the stamp did not move, so the next tick reruns it. `proposal: no PR`: write ONE journal line (`scripts/lane-journal.sh append concertmaster "lessons: none (<reason>)"`), no PR. Otherwise open ONE skill PR (you or a single-task worker; scope the skill directory only; one change per qualifying gap, at most `lessons.max_changes`, each citing its lesson ids; skip while a lessons PR is still open). Commit ONLY through the /commit skill (named-path staging, pre-commit cleanup, signed); never a raw `git commit`, `git add -A` or `git add .`. In-session review, then the pr-sweeper merges. Ping the owner (`cm:waiting-owner <PR and why>`) ONLY when the report says `owner ping: yes` or the PR diff touches a path in `lessons.risk_paths` (check the real diff, not only the report), or the drafted PR exceeds the size cap (`lessons.max_changes` changes or 200 changed lines); otherwise no ask. After the merge: a dated entry in the project's lessons log (`lessons.log_file`; start from `references/lessons-log.md`) with the PR number and the lesson ids, one `lane-journal.sh append` line per lane concerned, and ONE `plugly terminal send` per lane ("re-read <section>"); the clusters tagged generic are candidates for a toolkit PR. Rollback: a `cm:blocked` naming the PR is reverted through the pr-sweeper and its lesson ids are added to the blocklist (`lessons.rejected_file`; seed `references/lessons-rejected.md`). Format and rules: `references/lanes.md` § Lead charter 5b; `scripts/lessons-recon.sh --help`.
    - Deploy window due (`cfg.schedule.deploy_windows`): § Deploy windows.
    - Digest due (`cfg.schedule.digest_times`): § Messaging.
    - Project addenda: the `tick-extra` steps of `references/project-local.md`.
@@ -697,12 +694,12 @@ Classes from `scripts/classify.sh` map onto it:
 | `standing-unknown-state` | running (unknown) | standing lane with no agent whose ledger state is present and not a known state (`Asleep`, `asleep `, `false`, `7`): shown as unknown, never respawned, resumed, retired or torn down, and not counted as a dead lead (`LEAD-DEAD`); the owner fixes the ledger row. States are matched exactly, so a typo is never read as `asleep` or as dead |
 | `done-merged` | done | single-task worker with every epic bead closed: teardown worktree (after first boot; honour kill-list decisions). Standing lane: idle, never teardown |
 | `done-selfreported` | done only if every epic bead is closed | open beads: back to running, nudge to continue them. Else: single-task worker retired, open PR to pr-sweeper, teardown only when the PR merges/closes (no PR: after the owner approves); standing lane goes idle. A `cm:retire` comment (whole token) lands here too, as if every agent had reported done |
-| `unknown-git` | unchanged | investigate (a remote host where BOTH Orca and ssh failed to give git state, a git check failed, or path gone; the reason names which and why); never teardown |
+| `unknown-git` | unchanged | investigate (a remote host where BOTH Plugly and ssh failed to give git state, a git check failed, or path gone; the reason names which and why); never teardown |
 | `dirty-or-unpushed` | blocked-on-owner | escalate with a diff summary; never delete |
 | `orphan-git-only` | (adopted) | open PR to pr-sweeper; else ask |
 | `idle` | (adopted) | standing lane: leave idle or hand work. Otherwise adopt into a lane or ask |
-| `other-project` | n/a | not this project: a repo other than `worktrees.orca_repo`, or a `worktrees.never_touch` name (exact match, never a prefix). A row of this repo on that list is `other-project` only while its git is known and clean; dirty, unpushed or unknown git keeps its own class so work never hides. Never touched, never an orphan, never counted in the census (listed apart) |
-| `untracked-lane` | counted as an orphan | a clean git worktree of this repo with no Orca row, no ledger worker and no PR at all. Ask the likely lane lead, adopt it into Orca, or tear it down per the teardown gates. A merged or closed PR keeps `done-merged`; an open one goes to pr-sweeper |
+| `other-project` | n/a | not this project: a repo other than `worktrees.plugly_repo`, or a `worktrees.never_touch` name (exact match, never a prefix). A row of this repo on that list is `other-project` only while its git is known and clean; dirty, unpushed or unknown git keeps its own class so work never hides. Never touched, never an orphan, never counted in the census (listed apart) |
+| `untracked-lane` | counted as an orphan | a clean git worktree of this repo with no Plugly row, no ledger worker and no PR at all. Ask the likely lane lead, adopt it into Plugly, or tear it down per the teardown gates. A merged or closed PR keeps `done-merged`; an open one goes to pr-sweeper |
 | `main-checkout` | n/a | never touch |
 | `host-offline` | unchanged | retry next tick |
 
@@ -726,7 +723,7 @@ flag, so record `standing: false` in the ledger before acting on `cm:retire`.
 Every in-scope worktree on every host has an owner lane, or classify flags it
 **ORPHAN**. `scripts/classify.sh` records `owner` and `ownerSource` per row; the
 rules live in `classify.jq`, the data in `config.yaml` `ownership` (keys in
-`config.example.yaml`). In scope: the `worktrees.orca_repo` repo, minus main
+`config.example.yaml`). In scope: the `worktrees.plugly_repo` repo, minus main
 checkouts and the `worktrees.never_touch` names.
 
 ```text
@@ -758,7 +755,7 @@ beside a `WORKERS I OWN:` list; the lead owns the union. Only names
 that are real worktrees count, so prose and host names never become owners. Two
 leads listing the same worktree flag `owner-contested:<a>,<b>` (the
 alphabetically first lane takes it until one lead drops it). Names are the
-worktree path's last segment, which equals the Orca display name.
+worktree path's last segment, which equals the Plugly display name.
 
 | flag | meaning | action |
 |---|---|---|
@@ -781,6 +778,19 @@ config. `classify.sh` also prints `.ownership.orphans`, `.ownership.leadDead[]`
 and a per-owner count; `--table` adds an `ownership:` line, the owner column and
 the flags.
 
+## Session hierarchy
+
+Every session of the fleet must sit in ONE tree in the Plugly sidebar, rooted at the concertmaster's worktree (`cfg.worktrees.self_name`). Nothing may hang on its own except the concertmaster.
+
+1. **Tree shape follows ownership:** `concertmaster -> standing roles/leads/sweepers -> their workers/helpers`. Repo and host do not matter: a `forge-kit` worktree on host X can be a child of a `plugly` worktree on host Y.
+2. **Spawning:** every `plugly worktree create` on the same host passes `--parent-worktree active` (or `--parent-worktree id:<owner id>`); for a remote (paired-environment) spawn NEVER pass `--parent-worktree active` (Plugly rejects it or resolves on the wrong host) — pass the owner's exact worktree id with `--parent-worktree id:<owner id> --parent-environment <env>` (`local` = the CLI's own host). Never `--no-parent`.
+3. **Successors / hand-overs:** the **concertmaster** creates the successor worktree (so it hangs under the concertmaster), never the outgoing lane. Removing a parent orphans its children.
+4. **Adopt, don't leave orphans:** any session with no owner gets one (by branch/name/ledger) and is re-parented: `plugly worktree set --environment <child-env> --worktree id:<child> --parent-worktree id:<parent> --parent-environment <parent-env>`. Metadata only: no restart, close or remove.
+5. **Verify by parsing JSON, never grepping words:** `plugly worktree show --environment <env> --worktree id:<id> --json`: parent = `.result.worktree.parentWorktreeId` (same host) or `.result.worktree.crossStoreLineage.parent.workspaceKey` (cross host). `worktree list` does NOT show cross-host links.
+6. **No work in a repo main checkout** (it can't be parented): move the work into a parented worktree; close finished shells there by exact handle only.
+7. **Folder workspaces** take no parent flags; link them with `plugly reference add`.
+8. **Every tick:** run `scripts/orphan-check.sh` (fleet worktrees with no parent, live terminals in repo main checkouts) and fix what it finds.
+
 ## Lanes
 
 | lane | lifecycle | intake | output |
@@ -801,7 +811,7 @@ Lead rules:
   is spawned at first boot and takes every item.
 - Leads supervise their own workers (a dev-sweeper has none unless its brief asks
   for parallel work: it runs `/dev-flow` itself); concertmaster reads only the lead's
-  comment plus Orca census, and steps in only for stuck or blocked.
+  comment plus Plugly census, and steps in only for stuck or blocked.
 - **Leads are standing.** A lead whose queue is empty and whose workers are
   all done is `idle`, not done: keep its worktree and session, record
   `standing: true` in the ledger, hand it the next item for its lane. Never
@@ -846,7 +856,7 @@ owner (multi-step, or an outcome to prove or track) gets ONE issue in the
 project's tracker with a "Done means" list of checkable criteria and limits
 (budget, binding or not). Search first and reuse an existing issue. Assign it
 by linking the doing session's worktree
-(`orca worktree set --worktree <selector> --issue <issue>`), then send that
+(`plugly worktree set --worktree <selector> --issue <issue>`), then send that
 session one ordinary instruction under hard rule 21 that names the goal step
 itself: `[cm-i<id>] set this as your session goal with /goal (where your
 runtime has it) and post it as a comment on #<issue>: close #<issue> with
@@ -905,8 +915,8 @@ deterministic parts are `scripts/intake.sh`.
 ## Spawn recipe
 
 ```bash
-. scripts/lib.sh                            # defines cm_cli (cm_orca is an alias)
-ORCA="$(cm_cli)" || exit 2                  # never a bare orca or plugly
+. scripts/lib.sh                            # defines cm_cli
+PLUGLY="$(cm_cli)" || exit 2                # never a bare plugly
 H=build-host                                # host chosen from capacity
 ENV="$(cm_cli_host "$H")"                   # --environment <H> for a remote host; local: empty
 ID=w-dev-101                                # worker id, also the brief name
@@ -917,9 +927,16 @@ cat > $CM_HOME/briefs/$ID.md                # filled brief from references/lanes
 #   link="$(scripts/handoff.sh share <file.md>)" || exit 1                    # put the link in the brief
 #   scripts/handoff.sh check $CM_HOME/briefs/$ID.md --target remote || exit 1 # exit 1 lists host-local paths
 # (in an interactive shell read "exit 1" as "stop, send nothing"; a local target skips both lines)
+# Parent flags: local spawn uses --parent-worktree active; remote ($ENV set) NEVER uses active
+# (Plugly rejects it / resolves on the wrong host): resolve the owner's exact worktree id and pass
+# --parent-worktree "id:$PARENT_ID" --parent-environment local:
+PARENT_ID="$($PLUGLY worktree show --worktree current --json | jq -r '.result.worktree.id')" || exit 1
+PARENT_FLAGS=(--parent-worktree "id:$PARENT_ID" --parent-environment local)
+[ -n "$ENV" ] || PARENT_FLAGS=(--parent-worktree active)
 
-$ORCA worktree create $ENV --repo name:<cfg.worktrees.orca_repo> \
-  --name dev-101-calendar-export --no-parent --issue "$ISSUE" \
+$PLUGLY worktree create $ENV --repo name:<cfg.worktrees.plugly_repo> \
+  --name dev-101-calendar-export "${PARENT_FLAGS[@]}" \
+  --surface terminal --issue "$ISSUE" \
   --agent claude --prompt "$(cat $CM_HOME/briefs/$ID.md)" \
   --comment "cm:spawning issue #101 calendar export" --json
 ```
@@ -934,18 +951,18 @@ $ORCA worktree create $ENV --repo name:<cfg.worktrees.orca_repo> \
   specs, evidence kept after the task) goes to a GitHub issue or Discussion instead. Details:
   `references/lanes.md` § Remote targets.
 - Name: `<lane>-<slug>` (`dev-101-calendar-export`, `ops-reset-account`,
-  `research-cost-model`, `epic-billing-lead`). `--no-parent`, no `--base-branch`.
+  `research-cost-model`, `epic-billing-lead`). Pass `--parent-worktree active` for a local (same-host) spawn, or `--parent-worktree id:<owner id> --parent-environment <env>` for a remote (paired-environment) spawn (`local` = CLI's own host; NEVER pass `--parent-worktree active` when `--environment` is set, as Plugly rejects it or resolves on the wrong host); never `--no-parent`, no `--base-branch`. Successors are created by the concertmaster, never the outgoing lane. Folder workspaces take no parent flags; link them with `plugly reference add`.
 - Record from the JSON: `worktree.id` (the full `<repoId>::<path>`) and the
-  ONE agent handle (a hint only: re-resolve it from `orca terminal list --json` by worktree
-  path before every use, hard rule 14), `result.agentTerminalHandle` else
-  `result.startupTerminal.handle`. Ledger entry: host, worktreeId, path,
+  ONE agent handle (a hint only: re-resolve it from `plugly terminal list --json` by worktree
+  path before every use, hard rule 14), `result.launch.outcome.handle` (with `--surface terminal`)
+  else `result.agentTerminalHandle` else `result.startupTerminal.handle`. Ledger entry: host, worktreeId, path,
   terminal, agent, model, lane, task, `state: spawning`, `nudges: 0`,
   briefFile, spawnedAt, `standing` (true for every sweeper and lead),
   `beadsEpic` (the epic id it owns, or null), `parent` (the lead's worker id when a lead spawns it,
   else null). Emit `worker.spawned`.
 - `agy` rejected by `--agent`: create without it, then
   `terminal create --command agy`, `terminal wait --for tui-idle --timeout-ms 60000`,
-  and send the brief only when `wait.satisfied` is true (pr-sweep `adapters/orca.md`).
+  and send the brief only when `wait.satisfied` is true (pr-sweep `adapters/plugly.md`).
 - Next tick: the worker's comment should read `cm:running`; if the pane still
   shows `[Pasted text` with no turn started, send Enter once.
 - Starting claude from a terminal instead (a respawn, or a model-pinned spawn): resolve
@@ -981,7 +998,7 @@ idle 45m ─▶ read pane (--screen) ─▶ question? ─▶ answer if factual/d
    2 nudges or 2h idle ─▶ respawn with handover, or ASK the owner
 ```
 
-1. Read the pane: `ORCA terminal read --terminal <h> --screen --json $ENV`. A
+1. Read the pane: `PLUGLY terminal read --terminal <h> --screen --json $ENV`. A
    subagent reads long scrollback and returns the state in two lines.
 2. Question showing: rule 3 (never type into a menu). Factual or already
    decided: answer with menu keys or a typed reply at a free-text prompt.
@@ -1004,7 +1021,7 @@ idle 45m ─▶ read pane (--screen) ─▶ question? ─▶ answer if factual/d
    (`scripts/followups.sh open --lane <lane>`).
 5. Output resumes at any point: back to `running`, `nudges: 0`.
 
-Orca "working" with hours of silence is stuck, not running. A session whose
+Plugly "working" with hours of silence is stuck, not running. A session whose
 last messages are about another repo is in the wrong context: treat it as stuck
 and ask before reusing it.
 
@@ -1053,13 +1070,10 @@ second stop soon after is alerted, never retried. A lead's children are the lead
 (`--lead <id>` each loop). An `asleep` row is never resumed by any of these (rule 27): only
 `scripts/lane-health.sh wake <id> --apply`. Details: `references/lane-health.md`.
 
-To move a host's lanes from Orca terminals to Plugly terminals (a deploy-window job, canary first), use
-`scripts/cutover-host.sh` and follow `references/cutover.md`; never hand-type the closes and creates.
-
 After a host restart, `scripts/boot-sweep.sh` (run by systemd after the host's
 resume unit) nudges every lane that is still cut off to re-arm its `/loop`, and
 the concertmaster session itself (the `cfg.worktrees.self_name` worktree) with
-`/loop /concertmaster tick`: `references/boot-sweep.md`. An Orca runtime restart (no reboot, so no boot sweep)
+`/loop /concertmaster tick`: `references/boot-sweep.md`. A Plugly runtime restart (no reboot, so no boot sweep)
 changes every terminal handle and kills each standing lane's `/loop` wake the same
 way. `scripts/runtime-check.sh` runs every tick: it re-resolves each standing lane's
 ledger handle by worktree path, and nudges once any lane with no Claude turn for 2 x
@@ -1223,7 +1237,7 @@ Two different operations. Never improvise a third.
 
 | operation | what it does | when |
 |---|---|---|
-| **Retire worker** | read the pane (no menu showing, prompt idle), then `scripts/teardown.sh <host> <path> --retire-check` must exit 0 (ledger, standing, beads and follow-up gates only; it never acts), then `ORCA terminal close --terminal <h> $ENV` for that worker's ONE agent handle; keep the worktree; set `prs.<pr>.driver` to the pr-sweeper for any open PR; ledger state `retired` | a single-task worker is done (`cm:done`, `cm:merge-ready`, done-selfreported) with every epic bead closed, or a stuck worker is being replaced. Never a standing lane |
+| **Retire worker** | read the pane (no menu showing, prompt idle), then `scripts/teardown.sh <host> <path> --retire-check` must exit 0 (ledger, standing, beads and follow-up gates only; it never acts), then `PLUGLY terminal close --terminal <h> $ENV` for that worker's ONE agent handle; keep the worktree; set `prs.<pr>.driver` to the pr-sweeper for any open PR; ledger state `retired` | a single-task worker is done (`cm:done`, `cm:merge-ready`, done-selfreported) with every epic bead closed, or a stuck worker is being replaced. Never a standing lane |
 | **Teardown worktree** | `scripts/teardown.sh`, dry run first, `--apply` only on a clean plan | single-task worker only, every epic bead closed, and the branch's PR is merged or closed; or, with no PR, after the owner approves that item (via AskUserQuestion when § The tick, "No owner question before a deploy is spawned" allows it, else a WAITING row) (then `--allow-no-pr`) |
 
 Before either operation, four checks, every time:
@@ -1279,7 +1293,7 @@ scripts/teardown.sh <host> <path> --owner <lead-worktree> [--owner-host <host>] 
 ```
 
 Lead mode (`--owner`): a lead on ANY host tears down its own children itself. The child must be
-listed in the lead's `cm:child` or `WORKERS I OWN` lines (read with `orca worktree list` on
+listed in the lead's `cm:child` or `WORKERS I OWN` lines (read with `plugly worktree list` on
 `--owner-host`, default the host the lead runs on); an unlisted child is refused and, when another
 lead lists it, the refusal names that lead. A listing proves ownership of the child on one host: a
 bare `<name>` only matches a child on the lead's own host, so a child on ANOTHER host must be listed as
@@ -1287,7 +1301,7 @@ bare `<name>` only matches a child on the lead's own host, so a child on ANOTHER
 "not listed"; the same name on two hosts is never confused (two same-named worktrees on the lead's host refuse as
 ambiguous). Every safety gate still runs (PR merged or closed, clean tree, nothing unpushed, no live
 agent, no open bead, no open follow-up in the child's comment, salvage) through the child's own git
-and Orca `--environment <host>`. A child that owns a beads epic is declared on its line,
+and Plugly `--environment <host>`. A child that owns a beads epic is declared on its line,
 `cm:child <name> epic=<bead-id>` (or `--epic <bead-id>`, repeatable); the epic gate then runs on
 those ids as in concertmaster mode, and with none declared only the unmerged-beads check runs. No
 ledger is read or written (not even the host name check): the tick reconciles the ledger from
@@ -1318,7 +1332,7 @@ A detached HEAD is a review worktree (a reviewer checks out a PR head sha on pur
 there is no PR to look up: the line reads `no PR (detached)` and never counts as a merged-PR proof. It is
 accepted, in lead mode and in concertmaster mode alike, ONLY when ALL hold; each is its own `detach-*` check
 line, any miss refuses and a check that cannot run is UNKNOWN and refuses: (1) the FIRST line of the child's OWN
-Orca comment is `cm:retire <reason>` (same reader as above); (2) no tracked change and no untracked file; (3) no
+Plugly comment is `cm:retire <reason>` (same reader as above); (2) no tracked change and no untracked file; (3) no
 precious ignored path unless `--salvage` copies and verifies it (the salvage flow is unchanged); (4) no stash entry
 at all, because stashes are shared per repo and none can be told apart from this worktree's (an entry may be
 another session's work: find its owner, never drop it to get past this); (5) after a fresh
@@ -1327,7 +1341,7 @@ origin does not count: it must still be listed by `git ls-remote --heads origin`
 ref of origin, and the plan line names it, otherwise `HEAD is not on any remote ref`; (6) no
 rebase/merge/cherry-pick/revert/bisect in progress. Live process, codex leftovers, terminals, owner listing and
 the beads gate are unchanged, and a branch worktree is untouched. This is the only way to retire one: never a raw
-`orca worktree rm`.
+`plugly worktree rm`.
 
 A lead that cannot reach the child's host posts `cm:retire <reason>` on the child's comment as the
 fallback request instead; the concertmaster then runs `teardown.sh` from its host.
@@ -1378,10 +1392,10 @@ rebase/merge/cherry-pick/revert/bisect in progress, precious git-ignored files
 build noise and `cfg.worktrees.regenerable_ignored`) without `--salvage`, an
 open PR, no merged/closed PR without `--allow-no-pr`, a live agent, child
 worktrees, an agent terminal not named with `--close-handle`, or a non-shell
-process in the worktree (exempt only when its terminal handle (`PLUGLY_TERMINAL_HANDLE` first, else `ORCA_TERMINAL_HANDLE`) is a named
-handle; a process outside any Plugly or Orca terminal, or with both names set and different, always refuses), a ledger that is
+process in the worktree (exempt only when its terminal handle (`PLUGLY_TERMINAL_HANDLE`) is a named
+handle; a process outside any Plugly terminal always refuses), a ledger that is
 missing, empty, malformed, or has no live worker (state not `gone`/`repurposed`)
-for this host and path (matched by canonical path or Orca worktreeId), ledger
+for this host and path (matched by canonical path or Plugly worktreeId), ledger
 paths that cannot be canonicalised, a **standing lane** or **unknown standing**
 (check 1, every live worker on the path counted), or **open follow-ups** (check 4, naming `worker:id`),
 or **open beads** (check 2
@@ -1392,22 +1406,22 @@ or an open epic with no children refuses; with no epic in the ledger, open
 beads newer in the worktree than in every other source refuse as unmerged bead
 work). Salvage copies are verified (file count and `diff -rq`) before anything
 is removed. It closes terminals one handle at a time (never `--all`), then
-`orca worktree rm` (Orca deletes the branch only when it can prove it merged);
+`plugly worktree rm` (Plugly deletes the branch only when it can prove it merged);
 git-only worktrees get `git worktree remove` and a branch delete only when
 GitHub says MERGED. Salvage lands in `$CM_HOME/salvage/<host>/<branch>-<ts>/`
 on that host, and the worktree comment is saved to `$CM_HOME/salvage/comments/<host>/<name>-<ts>-<pid>.txt`
-(mode 600) before Orca removes the worktree. On a remote host the ssh target must answer with
+(mode 600) before Plugly removes the worktree. On a remote host the ssh target must answer with
 `hosts.<name>.hostname`.
 
 `teardown.sh` covers the local host. Before removing a worktree that lives on a
 remote host, run `scripts/salv3.sh` on that host (it reads the local filesystem
-only): `ssh <hostname> 'CM_WORKTREE_BASE=<dir holding the worktrees> bash -s -- <name>' < scripts/salv3.sh`.
+only): `cat scripts/secret-shape.sh scripts/research-salvage.sh scripts/salv3.sh | ssh <hostname> 'CM_WORKTREE_BASE=<dir holding the worktrees> bash -s -- <name>'` (the two helpers in front scan the worktree's research and specs; with `CM_RESEARCH_PUSH=1` they also file them into `plugly-research`, and without them a worktree that holds research files FAILS with `research=unavailable`. Filing is OFF by default: the result is `research=reported`).
 It prints one `RESULT` line per worktree and writes untracked files, ignored
 files (never credential paths), the tracked diff and a bundle of commits not on
 `origin/main` under `$CM_HOME/salvage/`. Any non-zero exit (ABSENT, NO-BASE,
 FAILED): do not remove the worktree. Remove only worktrees whose line shows
 `dirty=0` and `ahead_main=0`, and remove them through `scripts/teardown.sh`, never a raw
-`orca worktree rm` (the rm-guard hook denies that). The `RESULT` line also carries `followups=`
+`plugly worktree rm` (the rm-guard hook denies that). The `RESULT` line also carries `followups=`
 and a `FOLLOWUP` line per open item of that worker and its children, saved in `followups.tsv`
 beside the salvage; over ssh it says `unavailable`, so run
 `scripts/followups.sh for-worktree <name>` on the concertmaster host: no output, or exit 3, is
@@ -1420,7 +1434,7 @@ the gate.
 When there is no ledger:
 
 1. Create `$CM_HOME/{briefs,handovers,cache}` and an empty ledger
-   (`references/ledger.md`), hosts from `orca host list` with caps and roles
+   (`references/ledger.md`), hosts from `plugly host list` with caps and roles
    seeded from `cfg.hosts`.
 2. Discover + classify. Adopt every in-scope session and worktree into the
    ledger (`adopted: true`), lanes `absent`. Touch nothing yet.
@@ -1447,8 +1461,8 @@ When there is no ledger:
 | scenario | behaviour |
 |---|---|
 | Host unreachable (laptop asleep, VPN down) | mark offline (`offlineSince`), keep its workers' state, no teardown, retry next tick |
-| Orca says "working" but no output for hours | stuck; read pane; nudge or escalate |
-| Worktree in git but not Orca | classify by branch PR state; teardown if merged/closed and clean (remote hosts: not discovered, see Open config) |
+| Plugly says "working" but no output for hours | stuck; read pane; nudge or escalate |
+| Worktree in git but not Plugly | classify by branch PR state; teardown if merged/closed and clean (remote hosts: not discovered, see Open config) |
 | Dirty tree or unpushed commits on a merged branch | never delete; escalate with a diff summary (subagent writes it) |
 | Two agents in one worktree | flag; never send to either until the owner picks one |
 | Agent showing an AskUserQuestion menu | never type into it; menu keys for a decided answer, else escalate |
@@ -1462,7 +1476,7 @@ When there is no ledger:
 | Telemetry sink down or unset | outbox keeps lines; the loop never blocks on it |
 | A collaborator pushes to a PR a worker is driving | worker builds on their commits; never force-push over them |
 | Out-of-scope session on a shared host idle | ignore; out of scope |
-| Orca restart (`terminal_handle_stale`) | re-list terminals for that worktree, store the replacement handle, never dual-send |
+| Plugly restart (`terminal_handle_stale`) | re-list terminals for that worktree, store the replacement handle, never dual-send |
 | Disk under `cfg.hosts.min_free_disk_gb` on a host | spawn nothing there; under it locally, spawn nothing at all |
 
 ## Messaging
@@ -1596,9 +1610,9 @@ shellcheck clean.
 
 | script | does |
 |---|---|
-| `scripts/lib.sh` | shared helpers: config loader (`cm_cfg`), ORCA resolution, portable timeout, org filter; `cm_wt_dedupe`, one row per worktree of a `worktree list` reply (running state merged, fails closed on an unreadable reply); the worker state lists (`CM_STATES_*`) and the closed type table of a worker row (`CM_JQ_NAME_DEFS`: `cm_row_fields_ok`, `cm_name_ok`, `cm_strip`), the vocabulary of the typed input boundary (`references/input-contract.md`) |
-| `scripts/discover.sh` | every host's Orca worktrees, local git-only worktrees, PR state, to one JSON doc; unreachable host = `reachable:false`. With `agents.forbidden` set it also lists the terminals under `path_match` with their `agentIdentity`; a failed or cut-off terminal list = `terminalScope.hosts[].ok:false`. Git state of a remote host's rows: one short-lived `orca terminal create --environment <host>` per host (hosts in parallel) runs a one-line `sh` script (`git status --porcelain`, `rev-list`, `branch --show-current` per worktree of the repo), is read to an end marker (`CM_GIT_TIMEOUT`, 30s) and closed by its exact handle; ssh is the fallback. `gitScope.hosts[]` records `via` (`orca`, `ssh`, `local`) or the error of both, so `unknown-git` means Orca and ssh both failed or timed out, never clean, never gone. Untracked tool scratch and bd runtime files (`census.ignore_untracked`, default list in `lib.sh`: `.beads/*.jsonl`, `.beads/dolt.gate.lock`, `.beads/embeddeddolt/`, `.beads/embeddeddolt.gate.lock`, `.beads/backup.lock`, `.beads/backup/`, `.beads.gate.lock`, `.agents/scratch/`, `.orca/`, `.wrangler/`, `*.log`; root-anchored, a nested `src/.beads/...` still counts) is `git.ignoredUntracked`, not dirty |
-| `scripts/classify.sh [--table\|--census]` | one class per item (rules in `classify.jq`), plus `.supabaseStacks` (running Supabase stacks no live Orca worktree names; the `supabase-stacks:` census line, `CHECK INCOMPLETE` when docker or a host could not be read, and SUPABASE-STACK table rows), ledger-aware: `standing-idle` for idle sweepers and leads, beads-gate suggest for epic owners; `CM_STUCK_MIN` default 45. Forbidden-agent check: `.violations` rows and `.violationCheck` (incomplete while a reachable remote host is only terminal-scanned), printed by `--table` as `violations: <n>` plus `VIOLATION` rows (§ The tick, step 2). Ownership (§ Ownership): `owner` and `ownerSource` per row, flags `ORPHAN` and `LEAD-DEAD`, `.ownership` summary; `cm:keep` and `cm:retire` comments (§ Session state machine). `--census` prints the tick's census line (`census: orphans N, unknown-git N, dirty N (target 0)`), each row over 0 as `<kind>: <worktree> @ <host>: <reason>`, and the `other-project` count (JSON: `.census`); orphans is `?` without an ownership config |
+| `scripts/lib.sh` | shared helpers: config loader (`cm_cfg`), Plugly CLI resolution (`cm_cli`), portable timeout, org filter; `cm_wt_dedupe`, one row per worktree of a `worktree list` reply (running state merged, fails closed on an unreadable reply); the worker state lists (`CM_STATES_*`) and the closed type table of a worker row (`CM_JQ_NAME_DEFS`: `cm_row_fields_ok`, `cm_name_ok`, `cm_strip`), the vocabulary of the typed input boundary (`references/input-contract.md`) |
+| `scripts/discover.sh` | every host's Plugly worktrees, local git-only worktrees, PR state, to one JSON doc; unreachable host = `reachable:false`. With `agents.forbidden` set it also lists the terminals under `path_match` with their `agentIdentity`; a failed or cut-off terminal list = `terminalScope.hosts[].ok:false`. Git state of a remote host's rows: one short-lived `plugly terminal create --environment <host>` per host (hosts in parallel) runs a one-line `sh` script (`git status --porcelain`, `rev-list`, `branch --show-current` per worktree of the repo), is read to an end marker (`CM_GIT_TIMEOUT`, 30s) and closed by its exact handle; ssh is the fallback. `gitScope.hosts[]` records `via` (`plugly`, `ssh`, `local`) or the error of both, so `unknown-git` means Plugly and ssh both failed or timed out, never clean, never gone. Untracked tool scratch and bd runtime files (`census.ignore_untracked`, default list in `lib.sh`: `.beads/*.jsonl`, `.beads/dolt.gate.lock`, `.beads/embeddeddolt/`, `.beads/embeddeddolt.gate.lock`, `.beads/backup.lock`, `.beads/backup/`, `.beads.gate.lock`, `.agents/scratch/`, `.plugly/`, `.wrangler/`, `*.log`; root-anchored, a nested `src/.beads/...` still counts) is `git.ignoredUntracked`, not dirty |
+| `scripts/classify.sh [--table\|--census]` | one class per item (rules in `classify.jq`), plus `.supabaseStacks` (running Supabase stacks no live Plugly worktree names; the `supabase-stacks:` census line, `CHECK INCOMPLETE` when docker or a host could not be read, and SUPABASE-STACK table rows), ledger-aware: `standing-idle` for idle sweepers and leads, beads-gate suggest for epic owners; `CM_STUCK_MIN` default 45. Forbidden-agent check: `.violations` rows and `.violationCheck` (incomplete while a reachable remote host is only terminal-scanned), printed by `--table` as `violations: <n>` plus `VIOLATION` rows (§ The tick, step 2). Ownership (§ Ownership): `owner` and `ownerSource` per row, flags `ORPHAN` and `LEAD-DEAD`, `.ownership` summary; `cm:keep` and `cm:retire` comments (§ Session state machine). `--census` prints the tick's census line (`census: orphans N, unknown-git N, dirty N (target 0)`), each row over 0 as `<kind>: <worktree> @ <host>: <reason>`, and the `other-project` count (JSON: `.census`); orphans is `?` without an ownership config |
 | `scripts/ledger-guard.sh [ledger]` | tick step 1: exit 0 when the ledger is this project's (or the project id is unset, or no ledger yet), 3 when it belongs to another project or sits unstamped outside this project's state dir; reason on stderr; `lib.sh` `cm_ledger_guard` is the rule, also applied by `cm_ledger_write`, `teardown.sh`, `classify.sh` and `discover.sh` (`references/ledger.md` § Project guard) |
 | `scripts/abrupt.sh` | sessions cut off by a restart (background work killed, `/loop` resume pending, agent fell back to a shell) and duplicate live agents in one worktree; TSV. A duplicate needs two real claude agents (`cm_claude_pids` in `scripts/lib.sh`: comm claude AND argv[0] basename claude, so Claude Code's embedded `ugrep` / `bfs` helper, a 2 to 3 s process in the cwd of whichever lane ran a grep, is not one; also used by the agent-gone check and `resume.sh`) with the same cwd alive in two `pgrep` samples `CM_ABRUPT_RESAMPLE` seconds apart (default 3, 0 = one sample; the second sample is taken only when the first holds a shared cwd, so an ordinary tick pays no wait); `claude -p` / `--print` one-shots are never counted. Each flagged pid also prints a `DUPLICATE detail:` row (same four columns, after the DUPLICATE row; evidence only, never an action) with its ppid, parent and grandparent pid/comm/cmdline, age (`ps etimes`), tty and cmdline (200 chars, control characters stripped, secrets redacted) and the full worktree path, read from a first-sample snapshot when the pid exits before the flag (`exited-before-flag=1`); the same lines go with a UTC timestamp to `$CM_HOME/abrupt-duplicates.log` once per pid (0600, about 200 KB, best effort) |
 | `scripts/test/input-dupkeys.sh` | `jdupkeys` and `cm_input_dupkeys`: a repeat at any depth and with any values, the same key in two objects, every document that cannot be read exactly (NaN, 400 digits, a decimal that only rounds to a whole number, a lone surrogate), a failing scanner and no python3 |
@@ -1609,19 +1623,19 @@ shellcheck clean.
 | `scripts/test/input-matrix.sh` | every bad value of every modelled field refuses the action it gates; the same grid fails against a reader written with the usual `//` idioms (`MATRIX_LEGACY=1`) |
 | `scripts/test/input-migrate.sh` | `input-migrate-manifest.sh`: lists what must be settled before a ledger may be stamped version 2, writes nothing, exit 0 clean, 1 something to settle, 2 unreadable |
 | `scripts/test/input-gate.sh` | the hard cases of the typed view, decisions and manifest: unreadable middle rows, parent loops, repeated keys inside a row, near-spelt lanes, numbers (huge, decimals that round, leading zeros), trailing newlines in a target, the issue URL allow-list, path aliases |
-| `scripts/test/abrupt-duplicate.sh` | fake `pgrep`, `sleep` and `/proc` (`CM_PROC_ROOT` with `CM_TEST=1`), stub Orca: two persistent pids flagged with the pid list, a pid that exits before the second sample, a `-p` / `--print` child, two worktrees with one agent each, an embedded `ugrep` / `bfs` helper, argv[0] forms (path, path with spaces, process title, empty, unreadable), the agent-gone check and `resume.sh claude_cwds` with a helper, a cwd that changes between samples, an out-of-scope path, resample 0 (one sample), the wait length and bad-value fallback, no wait without a shared cwd, a pid replaced in the same cwd, a pid vanishing mid-scan (stderr empty), the seam ignored without `CM_TEST=1`; the `DUPLICATE detail:` rows (ppid, parent, grandparent, age, tty, cmdline cut, stripped and redacted, gone parent, full worktree path, a pid that exits after the second sample, one log line per pid), the evidence log (timestamp, 0600, append, 200 KB cap dropping the oldest lines, unwritable or symlinked log not fatal) |
+| `scripts/test/abrupt-duplicate.sh` | fake `pgrep`, `sleep` and `/proc` (`CM_PROC_ROOT` with `CM_TEST=1`), stub Plugly: two persistent pids flagged with the pid list, a pid that exits before the second sample, a `-p` / `--print` child, two worktrees with one agent each, an embedded `ugrep` / `bfs` helper, argv[0] forms (path, path with spaces, process title, empty, unreadable), the agent-gone check and `resume.sh claude_cwds` with a helper, a cwd that changes between samples, an out-of-scope path, resample 0 (one sample), the wait length and bad-value fallback, no wait without a shared cwd, a pid replaced in the same cwd, a pid vanishing mid-scan (stderr empty), the seam ignored without `CM_TEST=1`; the `DUPLICATE detail:` rows (ppid, parent, grandparent, age, tty, cmdline cut, stripped and redacted, gone parent, full worktree path, a pid that exits after the second sample, one log line per pid), the evidence log (timestamp, 0600, append, 200 KB cap dropping the oldest lines, unwritable or symlinked log not fatal) |
 | `scripts/waiting.sh` | sessions showing a question menu or the autocompact prompt (`BLOCKED PROMPT` row, idle 2 minutes or more), with minutes waiting and the question; TSV |
 | `scripts/asks.sh [--json] [--peek]` | every `cm:ask`, `cm:blocked` and `cm:waiting-owner` on any line of any lane comment (also split on " \| ") on every host; unreachable hosts listed; `$CM_HOME/asks-seen.json` ages each item (`older-than-1-tick` on a second consecutive run); run once per tick (tick step 4) |
 | `scripts/test/followups-escalate.sh` | `followups.sh escalate` with a stubbed gh: under 24 h same lane skipped, over 24 h and cross-lane created once with the number recorded, a second run and a reconcile do not duplicate, dry run touches nothing (not even gh), a gh failure leaves the item unmarked and stops the run, budget under 800 or unreadable, the 180 s floor, `--max`, refused texts |
-| `scripts/test/asks.sh` | stub Orca, three hosts: blocker on line 2 and 3, after " \| ", literal `\n`, bare tag, no-tag and mid-sentence comments, malformed comments, never_touch, unreachable and garbage hosts, host list down, ageing, kept items of a down host, damaged seen file |
+| `scripts/test/asks.sh` | stub Plugly, three hosts: blocker on line 2 and 3, after " \| ", literal `\n`, bare tag, no-tag and mid-sentence comments, malformed comments, never_touch, unreachable and garbage hosts, host list down, ageing, kept items of a down host, damaged seen file |
 | `scripts/pane-stalls.sh [--json]` | tick step 4: every in-scope agent pane on every host (handle re-resolved from the worktree path) judged on its last 25 non-empty lines for `Do you want to proceed` (config `stalls.regex`); `STALL` rows (lane, host, handle, matched line, credential-shaped lines withheld), `UNREAD` rows for a pane or host that could not be read (never clean), one count line; read only |
-| `scripts/test/pane-stalls.sh` | stub Orca, synthetic lanes and hosts: a hit, no hit (one quiet line), old scrollback, an unreadable pane, a host with no terminal list, an unreachable host, a remote hit (`--environment`), handle re-resolved each run, never_touch / shell tab / out-of-scope skipped, a credential-shaped line withheld, `--json`, usage, read only |
+| `scripts/test/pane-stalls.sh` | stub Plugly, synthetic lanes and hosts: a hit, no hit (one quiet line), old scrollback, an unreadable pane, a host with no terminal list, an unreachable host, a remote hit (`--environment`), handle re-resolved each run, never_touch / shell tab / out-of-scope skipped, a credential-shaped line withheld, `--json`, usage, read only |
 | `scripts/lessons-recon.sh [--since <UTC>] [--json] [--dry-run] [--due]` | tick step 4, the daily lessons recon, read-only (never writes the ledger, a journal or a comment; its one write is the stamp `$CM_HOME/lessons-last-run`, only on success and never with `--dry-run`). Reads `cm:lesson <lane> \| <text> \| root cause: <gap>` lines from every host's comments, the lane journals (`lane-journal.sh tail`), ledger `workers.<id>.notes`, and three signals (a `cm:blocked` open for `lessons.blocker_min_runs` runs, however old; a worker nudged 2+ times, one signal per worker; a repeated `respawn cause:` journal line), which never qualify a gap alone; window = `--since`, else the earlier of the stamp and now minus `lessons.carry_days`; clusters by gap, caps `lessons.per_lane_per_day` lessons per lane per UTC day, a gap qualifies with `lessons.min_lessons`+ lessons (signals count toward the count but never qualify a gap without a real lesson), or one lesson marked `[failure]`, tags generic or project-only, drops ids in the project's lessons log and blocklist (`lessons.log_file`, `lessons.rejected_file`), refuses secret-shaped lines; proposal: PR yes/no, at most `lessons.max_changes` changes (the rest deferred), `owner ping` when a gap touches `lessons.risk_paths`; `--due` exits 0 when 24 h passed; exit 1 on a crash (stamp unchanged) |
 | `scripts/test/lessons-recon.sh` | stub orca (lane-a, host-a, an unreachable host), temp `CM_HOME`, fixed clock: clustering across lanes and hosts, a pipe-joined line, a single root-cause lesson, no-gap lesson, per-lane cap, zero-lesson day, unreachable host read later, blocklist and merged log, journal window and carry-over, comment plus journal counted once, secret refusal, the three signals, tags, risk list and owner ping, the change cap, stamp (crash, dry-run, success, `--due`), read-only ledger |
 | `scripts/secret-shape.sh`, `scripts/ask-deny.sh`, `scripts/comment-segs.jq`, `scripts/claims.jq`, `scripts/lesson-parse.jq`, `scripts/fleet-read.sh` | shared helpers, sourced or included, never run: the credential-shape predicate (`lane-journal.sh`, `lessons-recon.sh`, `pane-stalls.sh`, `stall.sh`: token prefixes, a long run, and the phrase shapes Bearer, a password manager access token, a password or login with a value), the owner-only subject scan over a ledger ask (`ask-timeout.sh`, `stall.sh`, `digest.sh`: the deny terms, the delegated classes, the changed-path allowlist and never paths, and `ask_owner_why`, the one owner-only ask definition `stall.sh` exempts as Blocked and `digest.sh --full` lists under Blocked on you), the comment segmenter (`asks.sh`, `fleet-state.sh`), the comment-claim reader (`classify.sh`, `teardown.sh` lead mode), the `cm:lesson` line parser, and the per-host worktree list reader (`asks.sh`, `lessons-recon.sh`, `teardown.sh` lead mode, `fleet-state.sh`, `pane-stalls.sh`; unreachable hosts listed, never treated as empty; `queue-audit.sh` applies the same rule to its own list). One failure is read as a complete empty host: `repo_not_found` on the project-scoped list (`ok:false`, exit 1) means "no worktrees of this project here" only when all three hold, (a) `orca repo list` on that host answers (ok, `.result.repos` an array), (b) no repo in it is named like `worktrees.orca_repo` and none has a path matching `worktrees.path_match` (tested against the raw path and the path with a `/` added, so a checkout at `.../proj-x` matches `/proj-x/` and `/proj-x$`; an invalid regex fails closed), (c) an unscoped `orca worktree list` there is ok, under the row limit (`CM_FLEET_LIMIT`, default 500; a fleet of exactly that many leaves project-less hosts unreachable), not truncated, covers the host asked about (`result.hostScope.hostIds` non-empty; the hosts it lists as omitted, such as a paired server's ssh targets, are outside the census as for the normal read), and has no path matching `path_match`; a match in (b) or (c) means the project exists under another name, so the host is listed unreachable with a reason naming the path, and any other error, timeout, garbage or cut-off list stays unreachable (fail closed) |
 | `scripts/fleet-state.sh write\|read\|check\|override\|validate` | the shared `cm:state freeze=<on\|off> window=<UTC> prod=<ver> at=<UTC>` line in the concertmaster's own worktree comment (tick step 4): `write` replaces the line, keeps every other line byte for byte (state goes last), takes each field from the flag, then the ledger, then the last comment value, reads back, `--push` sends the freeze message to the Claude terminal of each lane matching `fleet_state.push_match` (a worktree with exactly one Claude terminal; none or two is skipped and reported, since two agents is undecidable); `read` finds the concertmaster worktree on every host (unreachable hosts listed) and prints fresh, stale, missing, invalid, future, ambiguous (several worktrees or `cm:state` lines) or host-unread (the pinned `worktrees.self_host` was not read); `check [--apply]` is the lead and sweeper rule: exit 1 on a fresh `freeze=on` or a missing, malformed, future or stale line (stale = over 2 ticks of the slowest tick delay: 60 minutes with the quiet delay of 1800 s, never under 30; `fleet_state.stale_minutes` overrides), `--apply` posts and clears `cm:blocked cm:state stale`; `override <reason>` records `cm:override continue until=<now+2h>` plus a lane-journal audit line, lifts a STALE line only (a missing, malformed or future line still blocks) |
-| `scripts/test/fleet-state.sh` | stub orca (synthetic concertmaster, lane-a, host-a, an unreachable host-b), temp `CM_HOME`, fixed clock: first write, replace keeps other lines and order, pipe-embedded old line, kept fields, ledger fallback, refusals, dry-run, one set call, push (freeze on only, Claude terminals, skips, two Claude terminals skipped), check (fresh on and off, 30 and 31 minutes, missing, invalid, future, no worktree, two hosts or two lines or a damaged line beside a valid one = ambiguous and BLOCK, a fake worktree beside a lineless real one, a pinned self_host, unreachable host), `--apply` idempotent add and remove, override (audit line, stale only, never a fresh or a stale freeze=on, ends at until and at a fresh line, reason required, secret refused, ttl) |
-| `scripts/test/fleet-read.sh` | stub Orca answering per `--environment` (synthetic host-a to host-i, synthetic `path_match`): `repo_not_found` is a complete empty host only when the repo list answers with no matching path and the unscoped worktree list is whole with no matching path; a repo under another name, a matching worktree, a failed or hung repo list, a cut-off unscoped list, another error code and garbage all stay unreachable; no `path_match` fails closed |
+| `scripts/test/fleet-state.sh` | stub plugly (synthetic concertmaster, lane-a, host-a, an unreachable host-b), temp `CM_HOME`, fixed clock: first write, replace keeps other lines and order, pipe-embedded old line, kept fields, ledger fallback, refusals, dry-run, one set call, push (freeze on only, Claude terminals, skips, two Claude terminals skipped), check (fresh on and off, 30 and 31 minutes, missing, invalid, future, no worktree, two hosts or two lines or a damaged line beside a valid one = ambiguous and BLOCK, a fake worktree beside a lineless real one, a pinned self_host, unreachable host), `--apply` idempotent add and remove, override (audit line, stale only, never a fresh or a stale freeze=on, ends at until and at a fresh line, reason required, secret refused, ttl) |
+| `scripts/test/fleet-read.sh` | stub Plugly answering per `--environment` (synthetic host-a to host-i, synthetic `path_match`): `repo_not_found` is a complete empty host only when the repo list answers with no matching path and the unscoped worktree list is whole with no matching path; a repo under another name, a matching worktree, a failed or hung repo list, a cut-off unscoped list, another error code and garbage all stay unreachable; no `path_match` fails closed |
 | `scripts/spawn-guard.sh --issue <n> [--repo owner/name]` | first line of the Spawn recipe, "no ticket, no spawn" (hard rule 30): exit 1 with the reason on stderr when `--issue` is missing or empty, not a positive integer (no `#`, no leading zero, no URL), `gh issue view` says the issue does not exist, the number is a pull request (its url holds `/pull/`), or the issue is CLOSED or MERGED (reopen it or open a new ticket); exit 2 on bad usage; gh missing, unreachable or timing out (`CM_GH_TIMEOUT`, 20 s) is `unverified` and accepted (an outage is not a verdict); repo from `--repo`, `CM_SPAWN_REPO`, else the configured org and main repo |
 | `scripts/test/spawn-guard.sh` | fake gh on PATH: every refusal (no issue, empty, `abc`, `0`, `007`, `#12`, a URL, too long) with gh never called; open, closed, merged, a pull-request number, an unknown state, missing, down, garbage, hanging and absent gh; usage exits; the recipe block in this file calls the guard before the first worktree create and passes `--issue "$ISSUE"` to it; mutants (missing-issue refusal, number check, PR refusal, CLOSED and MERGED refusals, not-found refusal each removed) fail a case |
 | `scripts/unlinked-worktrees.sh [--json]` | tick step 2: `<cli> host list`, then `worktree list --limit 500 --json` per host; lists the worktrees of this project (`worktrees.path_match`) with no linked issue (`linkedIssue` null and no `issue` in `linkedItems`; a PR link alone is listed with its PR number; hosts are read in parallel under `CM_UNLINKED_BUDGET`, 80 s) as `unlinked-worktrees: <n> (target 0)` plus `  UNLINKED <name> @ <host>: <path> pr=<n\|none>` rows; exempt only the concertmaster worktree, standing lanes on positive evidence (configured, ownership lead, ledger `standing: true`; a name shape alone exempts nothing), a main checkout, archived, `never_touch` and anything outside the path match; an unreadable host, a failed host list or a list cut off at the limit is a `(CHECK INCOMPLETE: ...)` suffix, never clean; `--json` adds `exempt`, `read`, `hosts[]`, `complete`; exit 0 always, 2 usage |
@@ -1634,32 +1648,29 @@ shellcheck clean.
 | `scripts/skill-sync.sh [--dry-run] [--repo d] [--path p] [--remote r] [--branch b]` | the older preview of tick step 1 (which now runs `cm-worktree-sync.sh`): `git fetch`, then a fast-forward of the concertmaster worktree to the remote branch when that moved the skill directory and the worktree is clean and strictly behind; repo, path, remote and branch come from a flag, `CM_SKILL_SYNC_*`, then config `skill_sync`; one lane-journal line and an order to re-read SKILL.md; dirty tracked files, diverged, an untracked file in the way or a failed fetch print `BLOCKED: cm:blocked skill-sync <why>` and change nothing (exit 1); unchanged directory, up to date and ahead-only are no-ops; never reset, stash or merge |
 | `scripts/test/skill-sync.sh` | bare origin plus clones in a temp dir: clean and behind (pulled, journal line, re-read order), behind with other paths changed (no-op), dirty (blocked, file kept), diverged (blocked, no merge commit or rebase), diverged with the directory unchanged (no-op), untracked file in the way, up to date, ahead only, fetch fails, `--dry-run`, second run, usage errors, repo and path from config or env with a flag winning |
 | `scripts/test/tick-contract.sh` | text lint of this file: the "No light ticks" rule is in § The tick and § Reporting word for word, no sentence still lets a tick print less, the four scans it names exist, and the pane-stall step and its never-approve rule are present |
-| `scripts/test/teardown-owner.sh` | lead mode (`teardown.sh --owner`) on stub Orca and git: listed, unlisted, rival-listed, contested, ambiguous and cross-host children, standing and lane-shaped names, the lead's own worktree, epic declared on the `cm:child` line, every safety gate still refusing, no ledger read or written; the beads old-schema excuse and `--beads-unreadable-ok` |
+| `scripts/test/teardown-owner.sh` | lead mode (`teardown.sh --owner`) on stub Plugly and git: listed, unlisted, rival-listed, contested, ambiguous and cross-host children, standing and lane-shaped names, the lead's own worktree, epic declared on the `cm:child` line, every safety gate still refusing, no ledger read or written; the beads old-schema excuse and `--beads-unreadable-ok` |
 | `scripts/test/lanes-relay.sh` | the review-verdict query in `references/lanes.md` (cut out of the doc, run with jq and gojq when present) on fixture comments: trusted authors only, anchored marker and head, both comment kinds with the newest at the head winning, every accepted verdict form, a legend line, CRLF, null and non-string bodies, order by createdAt, superseded heads |
 | `scripts/input-view.jq` | jq program of the typed input boundary (`cm.input/v1`): turns the raw ledger and live replies into typed members and decides `sleep`, `nudge`, `resume`, `capacity_kill` and `teardown` as `{action, target, permit, reasons, snapshot}`. Read through `cm_input_*` in `lib.sh`; contract in `references/input-contract.md`. Nothing calls it yet |
 | `scripts/input-migrate-manifest.sh [--json] [ledger]` | read-only dry run: lists the rows, containers and repeated keys that must be settled before a later stamp may set `schemaVersion` 2. Writes nothing (no ledger write, no lock, no backup). Exit 0 clean, 1 something to settle, 2 ledger unreadable |
 | `scripts/jdupkeys <file>` | python3: prints the path of every JSON object key written twice in one object (any depth, any values; jq keeps only the last of two equal keys), one JSON array per line; exit 2 for a document it cannot read exactly (not one JSON value, NaN, Infinity, a number that does not fit a double, a decimal that only rounds to a whole number, a lone surrogate escape). Called through `cm_input_dupkeys` in `lib.sh`; `cm_ledger_schema_version` reads the ledger's `schemaVersion` the same way (absent is 1, a present invalid value is `invalid` in every version) |
-| `scripts/jsanitize`, `scripts/jstrings` | Orca JSON helpers (python3): `jsanitize` re-emits JSON with lone UTF-16 surrogates replaced so `jq` can parse remote-host replies; `jstrings` prints every string of a reply (pane text), tolerating the same. `abrupt.sh`, `waiting.sh` and the census in `discover.sh` pipe Orca output through them |
+| `scripts/jsanitize`, `scripts/jstrings` | Plugly JSON helpers (python3): `jsanitize` re-emits JSON with lone UTF-16 surrogates replaced so `jq` can parse remote-host replies; `jstrings` prints every string of a reply (pane text), tolerating the same. `abrupt.sh`, `waiting.sh` and the census in `discover.sh` pipe Plugly output through them |
 | `scripts/roster.sh [--stdout]` | rewrites `$CM_HOME/roster.yaml` from the ledger, active rows only; atomic, mode 600, exit 1 and roster untouched when the ledger is unreadable |
 | `scripts/programme-rollup.sh [--classify FILE\|-] [--discover FILE] [--json]` | tick step 3, report step 5: the programme table, one row per ledger lane (a `gone` lane is left out): `programme \| lead + host \| state \| open PRs \| waiting on`; state is the lead's comment first line (`no lead`, `unparsed: ...` or `ledger:<state>` when there is none); open PRs are the PRs (not MERGED or CLOSED, judged per repo) driven by a worker of the programme, with the classify JSON state of each worktree winning over the ledger; waiting on is the first `cm:blocked`, `cm:followup owner=<x>` or `cm:waiting-owner` line; read-only; on an unreadable ledger it prints the header and one `unknown (rollup failed)` row and exits 1 |
 | `scripts/test/programme-rollup.sh` | temp `CM_HOME` and synthetic lanes (lane-a, host-a): two programmes with a blocked worker and an idle lead, a lane with no lead and one whose lead is gone, classify PRs merged in, followup order and done ids, malformed and non-string comments, secret scrubbing, empty ledger, hostile ledgers, the failure row, `--json`, bad input; ledger never written |
 | `scripts/resume.sh [--dry-run] [--host <h>] [--worktree-id <id>] [--path <wt>] [--lane <label>]` | `/concertmaster resume`: rewrites the roster, then per row: live, dead (`claude --continue` plus one nudge), offline, duplicate, missing, manual, unknown, held; live agents are counted from terminal identity and live agent states (one `terminal list` per host), never from `agents[]` history; one run at a time (lock); exit 3 when a row needs attention |
 | `scripts/lane-journal.sh append <lane> <text> / tail <lane> [n] / rotate [--lane <l>] / name <label>` | the per-lane journal `$CM_HOME/lanes/<lane>/journal.md`: append-only, one stamped line per entry, secret-shaped text refused (exit 3), lane name `[a-z0-9._-]`; `tail` is what a lane reads at boot, and the respawn nudge carries it for a standing lane on this host; never sent to a group; `references/ledger.md` § Lane journal |
 | `scripts/lane-handles.sh [--worker <id>] [--dry-run] [--quiet] [--get <id>]` | writes each worker's handle file `$CM_HOME/lanes/<worker-id>/handle` from the live agent process (`live-agent.sh`); `--get <id>` prints the handle a terminal send to a lane must use (exit 0 handle, 1 no live agent, 3 not verifiable), never the ledger `terminal`; a ledger that cannot be read part way through the run keeps the files it could not judge (`kept` rows) and exits 1 (`references/ledger.md` § Lane handle file) |
-| `scripts/live-agent.sh <worktree> [--host <h>]` | the respawn guard: lists agent processes (`respawn.live_agents`, default claude codex agy) whose cwd is the worktree or inside it, with the real terminal handle (`PLUGLY_TERMINAL_HANDLE` first, else `ORCA_TERMINAL_HANDLE`; empty when both are set and different) from `/proc/<pid>/environ`; local or over ssh, Linux `/proc` only; exit 0 found, 1 none, 2 usage or bad agent list, 3 not checkable (2 and 3: never respawn, check by hand) |
+| `scripts/live-agent.sh <worktree> [--host <h>]` | the respawn guard: lists agent processes (`respawn.live_agents`, default claude codex agy) whose cwd is the worktree or inside it, with the real terminal handle (`PLUGLY_TERMINAL_HANDLE`) from `/proc/<pid>/environ`; local or over ssh, Linux `/proc` only; exit 0 found, 1 none, 2 usage or bad agent list, 3 not checkable (2 and 3: never respawn, check by hand) |
 | `scripts/test/lane-handles.sh` | fake `/proc` (`CM_PROC_ROOT`) and a temp `CM_HOME`: a refresh writes the live handle, a stale ledger handle is ignored, no agent / two agents / an inherited handle mark the lane dead, an undecidable check leaves the file, stale, missing and unparsable files are re-checked and never answered from the ledger, a failed write never serves the old handle, forged ids and symlinked lane directories are refused, lock races, an installed copy |
 | `scripts/test/live-agent.sh` | fake `/proc` and a stubbed ssh: a live agent is found with its real handle, a prefix-sharing worktree, a shell, a zombie and a tty-less broker are not matches, no `/proc`, an unreadable entry and a wrong or down host are exit 3; the `cm_worker_set_handle` guards |
-| `scripts/teardown.sh <host> <path> [--apply] [--allow-no-pr] [--salvage] [--close-handle <h>] [--force-standing <ask-id>] [--accept-unmerged-beads <ask-id>] [--beads-unreadable-ok <reason>] [--owner <lead-worktree> [--owner-host <host>]] [--retire-check]` | safe teardown, dry run by default; refuses standing lanes, unknown standing, open beads and open follow-ups (ledger and live comment; `--apply` archives the comment first), fails closed. Lead mode adds the cross-host rival-claim scan and, with `--allow-no-pr`, the no-PR retirement rules (see § lead mode) |
-| `scripts/followups.sh reconcile\|close\|open\|report\|escalate\|comment-open` | the follow-up ledger (rule 12a): `reconcile` reads discover JSON and adopts every lead-spawned `cm:child <name>` with no ledger row (`standing: false`, state from the child's own comment), and folds Orca's `parentWorktreeId`, `cm:child`, `cm:followup <id> owner=<o> <text>` and `cm:followup-done <id>` comment lines into `workers.<id>.parent` and `followUps[]` (an item owned by `project.owner.id` also gets an `asks[]` row; idempotent, writes nothing when nothing changed, through `cm_ledger_write`) and prints `followups: malformed`, `unmatched`, `unmatched-child`, `parent-conflict` and `reused-id` lines; `close` closes an item from outside a comment; `open [--lane]` lists open items as TSV; `report` prints the turn-end rows (`orphaned`, `followup`); `for-worktree <name-or-path>` lists the open items of that worktree's worker and its children (exit 3 when no ledger worker owns it; `salv3.sh` uses it); `escalate [--create]` (`escalate --resolve <lane>/<id> <n|release>` clears a claim left by a timed-out run: a release waits while the run that made the claim is alive and under an hour old, a number needs `github.org` and `github.main_repo`, and the claim is found by its whole `lane/id` name; a stale `--create` lock is taken over under a second lock, and a `gh` that cannot run, exit 126 or 127, releases the claim) makes ONE GitHub issue per open follow-up older than `followups.escalate_after_hours` (24) or owned by another lane than its poster, records `issue` on it, and is a dry run unless `--create` (budget under 800, a 180 s floor and 5 issues per run are respected; a credential- or path-looking text is refused); `comment-open [--texts]` reads one comment on stdin and prints its open ids, with their text under `--texts` (teardown uses it on the live comment) |
+| `scripts/teardown.sh <host> <path> [--apply] [--allow-no-pr] [--salvage] [--close-handle <h>] [--force-standing <ask-id>] [--accept-unmerged-beads <ask-id>] [--beads-unreadable-ok <reason>] [--no-research-salvage <reason>] [--owner <lead-worktree> [--owner-host <host>]] [--retire-check]` | safe teardown, dry run by default; with `--salvage` the worktree's `.agents/research/*.md` and `.agents/plans/*-spec.md` are scanned and REPORTED only (nothing is pushed; ignored notes are in the salvage copy, tracked ones are in git). Filing them into the private repo `plugly-research` is OFF by default (ainb-toolkit#233 tracks the hardening) and opt-in: `--research-push`, or `CM_RESEARCH_PUSH=1` for a fleet. When on, they are filed first (`scripts/research-salvage.sh`: secret scan of the notes, the INDEX cells and, once more, everything about to be pushed (names, added lines, commit messages), signed commit, push to `main`; a secret-shaped file refuses, a failed push exits 4 with the worktree kept; `--no-research-salvage <reason>` skips it); refuses standing lanes, unknown standing, open beads and open follow-ups (ledger and live comment; `--apply` archives the comment first), fails closed. Lead mode adds the cross-host rival-claim scan and, with `--allow-no-pr`, the no-PR retirement rules (see § lead mode) |
+| `scripts/followups.sh reconcile\|close\|open\|report\|escalate\|comment-open` | the follow-up ledger (rule 12a): `reconcile` reads discover JSON and adopts every lead-spawned `cm:child <name>` with no ledger row (`standing: false`, state from the child's own comment), and folds Plugly's `parentWorktreeId`, `cm:child`, `cm:followup <id> owner=<o> <text>` and `cm:followup-done <id>` comment lines into `workers.<id>.parent` and `followUps[]` (an item owned by `project.owner.id` also gets an `asks[]` row; idempotent, writes nothing when nothing changed, through `cm_ledger_write`) and prints `followups: malformed`, `unmatched`, `unmatched-child`, `parent-conflict` and `reused-id` lines; `close` closes an item from outside a comment; `open [--lane]` lists open items as TSV; `report` prints the turn-end rows (`orphaned`, `followup`); `for-worktree <name-or-path>` lists the open items of that worktree's worker and its children (exit 3 when no ledger worker owns it; `salv3.sh` uses it); `escalate [--create]` (`escalate --resolve <lane>/<id> <n|release>` clears a claim left by a timed-out run: a release waits while the run that made the claim is alive and under an hour old, a number needs `github.org` and `github.main_repo`, and the claim is found by its whole `lane/id` name; a stale `--create` lock is taken over under a second lock, and a `gh` that cannot run, exit 126 or 127, releases the claim) makes ONE GitHub issue per open follow-up older than `followups.escalate_after_hours` (24) or owned by another lane than its poster, records `issue` on it, and is a dry run unless `--create` (budget under 800, a 180 s floor and 5 issues per run are respected; a credential- or path-looking text is refused); `comment-open [--texts]` reads one comment on stdin and prints its open ids, with their text under `--texts` (teardown uses it on the live comment) |
 | `scripts/mc-emit.sh <type> <msg> [meta]` / `--fleet-upsert ...` / `--tick <json>` / `--issue-state <issue> <state> [pr]` / `--flush` / `--requeue-dead` | outbox + telemetry POST, always exit 0; base URL or tenant not configured: sends nothing, lines stay queued (capped); `--requeue-dead [--any-tenant]` puts dead 400 lines with tenantId null (or any tenant; with a project id, also any without a projectId) back in front of the outbox, newest fleet upsert per agent only (backup kept, refused past the cap), events stamped with the project id and a deterministic eventId so a replay dedupes; with a project id every event carries projectId and fleet upserts are skipped; a 403 on an upsert, or on an event naming another project, dead-letters it; never sends an upsert older than one accepted (`fleet.sent.json`); unsent lines go back in front; write lock on every append and rewrite; `MC_NO_FLUSH=1` queues only; warns when the installed copy is older |
 | `scripts/boot-sweep.sh [--dry-run] [--no-wait] [--since <epoch> [--lanes <paths>]]` | after a host restart, nudges standing lanes that ran no turn since boot to re-arm their `/loop` (`references/boot-sweep.md`); first runs `scripts/cm-worktree-sync.sh` and `scripts/capacity-check.sh --no-candidates` (`CM_WORKTREE_SYNC` and `CM_CAPACITY_CHECK` replace them in tests): a `(worktree-sync)` row and a BLOCKER line at the top of the inbox note when the first blocks, a `(capacity)` row for an over-cap or unread host; not in tick mode |
 | `scripts/lane-health.sh --all\|--lead <id> [--act] [--no-write] [--json\|--line]`, `sleep <id> [--apply]`, `wake <id> [--apply]` | tick step 2 (`--all --act`) and every lead loop (`--lead <id> --act --line`): per host the live agent processes, panes and host events against the ledger; one of seven words per session with a meaning line and a stop cause; records live facts, expected state, last task and stop history (`--all`: the ledger and `hostEvents[]`; `--lead`: a cache file); with `--act` resumes a healthy stopped session once and verifies it, sleeps a merged clean unknown worker, alerts once per event through `health.alerts.send`; `sleep` and `wake` stop and resume a lead on purpose (rule 27). Exit 3 when something needs a look (`references/lane-health.md`) |
 | `scripts/cm-status.sh [--detail] [--lead <id>] [--from <file>]` | the `/cm-status` view (`companions/cm-status.md`): NEEDS A LOOK box, then host, lead and the sessions it owns, each with a mark, a word and a one-line meaning; `--detail` adds pid, session id, handle, runtime, model, effort, last write and the host events log. A host that did not answer is one NEEDS A LOOK row with the reason and the count of sessions not checked, never one row per session; done and retired workers on it are not shown. Read-only (one `lane-health.sh --no-write` pass) |
-| `scripts/test/lane-health.sh` | stubbed orca, plugly, ssh, hostname, uptime, last, journalctl, systemctl and curl over a fake `/proc` per host: each status word, the reboot, preemption, daemon-restart and crash causes, hostEvents, auto-resume once (owner runtime, verified, never twice), the settle wait, a failed resume, a lead's child left to the lead, `--lead` and `--line`, duplicates by worktree and by session id, unknown-worker sleep and the lead-shaped unknown never slept, `sleep` and `wake`, roster.sh skipping asleep, the teardown refusal, remote and unreachable hosts, the cm-status view and the digest Fleet health section; a host with no `/proc` (stubbed `ps`, `lsof`, `sysctl`, `uname`): the same verdicts as the `/proc` scan, another user's process, a zombie, an unreadable cwd or argv, a pid that changed mid-scan, no `lsof`, etime formats, a prompt that names `--resume` or the bypass flag, resume, `sleep` and `wake` local and remote; the bypass flag only when the session had it, an unrecorded mode never auto-resumed, `wake --bypass` / `--no-bypass`, a resume on a menu not verified |
-| `scripts/cutover-host.sh <host> [--apply] [--lane <worker-id>]... [--except <worker-id>]... [--wait-idle-s N] [--skip-census]` | the Plugly cutover kit (`references/cutover.md`): moves one host's Claude lanes from Orca terminals to Plugly terminals, one lane at a time, in the same worktree (`claude --continue`, banner checked, handle rewritten, `/loop` nudged). Dry run by default (plan table, `rows:` counts, `look:` list, changes nothing); only the terminal running it is `skip: self`, so leave the concertmaster's own lane out with `--except` (moved by hand last); `--apply` acts, workers first and the pr-sweeper last, a busy lane is skipped, any failure rolls that lane back to an Orca terminal and stops; ends with an orphan check (exit 1 on any). Exit 0 done, 1 refused or failed or orphans, 2 usage (also `--apply` on a remote host), 3 LANE DOWN / STRANDED / interrupted mid-lane (`resume.sh`), 4 a lane skipped or not moved (re-run, read the plan); `resume.sh` stands down while it runs |
-| `scripts/cutover-hold.sh start [--hours N] \| release \| status` | holds `resume.sh` (exit 4) in THIS CM_HOME while a cutover runs on ANOTHER machine (needs util-linux `flock`: Linux only, fails closed without it): a lock whose pid is a `cutover-host-hold` stand-in process; refuses an existing lock, `release` kills only its own stand-in (`references/cutover.md` § Hold the concertmaster's resume) |
-| `scripts/test/cutover-host.sh` | stub `orca` and `plugly` (argv recorded) over a fake `/proc` and the real `live-agent.sh`, `lane-handles.sh`, `lane-journal.sh`, `spawn-verify.sh`, run twice (no CLI on `PATH`, decoy CLIs on `PATH`), stubs in the real reply shapes with a key-list guard: model and effort from the live pane, ssh target rule, real footers; dry run touches nothing; host missing from the plugly list refuses; manual (codex), dead, duplicate and self rows; happy path argv in order with the handover note before each close; busy skipped; rollback on a failed banner, create, close and nudge; LANE DOWN; orphan census; idempotent and half-done reruns; held lock; `--skip-census` guard; `no-bare-orca.sh` |
-| `scripts/runtime-check.sh [--dry-run]` | tick step after an Orca runtime restart: refreshes standing lanes' ledger handles by worktree path and nudges lanes whose `/loop` wake died, via `boot-sweep.sh --since --lanes` and, after the handles are written, closes the Code Mode dialog a reboot leaves lanes on, through `codemode-recover.sh` (`references/runtime-check.md`) |
+| `scripts/test/lane-health.sh` | stubbed plugly, ssh, hostname, uptime, last, journalctl, systemctl and curl over a fake `/proc` per host: each status word, the reboot, preemption, daemon-restart and crash causes, hostEvents, auto-resume once (owner runtime, verified, never twice), the settle wait, a failed resume, a lead's child left to the lead, `--lead` and `--line`, duplicates by worktree and by session id, unknown-worker sleep and the lead-shaped unknown never slept, `sleep` and `wake`, roster.sh skipping asleep, the teardown refusal, remote and unreachable hosts, the cm-status view and the digest Fleet health section; a host with no `/proc` (stubbed `ps`, `lsof`, `sysctl`, `uname`): the same verdicts as the `/proc` scan, another user's process, a zombie, an unreadable cwd or argv, a pid that changed mid-scan, no `lsof`, etime formats, a prompt that names `--resume` or the bypass flag, resume, `sleep` and `wake` local and remote; the bypass flag only when the session had it, an unrecorded mode never auto-resumed, `wake --bypass` / `--no-bypass`, a resume on a menu not verified |
+| `scripts/runtime-check.sh [--dry-run]` | tick step after a Plugly runtime restart: refreshes standing lanes' ledger handles by worktree path and nudges lanes whose `/loop` wake died, via `boot-sweep.sh --since --lanes` and, after the handles are written, closes the Code Mode dialog a reboot leaves lanes on, through `codemode-recover.sh` (`references/runtime-check.md`) |
 | `scripts/codemode-recover.sh --terminal <h> --lane <id> --text <nudge> [--host <h>] [--dry-run]` | closes the Claude Code Code Mode opt-in dialog a host reboot leaves every resumed lane on: matches ONLY a footer line that BEGINS with "Enter to confirm" or "Esc to start without it" (a sentence that quotes the words does not match) with "Enter to confirm" beside it, "Code Mode" within 8 lines above and not past the dialog top border, nothing but borders below (never a permission prompt or other menu, never old scrollback); sends ONE Esc (the one script that sends an Escape to a Code Mode dialog), reads again, then one nudge only with the dialog gone, a Claude footer last and no menu or mid-turn marker; at most 2 Esc keys per terminal in 6 h from the last one, kept through recoveries, reserved under a lock and read back (a count that cannot be recorded means no Esc); every send goes to the handle `cm_lane_handle` returns for `--lane` (a missing or stale file is re-checked live through `lane-handles.sh --worker` first; a dead, still-stale, other-terminal or other-host file is `held`; this script never writes a lane handle); one recovery per terminal at a time (a mkdir lock); resume.lock is checked before the Esc and before the nudge; `--host` goes out as `--environment`; one line `result<TAB>detail` (`none`, `would-recover`, `recovered`, `closed`, `menu`, `held`, `unreadable`, `send-failed`) |
 | `scripts/tick-emit.sh [--classify <file>] [--status s] [--task t] [--extra <json>]` | tick step 5: fleet summary from classify JSON (stdin or file) plus the `unlinked-prs.json` count, then `mc-emit.sh --tick` (`MC_NO_FLUSH=1`) and the concertmaster `--fleet-upsert` (flushes); `CM_AGENT_ID`, `CM_WORKSPACE`; always exits 0, prints one line about its own two lines (sent, queued, dead, skipped or refused), never the token or tenant |
 | `scripts/backup-offhost.sh [--check\|--dry-run]` | nightly off-host copy of the ledger, its ring and `handovers/` after the secret scan; `--check` tests the config and the ssh BatchMode link to the peer and writes nothing; a finished run writes `$CM_HOME/cache/backup-offhost.json` (`references/recovery.md` § Off-host backup) |
@@ -1688,20 +1699,22 @@ shellcheck clean.
 | `scripts/test/digest-fuzz.sh` | gh and fleet CLI PATH stubs over the maximal fixture of `scripts/test/digest-base.sh` (every digest input): the default is a slice (every path once with a wrong value picked from the path), `CM_FUZZ_FULL=1` replaces every path by null, a number, a string and the other container, `CM_FUZZ_ONLY` keeps the mutations matching a regex, `CM_FUZZ_JOBS` sets the parallel runs; every top-level field deleted, one mutation per run, each either builds the digest or fails closed with one line (only a ledger root that is not an object may); no state written and a second run prints the same report; a newline in any printed field never starts a line; unreadable census records say CHECK INCOMPLETE; a forced half-way failure prints nothing of the report and one line naming the error; every credential shape withheld |
 | `scripts/queue.sh list [--json] \| add <issue> <lane> [--priority P0\|urgent\|normal] [--host <h>] \| grant (--discover <file> \| --live <h>=<n>,...) [--dry-run] \| mark <id> done\|dropped\|queued \| depth` | the work queue in the ledger: new work waits for a free slot, granted P0, then urgent, then oldest, under the total and per-host caps; the write commands need `cm_ledger_write` in `lib.sh` (`references/queue.md`) |
 | `scripts/queue-audit.sh` | flags granted or queued items with no PR and no worktree comment naming the issue after `CM_QUEUE_STALL_MIN` minutes (STALLED, UNVERIFIED, UNKNOWN-AGE, NO-ISSUE); exit 3 when `gh` fails |
-| `scripts/salv3.sh <worktree-name-or-path>...` | salvage a worktree's unsaved work (untracked and ignored files minus credential paths, tracked diff, commits ahead of `origin/main`) before a remote worktree is removed (through `teardown.sh`); run on the owning host, standalone so it can be streamed over ssh; non-zero exit means do not remove; the `RESULT` line also carries `followups=` and open items are saved as `followups.tsv`; `CM_SALVAGE_EXCLUDE` adds paths never copied |
-| `scripts/markers.py` | stdin: an `orca worktree list --json` reply; prints `worktree<TAB>#pr<TAB>sha` for every genuine `cm:merge-ready` marker (`references/lanes.md`, Reporting contract) |
+| `scripts/salv3.sh <worktree-name-or-path>...` | salvage a worktree's unsaved work (untracked and ignored files minus credential paths, tracked diff, commits ahead of `origin/main`) before a remote worktree is removed (through `teardown.sh`); run on the owning host, standalone so it can be streamed over ssh; non-zero exit means do not remove; the `RESULT` line also carries `followups=` and open items are saved as `followups.tsv`, and `research=none|reported|filed|skipped` (`reported` is the default: scanned, not pushed; `filed` needs `CM_RESEARCH_PUSH=1` and files research and specs into `plugly-research`, see `research-salvage.sh`; with it on, `blocked`, `failed` and `unavailable` (research files but no helper streamed in front) are FAILED results; `CM_NO_RESEARCH_SALVAGE=<reason>` skips); `CM_SALVAGE_EXCLUDE` adds paths never copied |
+| `scripts/research-salvage.sh [--apply] [--repo <url>] [--clone <dir>] <worktree>` | files a worktree's `.agents/research/*.md` to `research/` and `.agents/plans/*-spec.md` to `specs/` of the private repo `stevengonsalvez/plugly-research` (clone at `$CM_RESEARCH_CLONE`, default `$CM_HOME/plugly-research`; repo `$CM_RESEARCH_REPO`): date = last commit, else mtime; identical content is skipped, a clash gets `-2`; one `INDEX.md` row per new file; every file passes `secret-shape.sh` first (one hit blocks all, exit 3, file names only); signed commit, push to `main`, no unsigned fallback; a re-run pushes a commit a failed push left behind; no files means no clone and no push; the files are staged first and scanned and filed from that copy, a symlinked `.agents` dir is skipped, a lock held by a dead process on the same host is taken over, and the clone must be dedicated to this script. Sourced by `teardown.sh` and `salv3.sh` (a library: `research_salvage`), streamed to a remote host with `secret-shape.sh`; exit 0 ok or none, 1 failed, 2 usage, 3 blocked |
+| `scripts/markers.py` | stdin: a `plugly worktree list --json` reply; prints `worktree<TAB>#pr<TAB>sha` for every genuine `cm:merge-ready` marker (`references/lanes.md`, Reporting contract) |
 | `scripts/unlinked-prs.sh [--json\|--message\|--mark-sent <n>...]` | open PRs with no linked issue (`closingIssuesReferences` or a `Closes`/`Fixes`/`Resolves`/`Part of`/`Refs` link in the body) created at or after `unlinked_prs.since`: ONE `gh pr list --limit 100` per run (retry at `--limit 30` only on failure, backoff after 2 failures, `truncated` set then); drafts and bots skipped; state in `$CM_HOME/unlinked-prs.json`, a failed call keeps the last list marked stale (`FAILING` from the 3rd run); `--message` text for the pr-sweeper, each PR sent once; exit 0 |
-| `scripts/automations-audit.sh` | tick step: Orca automations on every host whose name matches `project.name`, a lane or `automations.names`, flagged `FORBIDDEN` (enabled, runs an agent in `automations.forbidden_agents`) or `DUPLICATE` (enabled lane-recovery timer, not listed in `automations.expected`); TSV, read-only, exit 2 when the config names nothing to match |
-| `scripts/hooks/rm-guard-hook.sh` | PreToolUse hook: denies an unguarded variable path under a recursive `rm` at once, and a raw `orca worktree rm` / `remove` typed in a Bash command, pointing at `scripts/teardown.sh` (`references/prompt-stalls.md`) |
+| `scripts/automations-audit.sh` | tick step: Plugly automations on every host whose name matches `project.name`, a lane or `automations.names`, flagged `FORBIDDEN` (enabled, runs an agent in `automations.forbidden_agents`) or `DUPLICATE` (enabled lane-recovery timer, not listed in `automations.expected`); TSV, read-only, exit 2 when the config names nothing to match |
+| `scripts/hooks/rm-guard-hook.sh` | PreToolUse hook: denies an unguarded variable path under a recursive `rm` at once, and a raw `plugly worktree rm` / `remove` typed in a Bash command, pointing at `scripts/teardown.sh` (`references/prompt-stalls.md`) |
 | `scripts/hooks/msg-guard-hook.sh` | hook (PreToolUse `SendMessage`, PostToolUse `Agent|Task`): a spawn that ran records its plain subagent name (never a lane-shaped or ledger name) in a per-session record; `SendMessage` denies by default a socket, path or URL recipient, a broadcast, and any plain name this session did not spawn, pointing at `plugly terminal send` and the `cm:` worktree comment; an agent id or a name in the session's record is allowed (`references/prompt-stalls.md`) |
 | `scripts/handoff.sh` | cross-host handoff: `share <file.md\|file.html> [--environment <sel>] [--allow <ERE>] [--no-check] [--no-secret-scan]` first lints the file (`check` plus `scan-secrets.sh`), then runs `artifacts share --json` through `cm_cli` and prints the link (exit 1 and a clear stderr line when the file is missing or not .md/.html, the CLI fails or refuses, or the reply has no link; the reply body and any token are never printed); `check <file\|-> [--target remote\|local] [--allow <ERE>]` lints a brief for `~/.concertmaster`, `$CM_HOME`, the configured `state_dir`, `/home/<user>/`, `/Users/<user>/` (exit 1 lists each hit with its line number; `--target local` skips) |
-| `scripts/spawn-verify.sh` | guards for a claude session started in a terminal: `resolve [--ssh <target>]` prints an absolute, non-stub claude path (exit 1 with the npm fix otherwise); `read (--terminal <h> [--environment <host>] [--wait <s>] \| --file <screen>)` prints `live: <family>-<n>.<m> <effort>` from the pane (the cutover's source of model and effort); `check (--terminal <h> [--environment <host>] [--wait <s>] \| --file <screen>) [--model <m>] [--effort <e>]` exits 0 only when the bottom of the pane shows the expected model (`cfg.spawn.expected_model` / `expected_effort`) on a Claude footer, else `verify: FAIL <reason>` (send no brief) |
+| `scripts/spawn-verify.sh` | guards for a claude session started in a terminal: `resolve [--ssh <target>]` prints an absolute, non-stub claude path (exit 1 with the npm fix otherwise); `read (--terminal <h> [--environment <host>] [--wait <s>] \| --file <screen>)` prints `live: <family>-<n>.<m> <effort>` from the pane; `check (--terminal <h> [--environment <host>] [--wait <s>] \| --file <screen>) [--model <m>] [--effort <e>]` exits 0 only when the bottom of the pane shows the expected model (`cfg.spawn.expected_model` / `expected_effort`) on a Claude footer, else `verify: FAIL <reason>` (send no brief) |
 | `scripts/sync-from-toolkit.sh <project-skill-dir>` | copies this engine into a project's skill directory without touching its `config.yaml` or `references/project-local.md` (README, "Update a project") |
 | `scripts/config-check.sh [--config <file>]` | the config doctor: required keys, shape of the optional blocks, no secret-looking text, no em-dash; exit 1 on any failure, 2 on bad usage; read-only; `--config config.example.yaml` checks the template itself |
 | `scripts/hooks/mc-worker-hook.sh` | Claude Code hook for workers, in-scope repos only (optional) |
 | `scripts/digest.sh [--full] [--since-hours n]` | digest text, stdout only, `- ` bullets, no Blocked on you, Needs, Open follow-ups, Decided while you were away, Stuck, Programmes, Census or Fleet section (`--full` adds them for the terminal report: Blocked on you first, the owner-only rows of § Reporting as `- <feature> | <what>` (owner-only asks by `ask_owner_why` in `scripts/ask-deny.sh`, the set `scripts/stall.sh` exempts), its heading counting an unread host, which is listed under Fleet health, never as a Blocked row; Decided while you were away from ledger `decisions[]`, the earlier of the window start and 12h ago; Programmes and Census printed as written from `$CM_HOME/programmes.md` and `$CM_HOME/census.txt` with their age, an empty one printing `none` or `not written yet`, never disappearing): Merged (merged since `digests.lastSentAt`, else 12h) from `gh pr list`, Deployed from `gh run list` and `gh run view` (config `digest.deploy_workflow` and `digest.deploy_job`, merged by tag with the ledger `deployWindows[]` rows), and in `--full` the open PR count (a failed gh prints "unknown (gh failed)", never 0), every other section from the ledger; read-only; `--full` also lists `ledger.violations` and an incomplete `ledger.violationCheck`, and `ledger.supabaseStacks` orphans or an incomplete check Every output line (group text and `--full`) that looks like a credential (`scripts/secret-shape.sh`: a token prefix or key block, a long run with dashes read as spaces, or a 40+ run mixing upper case and digits) is printed as `[withheld: looks like a credential]`, a `- ` bullet kept: lines, not fields, since digest prints text where `stall.sh --json` prints fields. Every input is sanitised once at the top of the report program (a row of the wrong type is dropped, a wrong-typed field becomes a never-matching marker, never a default that reads as a real value; an unreadable census record says CHECK INCOMPLETE), every printed line is cut to 4000 characters with control and line-separator characters made spaces, and the report is built before it prints: a ledger that is not an object prints one line and exits 1, and a shape the program cannot read at all prints one line with the first jq error and exits with jq's status, never half a digest. A wrong-typed value it can name is not a failure: it prints as `unreadable (ledger .<field> ...)` in the section that would have shown the row (at most 5 per group, then a count), the rest of the report is built, the exit is 0 and one line on stderr says the report is partial (`stall.sh` exits 3 on the same input) |
 | `scripts/intake.sh <cmd>` | the deterministic half of `intake` (rules in `scripts/intake.jq`) |
-| `scripts/test/*.sh` | `classify-standing`, `classify-violations`, `teardown-gates`, `teardown-supabase`, `teardown-codex-procs`, `census-supabase`, `resume-flow`, `intake`, `mc-emit`, `boot-sweep`, `runtime-check`, `ci-queue-alert`, `cred-check`, `backup-offhost`, `backup-stale`, `scan-secrets`, `deploy-migration-check`, `rm-guard-hook`, `digest-gh`, `orca-json-helpers`, `waiting-autocompact`, `spawn-verify`, `classify-ownership`, `ask-timeout`, `queue`, `queue-audit`, `salv3`, `salv3-followups`, `markers`, `unlinked-prs`, `tick-emit`, `config-check`, `handoff`, `no-bare-orca`, `cli-argv`, `cli-parity`, `automations-audit`, `followups`, `followups-escalate`, `lane-journal`, `asks`, `teardown-owner`, `lanes-relay`, `fleet-state`, `lessons-recon`, `pane-stalls`, `stall`, `skill-sync`, `tick-contract`, `keep-tmp`, `lane-handles`, `live-agent`, `clock-check`: hermetic tests against `scripts/test/fixtures/config.test.yaml`; run the matching one after any script change |
+| `scripts/orphan-check.sh` | tick step: finds `ORPHAN-WT` (fleet worktree with no parent chain to the configured root), `UNKNOWN-WT` (`worktree show` failed or returned `ok:false`: recheck, never re-parent), `ROOT-TERM` (live-PTY terminal in a fleet repo main checkout), and `UNREACHABLE <env>` (failed/truncated host read); exit 1 if orphans/unknown found, 2 on usage/config error, 3 on unreachable/truncated host |
+| `scripts/test/*.sh` | `classify-standing`, `classify-violations`, `teardown-gates`, `teardown-supabase`, `teardown-codex-procs`, `census-supabase`, `resume-flow`, `intake`, `mc-emit`, `boot-sweep`, `runtime-check`, `ci-queue-alert`, `cred-check`, `backup-offhost`, `backup-stale`, `scan-secrets`, `deploy-migration-check`, `rm-guard-hook`, `digest-gh`, `plugly-json-helpers`, `waiting-autocompact`, `spawn-verify`, `classify-ownership`, `ask-timeout`, `queue`, `queue-audit`, `salv3`, `salv3-followups`, `research-salvage`, `markers`, `unlinked-prs`, `tick-emit`, `config-check`, `handoff`, `no-bare-plugly`, `cli-argv`, `cli-schema`, `automations-audit`, `followups`, `followups-escalate`, `lane-journal`, `asks`, `teardown-owner`, `lanes-relay`, `fleet-state`, `lessons-recon`, `pane-stalls`, `stall`, `skill-sync`, `tick-contract`, `keep-tmp`, `lane-handles`, `live-agent`, `clock-check`, `orphan-check`: hermetic tests against `scripts/test/fixtures/config.test.yaml`; run the matching one after any script change |
 
 <!-- project-local: scripts -->
 
@@ -1711,7 +1724,7 @@ Every unresolved project item lives in `cfg.open_questions` and is mirrored
 here by the project when it copies this template. Defaults in use until the
 owner decides. Known gap in the template itself: remote git-only worktrees are
 not discovered (`discover.sh` runs `git worktree list` for git-only rows on the local host only;
-a remote host's Orca rows get their git state through Orca or ssh, see `scripts/discover.sh`).
+a remote host's Plugly rows get their git state through Plugly or ssh, see `scripts/discover.sh`).
 
 Telemetry needs two required values before anything is sent: `cfg.telemetry.base_url`
 and `cfg.telemetry.tenant_id` (or `MC_BASE_URL` and `MC_TENANT_ID`, or the same

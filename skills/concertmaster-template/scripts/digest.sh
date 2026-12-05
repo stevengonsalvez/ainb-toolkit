@@ -704,7 +704,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
         else section("Forbidden agents on \($project) work"; $lines) end ),
     ( def clean: tostring | gsub("[[:cntrl:]]+"; " ");
       (.supabaseStacks // {}) as $sb
-      | ([ ($sb.orphans // [])[] | "\(.host // "?" | clean) \(.projectId // "?" | clean): \(.containers // "?" | clean) containers, no live Orca worktree names it" ]
+      | ([ ($sb.orphans // [])[] | "\(.host // "?" | clean) \(.projectId // "?" | clean): \(.containers // "?" | clean) containers, no live Plugly worktree names it" ]
          + (if ($sb | length) == 0 then ["CHECK NOT RUN: the ledger has no supabaseStacks (tick step 3 writes it), not proof of none"] else [] end)
          + (if $sb.complete == false then ["CHECK INCOMPLETE, not proof of none: \(($sb.gaps // []) | join("; ") | clean | .[0:600])"] else [] end)
          + (if ($sb.checkedAt | ts) != null then ["census \($sb.checkedAt | ago) old"] else [] end)) as $lines

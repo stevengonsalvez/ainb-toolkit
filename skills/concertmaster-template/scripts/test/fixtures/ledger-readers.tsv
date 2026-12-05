@@ -21,7 +21,6 @@ classify.jq	scan	standing,state	the classifier: standing from the ledger only (`
 classify.sh	none		passes the ledger to classify.jq (--slurpfile ledger) and reads no ledger field itself: every ledger read is in classify.jq, scanned on its own row
 clock-check.sh	scan	state,worker	deployWindows worker counted by worker_rows (a worker that is not text or a number makes the report unknown), state of a window compared with the exact finished set
 config-check.sh	scan	project	reads the config project, not a ledger worker field
-cutover-host.sh	scan	standing,state	standing via cm_standing_any, state via cm_state_unknown (an unknown row is skipped with a reason)
 digest.sh	seam	state,issue,worker	every field: scripts/test/fixtures/digest-fields.tsv
 discover.sh	scan	state	display of the worktree comment state
 fleet-state.sh	scan	state,freeze	ledger freeze read as exactly {state: on|off} or absent, anything else publishes freeze=on (fzbad)

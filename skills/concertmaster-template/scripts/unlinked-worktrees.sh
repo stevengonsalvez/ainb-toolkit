@@ -11,7 +11,7 @@
 # issue is linked. A linked PR alone is NOT an issue link: the row is listed with its PR number (link the issue it closes).
 #
 # Exempt, and only these (stated in references/lanes.md Lead charter, Ticket link):
-#   the concertmaster's own worktree (worktrees.self_name, and, when worktrees.orca_repo is set, only one under a /<orca_repo>/
+#   the concertmaster's own worktree (worktrees.self_name, and, when worktrees.plugly_repo is set, only one under a /<plugly_repo>/
 #   directory: a same-named worktree of another repo is an ordinary worktree here); a standing lane's own worktree on POSITIVE evidence (a configured lane
 #   or an ownership lead by name, or a ledger worker with standing:true at that path ON THAT HOST: a worker with no recorded host counts as local, and the same path on another host is an ordinary worktree); a main checkout; an archived worktree; a
 #   worktree with a path segment equal to a worktrees.never_touch name; and any path outside worktrees.path_match. A NAME SHAPE
@@ -103,7 +103,7 @@ read_host() { # <n> <host>
   fi
   # shellcheck disable=SC2016  # the jq program is single-quoted on purpose
   jq -c --arg host "$host" --arg re "$CM_PATH_MATCH" --arg self "$(cm_lower "$CM_SELF_WORKTREE")" \
-        --arg orca "$(cm_lower "${CM_ORCA_REPO:-$(cm_cfg .worktrees.orca_repo)}")" \
+        --arg prepo "$(cm_lower "$(cm_plugly_repo)")" \
         --slurpfile neverf "$TMP/never.json" --slurpfile lanesf "$TMP/lanes.json" --slurpfile standf "$TMP/stand.json" '
     ($neverf[0]) as $never | ($lanesf[0]) as $lanes | ($standf[0]) as $stand |
     def linked: (((.linkedIssue | type) == "number") and .linkedIssue > 0)
@@ -114,7 +114,7 @@ read_host() { # <n> <host>
     def exempt_reason:
       if (.isMainWorktree // false) then "main checkout"
       elif (.isArchived // false) then "archived"
-      elif any(names[]; . == $self) and ($orca == "" or ((.path | sub("/+$"; "") | split("/"))[:-1] | map(ascii_downcase) | index($orca)) != null) then "concertmaster worktree"
+      elif any(names[]; . == $self) and ($prepo == "" or ((.path | sub("/+$"; "") | split("/"))[:-1] | map(ascii_downcase) | index($prepo)) != null) then "concertmaster worktree"
       elif any(names[]; . as $n | any($lanes[]; . == $n)) then "standing lane (configured)"
       elif (($host | ascii_downcase) + "|" + (.path | sub("/+$"; ""))) as $p | any($stand[]; . == $p) then "standing lane (ledger)"
       elif (.path | ascii_downcase | split("/")) as $segs | any($never[]; . as $n | any($segs[]; . == $n)) then "never_touch"

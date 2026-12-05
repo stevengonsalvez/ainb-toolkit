@@ -2,7 +2,7 @@
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2016  # check bodies are single-quoted on purpose: they are eval-ed later
 # lane-health.sh (test): behaviour tests for scripts/lane-health.sh, scripts/cm-status.sh, the asleep state in
-# roster.sh, and the lead refusal in teardown.sh. Stubbed orca and plugly CLIs (one script, the runtime is its name),
+# roster.sh, and the lead refusal in teardown.sh. Stubbed plugly CLI,
 # stubbed ssh, hostname, uptime, last, journalctl, systemctl and curl, a fake /proc per host (CM_PROC_ROOT and
 # CM_HEALTH_REMOTE_PROC_ROOT, CM_TEST=1), fake transcripts and a temp CM_HOME. Synthetic names only: lead-a, task-1,
 # host-b. Covers: each status word, the reboot and preemption causes and hostEvents, a daemon restart, auto-resume once
@@ -15,7 +15,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPTS="$(cd "$HERE/.." && pwd)"
 unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_PATH_MATCH CM_SELF_WORKTREE \
-      CM_SSH_TARGET CM_LEDGER CM_IGNORE_UNTRACKED CM_CLI_KIND ORCA_CLI_COMMAND PLUGLY_CLI_COMMAND CM_HEALTH_SEND CM_PROJECT_ID
+      CM_SSH_TARGET CM_LEDGER CM_IGNORE_UNTRACKED PLUGLY_CLI_COMMAND CM_HEALTH_SEND CM_PROJECT_ID
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-lane-health.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
@@ -39,7 +39,7 @@ schema: concertmaster.config/v1
 project: { name: Acme, owner: { name: Owner, id: owner } }
 github: { org: AcmeOrg, main_repo: acme-app }
 schedule: { timezone: UTC, timezone_label: UTC }
-worktrees: { path_match: "/acme/", self_name: concertmaster, orca_repo: acme-app, never_touch: [other-thing] }
+worktrees: { path_match: "/acme/", self_name: concertmaster, plugly_repo: acme-app, never_touch: [other-thing] }
 lanes:
   - { name: pr-sweeper, standing: true }
 messaging: { owner_digest: { adapter: none, to: self, send: "true" } }
@@ -47,7 +47,7 @@ health:
   settle_minutes: 5
   stuck_minutes: 30
   cloud: gce
-  daemon_units: [orca-serve.service]
+  daemon_units: [plugly-serve.service]
   host_aliases:
     host-f: [vm-0-12]
     host-b: [ip-b-1]
@@ -62,7 +62,7 @@ export CM_CONFIG="$ROOT/config.yaml"
 cat > "$ROOT/fake.sh" <<'EOF'
 mkproc() {
   local root="$1" pid="$2" ppid="$3" cwd="$4" env="$5" tty="${FAKE_TTY:-34816}"; shift 5
-  case "${1##*/}" in orca-serve|node) tty=0 ;; esac
+  case "${1##*/}" in plugly-serve|node) tty=0 ;; esac
   mkdir -p "$root/$pid"
   printf '%s (%s) S %s %s %s %s -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 0 1000 1\n' "$pid" "${1##*/}" "$ppid" "$pid" "$pid" "$tty" > "$root/$pid/stat"
   printf '%s\n' "${1##*/}" > "$root/$pid/comm"
@@ -83,7 +83,7 @@ NOW="$(date +%s)"
 export CM_NOW="$NOW"
 setboot() { printf 'cpu 1 2 3\nbtime %s\n' "$2" > "$1/stat"; }   # <proc root> <epoch>
 runtimes() { # the two daemons every fake agent hangs off
-  mkproc "$1" 1000 1 / "" /opt/orca/orca-serve --port 1
+  mkproc "$1" 1000 1 / "" /opt/plugly/plugly-serve --port 1
   mkproc "$1" 2000 1 / "" node /opt/plugly/daemon.js
 }
 reset_world() {
@@ -96,8 +96,8 @@ reset_world() {
   printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}]}}\n' > "$STUB/hosts.json"
 }
 
-# ---- stub CLI, one script for orca and plugly ---------------------------------------------------------
-cat > "$BIN/orca" <<'EOF'
+# ---- stub CLI for plugly -------------------------------------------------------------------------
+cat > "$BIN/plugly" <<'EOF'
 #!/usr/bin/env bash
 set -uo pipefail
 . "$STUB/../fake.sh"
@@ -128,7 +128,7 @@ case "$1 $2" in
     ppid=1000; [ "$kind" = plugly ] && ppid=2000
     if [ ! -f "$STUB/resume-dies" ]; then
       # shellcheck disable=SC2086
-      hv=ORCA_TERMINAL_HANDLE; [ "$kind" = plugly ] && hv=PLUGLY_TERMINAL_HANDLE
+      hv=PLUGLY_TERMINAL_HANDLE
       mkproc "$root" $((9000 + n)) "$ppid" "$path" "$hv=$h" $cmd
       transcript "$path" "$sid" "$(date +%s)"
       if [ -f "$STUB/resume-menu" ]; then printf 'Do you trust the files in this folder?\n  1. Yes, proceed\n  2. No, exit\nEnter to confirm · Esc to cancel\n' > "$STUB/pane-$h.txt"
@@ -154,7 +154,7 @@ case "$1 $2" in
   *) echo '{"ok":false,"error":{"message":"stub: unhandled"}}'; exit 1 ;;
 esac
 EOF
-chmod +x "$BIN/orca"; cp "$BIN/orca" "$BIN/plugly"
+chmod +x "$BIN/plugly"
 cat > "$BIN/ssh" <<'EOF'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do case "$1" in -o) shift 2 ;; --) shift; break ;; *) break ;; esac; done
@@ -177,7 +177,7 @@ printf '#!/usr/bin/env bash\ncase "$*" in *preempted*) cat "$STUB/preempted-${FA
 printf '#!/usr/bin/env bash\ncase "$*" in *ActiveEnterTimestamp*) cat "$STUB/daemon-${FAKE_HOST:-local}" 2>/dev/null ;; esac\nexit 0\n' > "$BIN/systemctl"
 printf '#!/usr/bin/env bash\necho "kill $1" >> "$STUB/calls.log"\nr="$P"; [ -z "${FAKE_HOST:-}" ] || r="$PR"\nmv "$r/$1" "$DEAD/k.$1.$RANDOM" 2>/dev/null\n' > "$BIN/fakekill"
 chmod +x "$BIN"/*
-export PATH="$BIN:$PATH" ORCA_CLI_COMMAND="$BIN/orca" PLUGLY_CLI_COMMAND="$BIN/plugly"
+export PATH="$BIN:$PATH" PLUGLY_CLI_COMMAND="$BIN/plugly"
 export CM_PROC_ROOT="$P" CM_HEALTH_REMOTE_PROC_ROOT="$PR" CM_HEALTH_KILL_CMD="$BIN/fakekill" CM_HEALTH_AGENT_BIN=/opt/claude/bin/claude
 export CM_HEALTH_VERIFY_S=4 CM_HEALTH_POLL_S=1 CM_HEALTH_SEND='printf "%s|%s\n" {to} {text} >> "$STUB/sent.log"'
 LH="$SCRIPTS/lane-health.sh"
@@ -203,9 +203,9 @@ reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}'),
          \"w-task-1\":$(row "$T1" '{"parent":"w-lead-a"}'),
          \"w-task-2\":$(row "$T2" '{"parent":"w-lead-a"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf 'working\n  esc to interrupt\n' > "$STUB/pane-term_a.txt"
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" claude; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
-mkproc "$P" 103 1000 "$T2" "ORCA_TERMINAL_HANDLE=term_2" claude; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_2.txt"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf 'working\n  esc to interrupt\n' > "$STUB/pane-term_a.txt"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
+mkproc "$P" 103 1000 "$T2" "PLUGLY_TERMINAL_HANDLE=term_2" claude; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_2.txt"
 transcript "$LEAD_A" "$SID_A" "$NOW"; transcript "$T1" "$SID_1" $((NOW - 3600)); transcript "$T2" bbbbbbbb-0000-4000-8000-000000000002 $((NOW - 3600))
 echo 3 > "$STUB/slow"
 OUT="$(CM_HEALTH_PROBE_S=1 lhj --all --no-write)"
@@ -236,8 +236,8 @@ ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}'),
          \"w-retired-1\":$(row "$W/retired-1" '{"host":"host-g","state":"retired"}'),
          \"w-wt-A\":$(row "$W/wt-A" '{"host":"host-m","lastComment":"cm:done shipped"}'),
          \"w-retired-2\":$(row "$W/retired-2" '{"state":"retired"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf 'working\n  esc to interrupt\n' > "$STUB/pane-term_a.txt"; transcript "$LEAD_A" "$SID_A" "$NOW"
-mkproc "$P" 106 1000 "$W/retired-2" "ORCA_TERMINAL_HANDLE=term_x" claude; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_x.txt"; transcript "$W/retired-2" "$SID_1" $((NOW - 3600))
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf 'working\n  esc to interrupt\n' > "$STUB/pane-term_a.txt"; transcript "$LEAD_A" "$SID_A" "$NOW"
+mkproc "$P" 106 1000 "$W/retired-2" "PLUGLY_TERMINAL_HANDLE=term_x" claude; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_x.txt"; transcript "$W/retired-2" "$SID_1" $((NOW - 3600))
 echo "ssh: Could not resolve hostname host-m: Name or service not known" > "$STUB/ssh-down-host-m"
 echo "Host key verification failed." > "$STUB/ssh-down-host-g"
 OUT="$(lhj --all --no-write)"
@@ -270,11 +270,11 @@ check "(d) cm-status --from: a done worker on a host that did not answer, in an 
   '[ "$VRC" = 0 ] && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (0): all clear" && ! printf "%s\n" "$V" | grep -q deploy-2026' "$V"
 rm -f "$STUB/ssh-down-host-m" "$STUB/ssh-down-host-g"
 
-# (b) host identity: the name a host answers as is not always its Orca name
+# (b) host identity: the name a host answers as is not always its Plugly name
 reset_world
 ledger "{\"w-f\":$(row "$T1" '{"host":"host-f"}'),\"w-d\":$(row "$T3" '{"host":"host-d"}')}"
 echo vm-0-12 > "$STUB/answers-host-f"; echo ip-d-1 > "$STUB/answers-host-d"
-mkproc "$PR" 301 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_r" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"; printf '  esc to interrupt\n' > "$STUB/pane-term_r.txt"
+mkproc "$PR" 301 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_r" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"; printf '  esc to interrupt\n' > "$STUB/pane-term_r.txt"
 OUT="$(lhj --all --no-write)"
 INFO="$(jq -c '[.hosts[] | [.host, .ok, .error]], [.sessions[] | [.name, .word, .meaning]]' <<<"$OUT")"
 check "(b) a host that answers as a health.host_aliases name is the host asked about (host-f answers vm-0-12)" \
@@ -288,7 +288,7 @@ check "(b) cm-status: only the wrong machine is a row, once" \
 reset_world
 ledger "{\"w-e\":$(row "$T2" '{"host":"host-e"}')}"
 echo alpha-laptop-5 > "$STUB/answers-host-e"
-mkproc "$PR" 302 1000 "$T2" "ORCA_TERMINAL_HANDLE=term_s" claude --resume "$SID_1"; transcript "$T2" "$SID_1" "$NOW"; printf '  esc to interrupt\n' > "$STUB/pane-term_s.txt"
+mkproc "$PR" 302 1000 "$T2" "PLUGLY_TERMINAL_HANDLE=term_s" claude --resume "$SID_1"; transcript "$T2" "$SID_1" "$NOW"; printf '  esc to interrupt\n' > "$STUB/pane-term_s.txt"
 OUT="$(lhj --all --no-write)"
 check "(b) hosts.per_host.<h>.hostname is expected when the ledger holds none, case ignored (host-e answers alpha-laptop-5)" \
   '[ "$(word "$OUT" w-e)" = running ]' "$(jq -c '[.hosts[] | [.host, .ok, .error]]' <<<"$OUT")"
@@ -304,7 +304,7 @@ git -C "$ROOT/acme/main-r" worktree add -q -b done-r "$W/done-r" main 2>/dev/nul
 ( cd "$W/done-r" && echo two > b.txt && git add b.txt && git commit -q -m work )
 ( cd "$ROOT/acme/main-r" && git merge -q --no-ff -m merge done-r && git push -q origin main 2>/dev/null && git fetch -q origin )
 git -C "$ROOT/acme/main-r" remote set-head origin main >/dev/null 2>&1
-mkproc "$PR" 401 1000 "$W/done-r" "ORCA_TERMINAL_HANDLE=term_dr" claude --resume "$SID_1"
+mkproc "$PR" 401 1000 "$W/done-r" "PLUGLY_TERMINAL_HANDLE=term_dr" claude --resume "$SID_1"
 transcript "$W/done-r" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_dr.txt"
 wlrow "$W/done-r" 'cm:done shipped' > "$STUB/wl-host-b.json"
 printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"name":"host-b"}]}}\n' > "$STUB/hosts.json"
@@ -322,7 +322,7 @@ printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}]}}\
 reset_world
 mkdir -p "$W/retired-h"
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}'),\"w-retired-h\":$(row "$W/retired-h" '{"state":"retired"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf 'working\n  esc to interrupt\n' > "$STUB/pane-term_a.txt"; transcript "$LEAD_A" "$SID_A" "$NOW"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf 'working\n  esc to interrupt\n' > "$STUB/pane-term_a.txt"; transcript "$LEAD_A" "$SID_A" "$NOW"
 FAKE_TTY=0 mkproc "$P" 107 1000 "$W/retired-h" "" claude -p hi
 OUT="$(lhj --all --no-write)"
 V="$("$SCRIPTS/cm-status.sh" 2>&1)"; VRC=$?
@@ -369,7 +369,7 @@ check "300 itself is allowed, silently" '! grep -q "above 300" "$ROOT/lh.err"' "
 # no timeout(1): cm_timeout falls back to a perl alarm, which exits 142, not 124
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; transcript "$LEAD_A" "$SID_A" "$NOW"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; transcript "$LEAD_A" "$SID_A" "$NOW"
 touch "$STUB/fake-142"
 OUT="$(lhj --all --no-write)"
 check "a probe that ends with the perl alarm's 142 is a timeout, not 'other'" \
@@ -378,18 +378,18 @@ rm -f "$STUB/fake-142"
 
 # review round, action bounds: the worst case of an action is built from the bound of the probes it makes, and a lead-shaped row is never skipped
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running","healthySince":"2026-11-11T00:00:00Z"},"live":{"sessionId":"'"$SID_A"'","runtime":"orca","bypass":false}}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running","healthySince":"2026-11-11T00:00:00Z"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":false}}')}"
 transcript "$LEAD_A" "$SID_A" $((NOW - 1200))
 OUT="$(CM_HEALTH_ACTION_PROBE_S=100 CM_HEALTH_RUN_BUDGET_S=300 lhj --all --act)"
 check "a resume is DEFERRED when its probes (2 x the action probe bound) put the worst case past the run budget; the message gives the exact figure" \
   '[ "$(creates)" = 0 ] && jq -r ".actions[0].detail" <<<"$OUT" | grep -q "its worst case 365s would pass the 300s run budget"' "$(jq -c '.actions' <<<"$OUT")"
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running","healthySince":"2026-11-11T00:00:00Z"},"live":{"sessionId":"'"$SID_A"'","runtime":"orca","bypass":false}}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running","healthySince":"2026-11-11T00:00:00Z"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":false}}')}"
 transcript "$LEAD_A" "$SID_A" $((NOW - 1200))
 OUT="$(CM_HEALTH_ACTION_PROBE_S=10 CM_HEALTH_RUN_BUDGET_S=300 lhj --all --act)"
 check "the same resume with a small action probe bound fits the budget and starts" '[ "$(creates)" = 1 ]' "$(jq -c '.actions' <<<"$OUT")"
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running","healthySince":"2026-11-11T00:00:00Z"},"live":{"sessionId":"'"$SID_A"'","runtime":"orca","bypass":false}}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running","healthySince":"2026-11-11T00:00:00Z"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":false}}')}"
 transcript "$LEAD_A" "$SID_A" $((NOW - 1200))
 echo 3 > "$STUB/slow"
 OUT="$(CM_HEALTH_ACTION_PROBE_S=1 lhj --all --act)"
@@ -417,17 +417,17 @@ ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}'),
          \"w-task-2\":$(row "$T2" '{"parent":"w-lead-a"}'),
          \"w-task-3\":$(row "$T3" '{"parent":"w-lead-a"}'),
          \"w-task-4\":$(row "$T4" '{"parent":"w-lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions --resume "$SID_A" --model claude-x-1-0 --effort high
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions --resume "$SID_A" --model claude-x-1-0 --effort high
 transcript "$LEAD_A" "$SID_A" "$NOW"
 printf 'working\n  esc to interrupt\n' > "$STUB/pane-term_a.txt"
 mkproc "$P" 102 2000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --model claude-x-1-0
 transcript "$T1" "$SID_1" $((NOW - 3600))
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
-mkproc "$P" 103 1000 "$T2" "ORCA_TERMINAL_HANDLE=term_2" claude
+mkproc "$P" 103 1000 "$T2" "PLUGLY_TERMINAL_HANDLE=term_2" claude
 printf 'Which option?\n  1. yes\n  2. no\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel\n' > "$STUB/pane-term_2.txt"
-mkproc "$P" 104 1000 "$T3" "ORCA_TERMINAL_HANDLE=term_3" claude
+mkproc "$P" 104 1000 "$T3" "PLUGLY_TERMINAL_HANDLE=term_3" claude
 printf 'You have hit your usage limit. Resets at 5pm\n  1. Stop and wait for limit to reset\n  2. Switch to usage credits\nEnter to confirm\n' > "$STUB/pane-term_3.txt"
-mkdir -p "$W/stray-1"; mkproc "$P" 105 1000 "$W/stray-1" "ORCA_TERMINAL_HANDLE=term_s" claude
+mkdir -p "$W/stray-1"; mkproc "$P" 105 1000 "$W/stray-1" "PLUGLY_TERMINAL_HANDLE=term_s" claude
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_s.txt"
 printf '{"ok":true,"result":{"worktrees":[{"path":"%s","comment":"cm:running route-guard PR #10\\ncm:child task-1"}]}}\n' "$LEAD_A" > "$STUB/wl-local.json"
 OUT="$(lhj --all)"
@@ -435,8 +435,8 @@ OUT="$(lhj --all)"
 RC=$?
 check "running: a busy pane" '[ "$(word "$OUT" w-lead-a)" = running ]' "$OUT"
 check "the last task line is the first line of the worktree comment" '[ "$(jq -r ".sessions[] | select(.key == \"w-lead-a\") | .task" <<<"$OUT")" = "cm:running route-guard PR #10" ]'
-check "live facts: pid, session id from --resume, orca from the parent chain, model, effort, handle" \
-  '[ "$(jq -c ".sessions[] | select(.key == \"w-lead-a\") | .live | [.pid, .sessionId, .sessionSource, .runtime, .model, .effort, .handle]" <<<"$OUT")" = "[101,\"$SID_A\",\"cmdline\",\"orca\",\"claude-x-1-0\",\"high\",\"term_a\"]" ]' "$OUT"
+check "live facts: pid, session id from --resume, plugly from the parent chain, model, effort, handle" \
+  '[ "$(jq -c ".sessions[] | select(.key == \"w-lead-a\") | .live | [.pid, .sessionId, .sessionSource, .runtime, .model, .effort, .handle]" <<<"$OUT")" = "[101,\"$SID_A\",\"cmdline\",\"plugly\",\"claude-x-1-0\",\"high\",\"term_a\"]" ]' "$OUT"
 check "idle: a quiet pane and an hour-old transcript; session id from the single transcript; plugly runtime" \
   '[ "$(word "$OUT" w-task-1)" = idle ] && [ "$(jq -c ".sessions[] | select(.key == \"w-task-1\") | .live | [.sessionId, .sessionSource, .runtime]" <<<"$OUT")" = "[\"$SID_1\",\"transcript\",\"plugly\"]" ]' "$OUT"
 check "waiting on you: a question menu" '[ "$(word "$OUT" w-task-2)" = "waiting on you" ] && meaning "$OUT" w-task-2 | grep -q "question menu"'
@@ -452,7 +452,7 @@ check "the menu is stuck once it has waited 30 min" 'jq ".workers[\"w-task-2\"].
 
 echo "--- stopped, the cause, hostEvents"
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running","healthySince":"2026-11-01T00:00:00Z"},"live":{"sessionId":"'"$SID_A"'","runtime":"orca","model":"claude-x-1-0","effort":"high"}}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running","healthySince":"2026-11-01T00:00:00Z"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","model":"claude-x-1-0","effort":"high"}}')}"
 jq --arg b "$(isoz $((NOW - 86400 * 2)))" '.hosts.local = {bootAt: $b}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && cp "$ROOT/l.json" "$CM_HOME/ledger.json"
 transcript "$LEAD_A" "$SID_A" $((NOW - 1200))
 setboot "$P" $((NOW - 900))
@@ -509,7 +509,7 @@ check "the same event never alerts twice" '[ "$(grep -c "lead lead-a on local is
 export CM_NOW="$NOW"
 # a resume that does not come up: one try, failed, alerted
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"idle"},"live":{"sessionId":"'"$SID_A"'","runtime":"orca","bypass":false}}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"idle"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":false}}')}"
 transcript "$LEAD_A" "$SID_A" $((NOW - 1200)); touch "$STUB/resume-dies"
 OUT="$(lhj --all --act)"
 check "a resume that never shows a process: failed, counted, alerted" \
@@ -525,7 +525,7 @@ check "two transcripts and no recorded id: not resumed, said plainly" '[ "$(crea
 # a child of a live lead is the lead's to resume
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}'),\"w-task-1\":$(row "$T1" '{"parent":"w-lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","bypass":false}}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf '  esc to interrupt\n' > "$STUB/pane-term_a.txt"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf '  esc to interrupt\n' > "$STUB/pane-term_a.txt"
 transcript "$T1" "$SID_1" $((NOW - 1200))
 OUT="$(lhj --all --act)"
 check "--all leaves a lead's child to the lead" '[ "$(creates)" = 0 ] && meaning "$OUT" w-task-1 | grep -q "its lead w-lead-a resumes it"' "$OUT"
@@ -538,16 +538,16 @@ check "--line prints one cm:health line for the lead comment" 'printf "%s" "$LIN
 echo "--- duplicates"
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
-mkproc "$P" 106 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_b" claude --resume "$SID_A"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
+mkproc "$P" 106 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_b" claude --resume "$SID_A"
 OUT="$(lhj --all --act)"
 check "two processes on one worktree: waiting on you, nothing touched" \
   '[ "$(word "$OUT" w-lead-a)" = "waiting on you" ] && meaning "$OUT" w-lead-a | grep -q "two copies" && ! grep -qE "kill|terminal (create|close|send)" "$STUB/calls.log"' "$OUT"
 check "a duplicate alert, once" '[ "$(grep -c "two copies of lead-a" "$STUB/sent.log")" = 1 ] && "$LH" --all --act >/dev/null 2>&1; [ "$(grep -c "two copies of lead-a" "$STUB/sent.log")" = 1 ]'
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}'),\"w-task-1\":$(row "$T1" '{}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
-mkproc "$P" 107 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_c" claude --resume "$SID_A"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
+mkproc "$P" 107 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_c" claude --resume "$SID_A"
 OUT="$(lhj --all)"
 check "one session id in two worktrees: a duplicate too" '[ "$(word "$OUT" w-lead-a)" = "waiting on you" ] && meaning "$OUT" w-task-1 | grep -q "two copies of session aaaaaaaa"' "$OUT"
 
@@ -563,11 +563,11 @@ git -C "$ROOT/acme/main-co" worktree add -q -b done-9 "$W/done-9" main 2>/dev/nu
 git -C "$ROOT/acme/main-co" remote set-head origin main >/dev/null 2>&1
 git -C "$ROOT/acme/main-co" worktree add -q -b fresh-7 "$W/fresh-7" main 2>/dev/null
 git -C "$ROOT/acme/main-co" worktree add -q -b epic-big "$W/epic-big" done-9 2>/dev/null
-mkproc "$P" 201 1000 "$W/done-9" "ORCA_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
+mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
 transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"
-mkproc "$P" 202 1000 "$W/fresh-7" "ORCA_TERMINAL_HANDLE=term_f" claude
+mkproc "$P" 202 1000 "$W/fresh-7" "PLUGLY_TERMINAL_HANDLE=term_f" claude
 transcript "$W/fresh-7" bbbbbbbb-0000-4000-8000-000000000002 $((NOW - 7200))
-mkproc "$P" 203 1000 "$W/epic-big" "ORCA_TERMINAL_HANDLE=term_e" claude
+mkproc "$P" 203 1000 "$W/epic-big" "PLUGLY_TERMINAL_HANDLE=term_e" claude
 transcript "$W/epic-big" cccccccc-0000-4000-8000-000000000003 $((NOW - 7200))
 mkdir -p "$W/other-thing"; mkproc "$P" 204 1000 "$W/other-thing" "" claude
 wlrow() { jq -n --arg p "$1" --arg c "$2" '{ok: true, result: {worktrees: [{path: $p, comment: $c}]}}'; }   # $2 holds a literal \n
@@ -586,10 +586,18 @@ check "the slept worker's comment is marked cm:asleep with its adopted id, the r
   '[ "$(cat "$STUB/set-comment-local.txt")" = "$(printf "cm:asleep %s put to sleep by lane-health; wake with scripts/lane-health.sh wake w-done-9 --apply\n%s" "$(isoz "$NOW")" "cm:done shipped\\nnotes")" ]' "$(cat "$STUB/set-comment-local.txt" 2>/dev/null)"
 reset_world
 ledger '{}'
-mkproc "$P" 201 1000 "$W/done-9" "ORCA_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
+mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
 transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"
 OUT="$(lhj --all --act)"
 check "a comment that cannot be marked cm:asleep: the worker is not slept (fail closed)" '! grep -q "^kill" "$STUB/calls.log" && meaning "$OUT" done-9 | grep -q "could not be marked"' "$OUT"
+# conflicting handles (PLUGLY and a different legacy ORCA one) leave no pane to read: not slept, though merged and clean
+reset_world
+ledger '{}'
+mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"; printf 'ORCA_TERMINAL_HANDLE=term_zz\0' >> "$P/201/environ"
+transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"
+OUT="$(lhj --all --act)"
+check "conflicting PLUGLY/ORCA handles: the pane is unverified, the worker is not slept and nothing is killed" \
+  '! grep -q "^kill" "$STUB/calls.log" && meaning "$OUT" done-9 | grep -q "pane could not be verified"' "$OUT"
 
 echo "--- sleep and wake a lead, the resume path and teardown"
 reset_world
@@ -639,7 +647,7 @@ LEAD_A="$W/lead-a"
 echo "--- remote hosts"
 reset_world
 ledger "{\"w-b\":$(row "$T1" '{"host":"host-b"}'),\"w-c\":$(row "$T2" '{"host":"host-c"}')}"
-mkproc "$PR" 301 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_r" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"
+mkproc "$PR" 301 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_r" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"
 printf '  esc to interrupt\n' > "$STUB/pane-term_r.txt"
 touch "$STUB/ssh-down-host-c"
 OUT="$(lhj --all)"
@@ -647,7 +655,7 @@ check "a remote host is read over ssh; its pane through --environment" \
   '[ "$(word "$OUT" w-b)" = running ] && grep -q "^ssh host-b" "$STUB/calls.log" && grep -q "terminal read host=host-b handle=term_r" "$STUB/calls.log"' "$OUT"
 check "an unreachable host: unknown, host down" '[ "$(word "$OUT" w-c)" = unknown ] && meaning "$OUT" w-c | grep -q "did not answer"'
 reset_world
-ledger "{\"w-c\":$(row "$T2" '{"host":"host-c","standing":true,"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","runtime":"orca","bypass":false}}')}"
+ledger "{\"w-c\":$(row "$T2" '{"host":"host-c","standing":true,"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","runtime":"plugly","bypass":false}}')}"
 transcript "$T2" "$SID_1" $((NOW - 1800)); touch "$STUB/ssh-down-host-c"
 OUT="$(lhj --all --act)"
 check "--act with the host down: never resumed anywhere, and the last verdict is kept" \
@@ -655,14 +663,14 @@ check "--act with the host down: never resumed anywhere, and the last verdict is
 mv "$STUB/ssh-down-host-c" "$DEAD/up.$RANDOM"
 OUT="$(lhj --all --act)"
 check "the host is back: the session that ran fine before is resumed there, over --environment" \
-  '[ "$(creates)" = 1 ] && grep -q "^orca terminal create host=host-c" "$STUB/calls.log" && [ "$(word "$OUT" w-c)" = running ]' "$OUT"
+  '[ "$(creates)" = 1 ] && grep -q "^plugly terminal create host=host-c" "$STUB/calls.log" && [ "$(word "$OUT" w-c)" = running ]' "$OUT"
 
 echo "--- review cases: what must never be slept, resumed or run"
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; transcript "$LEAD_A" "$SID_A" "$NOW"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; transcript "$LEAD_A" "$SID_A" "$NOW"
 printf '  esc to interrupt\n' > "$STUB/pane-term_a.txt"
-mkproc "$P" 401 1000 "$W/done-9" "ORCA_TERMINAL_HANDLE=term_x" codex
+mkproc "$P" 401 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_x" codex
 mkproc "$P" 402 1000 "$W/epic-big" "" claude --resume "$SID_A"
 OUT="$(lhj --all --act)"
 check "an unknown agent with no transcript (codex) is never slept, even merged and clean" \
@@ -684,7 +692,7 @@ OUT="$(lhj --all --act)"
 check "a worker whose comment says cm:done is not stopped and not resumed" '[ "$(creates)" = 0 ] && [ -z "$(word "$OUT" w-task-1)" ]' "$OUT"
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
 transcript "$LEAD_A" "$SID_A" $((NOW - 3600)); transcript "$LEAD_A" "$SID_1" $((NOW - 60))
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
 OUT="$(lhj --all)"
@@ -692,8 +700,8 @@ check "after /clear the newer transcript is the session the process is on" \
   '[ "$(jq -r ".sessions[0].live | [.sessionId, .sessionSource] | @tsv" <<<"$OUT")" = "$(printf "%s\tnewest-transcript" "$SID_1")" ]' "$OUT"
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
-mkproc "$P" 106 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_b" claude --resume "$SID_A"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
+mkproc "$P" 106 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_b" claude --resume "$SID_A"
 printf '  esc to interrupt\n' > "$STUB/pane-term_a.txt"
 export CM_HEALTH_SEND='printf "%s\n" {text} >> "$STUB/sent.log"'
 jq '.workers["w-lead-a"].path = "'"$W"'/lead-a;$(touch '"$STUB"'/pwned)"' "$CM_HOME/ledger.json" > "$ROOT/l.json" && cp "$ROOT/l.json" "$CM_HOME/ledger.json"
@@ -706,7 +714,7 @@ export CM_HEALTH_SEND='printf "%s|%s\n" {to} {text} >> "$STUB/sent.log"'
 # a lead on a host with no ledger reads its children from its own comment: a slept child stays asleep
 reset_world
 printf '{"ok":true,"result":{"worktrees":[{"path":"%s","comment":"cm:running\\ncm:child task-1"},{"path":"%s","comment":"cm:running work"}]}}\n' "$LEAD_A" "$T1" > "$STUB/wl-local.json"
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"
 printf '  esc to interrupt\n' > "$STUB/pane-term_1.txt"
 OUT="$(CM_LEDGER="$ROOT/no-ledger.json" "$LH" --lead lead-a --json 2>&1)"
 check "--lead with no ledger: children come from its cm:child lines" '[ "$(word "$OUT" task-1@local)" = running ]' "$OUT"
@@ -717,7 +725,7 @@ check "--lead with no ledger: a child whose comment says cm:asleep is asleep, ne
 # a retired record on the same path as a live lead never takes its process (and so never gets it slept)
 reset_world
 ledger "{\"w-old\":$(row "$W/epic-big" '{"state":"retired"}'),\"w-lead-e\":$(row "$W/epic-big" '{"standing":true,"lane":"epic-big"}')}"
-mkproc "$P" 203 1000 "$W/epic-big" "ORCA_TERMINAL_HANDLE=term_e" claude --resume "$SID_A"; transcript "$W/epic-big" "$SID_A" $((NOW - 7200))
+mkproc "$P" 203 1000 "$W/epic-big" "PLUGLY_TERMINAL_HANDLE=term_e" claude --resume "$SID_A"; transcript "$W/epic-big" "$SID_A" $((NOW - 7200))
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_e.txt"
 OUT="$(lhj --all --act)"
 check "a live lead wins its path over a retired record: idle, never slept" '[ "$(word "$OUT" w-lead-e)" = idle ] && ! grep -q "^kill" "$STUB/calls.log"' "$OUT"
@@ -744,14 +752,14 @@ check "a headless agent on the session (no terminal) is a copy: not judged, neve
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}'),\"w-lead-b\":$(row "$T3" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
-mkproc "$PR" 601 1000 "$T3" "ORCA_TERMINAL_HANDLE=term_lb" claude --resume "$SID_A"; printf '  esc to interrupt\n' > "$STUB/pane-term_lb.txt"
+mkproc "$PR" 601 1000 "$T3" "PLUGLY_TERMINAL_HANDLE=term_lb" claude --resume "$SID_A"; printf '  esc to interrupt\n' > "$STUB/pane-term_lb.txt"
 printf '{"ok":false,"error":{"message":"timed out"}}\n' > "$STUB/wl-host-b.json"
 OUT="$(lhj --all --act)"
 check "a host whose comments could not be read may hold a cm:child claim: a parentless worker is not resumed" \
   '[ "$(creates)" = 0 ] && meaning "$OUT" w-task-1 | grep -q "comments of host-b were not read"' "$OUT"
 reset_world
 ledger "{\"w-done-9\":$(row "$W/done-9" '{"state":"gone"}')}"
-mkproc "$P" 201 1000 "$W/done-9" "ORCA_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
+mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
 transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"
 wlrow "$W/done-9" 'cm:done shipped' > "$STUB/wl-local.json"
 OUT="$(lhj --all --act)"
@@ -761,7 +769,7 @@ check "an adopted id never overwrites a dead ledger record of the same name" \
 # code-review and Codex cases
 reset_world
 ledger "{\"w-old\":$(row "$W/done-9" '{"state":"done"}')}"
-mkproc "$P" 201 1000 "$W/done-9" "ORCA_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
+mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
 transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"
 wlrow "$W/done-9" 'cm:done shipped' > "$STUB/wl-local.json"
 OUT="$(lhj --all --act)"
@@ -769,7 +777,7 @@ check "done work that came back with an ordinary name: classified (no jq error) 
   '[ "$(jq -r ".workers[\"w-old\"].state" "$CM_HOME/ledger.json")" = asleep ] && grep -q "^kill 201$" "$STUB/calls.log"' "$OUT$(cat "$ROOT/lh.err")"
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"live":{"pid":999,"sessionId":"'"$SID_A"'"}}')}"
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" claude --continue
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --continue
 transcript "$T1" "$SID_1" $((NOW - 7200)); transcript "$T1" bbbbbbbb-0000-4000-8000-000000000002 $((NOW - 7300))
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
 OUT="$(lhj --all)"
@@ -806,9 +814,9 @@ check "control: the same row in state running with no process after a boot is re
 
 echo "--- a resume keeps the permission mode (it never widens it)"
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"orca","bypass":true}}'),
-         \"w-task-1\":$(row "$T1" '{"health":{"word":"idle"},"live":{"sessionId":"'"$SID_1"'","runtime":"orca","bypass":false}}'),
-         \"w-task-2\":$(row "$T2" '{"health":{"word":"idle"},"live":{"sessionId":"bbbbbbbb-0000-4000-8000-000000000002","runtime":"orca"}}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}'),
+         \"w-task-1\":$(row "$T1" '{"health":{"word":"idle"},"live":{"sessionId":"'"$SID_1"'","runtime":"plugly","bypass":false}}'),
+         \"w-task-2\":$(row "$T2" '{"health":{"word":"idle"},"live":{"sessionId":"bbbbbbbb-0000-4000-8000-000000000002","runtime":"plugly"}}')}"
 jq --arg b "$(isoz $((NOW - 86400 * 3)))" '.hosts.local = {bootAt: $b}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && cp "$ROOT/l.json" "$CM_HOME/ledger.json"
 transcript "$LEAD_A" "$SID_A" $((NOW - 1200)); transcript "$T1" "$SID_1" $((NOW - 1200)); transcript "$T2" bbbbbbbb-0000-4000-8000-000000000002 $((NOW - 1200))
 OUT="$(lhj --all --act)"
@@ -824,15 +832,15 @@ check "a resume without the bypass is verified on the agent footer, never expect
 check "the next pass records each resumed process's own permission mode" \
   '[ "$(jq -c "[.workers[\"w-lead-a\"].live.bypass, .workers[\"w-task-1\"].live.bypass, .workers[\"w-task-2\"].live.bypass]" "$CM_HOME/ledger.json")" = "[true,false,null]" ]' "$(jq -c ".workers | map_values(.live)" "$CM_HOME/ledger.json")"
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"orca","bypass":false}}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":false}}')}"
 transcript "$LEAD_A" "$SID_A" $((NOW - 1200)); touch "$STUB/resume-menu"
 OUT="$(lhj --all --act)"
 check "a resume that comes up on a menu (a trust dialog) is not verified: retry 1 failed, the pane named" \
   '[ "$(creates)" = 1 ] && [ "$(jq -r ".actions[0].result" <<<"$OUT")" = failed ] && jq -r ".actions[0].detail" <<<"$OUT" | grep -q "pane: menu"' "$OUT"
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --permission-mode bypassPermissions --resume "$SID_A"
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" claude "explain --dangerously-skip-permissions please"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --permission-mode bypassPermissions --resume "$SID_A"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude "explain --dangerously-skip-permissions please"
 OUT="$(lhj --all --no-write)"
 check "/proc: --permission-mode bypassPermissions is the bypass; a prompt that only mentions the flag is not" \
   '[ "$(jq -r ".sessions[] | select(.key == \"w-lead-a\") | .live.bypass" <<<"$OUT")" = true ] && [ "$(jq -r ".sessions[] | select(.name == \"task-1\") | .live.bypass" <<<"$OUT")" = false ]' "$OUT"
@@ -850,7 +858,7 @@ OUT="$("$LH" wake w-lead-a --apply 2>&1)"
 check "wake of a session that ran without the bypass: resumed without it" \
   '[ "$(creates)" = 1 ] && grep "terminal create" "$STUB/calls.log" | grep -q -- "cmd=/opt/claude/bin/claude --resume $SID_A" && ! grep -q "terminal create .*dangerously" "$STUB/calls.log"' "$OUT"
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"orca"}}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly"}}')}"
 wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
 transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
 OUT="$("$LH" wake w-lead-a --apply 2>&1)"
@@ -861,7 +869,7 @@ check "wake --apply --bypass on the owner's word: resumed with the bypass" \
   '[ "$(creates)" = 1 ] && grep "terminal create" "$STUB/calls.log" | grep -q -- "--dangerously-skip-permissions --resume $SID_A" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = running ]' "$OUT"
 reset_world
 ledger "{\"w-b\":$(row "$T1" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
-mkproc "$PR" 301 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_r" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"
+mkproc "$PR" 301 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_r" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_r.txt"; wlrow "$T1" 'cm:running remote' > "$STUB/wl-host-b.json"
 OUT="$("$LH" sleep w-b --apply 2>&1)"
 check "/proc on a remote host: sleep --apply checks the cwd there and stops the exact pid" \
@@ -938,18 +946,18 @@ ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}'),
          \"w-task-2\":$(row "$T2" '{"parent":"w-lead-a"}'),
          \"w-task-3\":$(row "$T3" '{"parent":"w-lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","bypass":true}}'),
          \"w-task-4\":$(row "$T4" '{"parent":"w-lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions --resume "$SID_A" --model claude-x-1-0 --effort high
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions --resume "$SID_A" --model claude-x-1-0 --effort high
 transcript "$LEAD_A" "$SID_A" "$NOW"; printf 'working\n  esc to interrupt\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n' > "$STUB/pane-term_a.txt"
 mkproc "$P" 102 2000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --model claude-x-1-0
 transcript "$T1" "$SID_1" $((NOW - 3600)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
-mkproc "$P" 103 1000 "$T2" "ORCA_TERMINAL_HANDLE=term_2" claude
+mkproc "$P" 103 1000 "$T2" "PLUGLY_TERMINAL_HANDLE=term_2" claude
 printf 'Which option?\n  1. yes\n  2. no\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel\n' > "$STUB/pane-term_2.txt"
 transcript "$T3" "$SID_1" $((NOW - 1800))
-mkdir -p "$W/stray-1"; mkproc "$P" 105 1000 "$W/stray-1" "ORCA_TERMINAL_HANDLE=term_s" claude
+mkdir -p "$W/stray-1"; mkproc "$P" 105 1000 "$W/stray-1" "PLUGLY_TERMINAL_HANDLE=term_s" claude
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_s.txt"
 FAKE_TTY=0 mkproc "$P" 106 1000 "$T4" "" claude -p "summarise"
 mkproc "$P" 150 1 / "" "/Applications/Foo App.app/Contents/MacOS/Foo Helper" --type=renderer
-FAKE_TTY=34817 mkproc "$P" 151 1000 "$T4" "ORCA_TERMINAL_HANDLE=term_z" claude --resume "$SID_A"; sed -i 's/) S /) Z /' "$P/151/stat"
+FAKE_TTY=34817 mkproc "$P" 151 1000 "$T4" "PLUGLY_TERMINAL_HANDLE=term_z" claude --resume "$SID_A"; sed -i 's/) S /) Z /' "$P/151/stat"
 printf '{"ok":true,"result":{"worktrees":[{"path":"%s","comment":"cm:running route-guard PR #10\\ncm:child task-1"}]}}\n' "$LEAD_A" > "$STUB/wl-local.json"
 cp "$CM_HOME/ledger.json" "$ROOT/before.json"
 OUT_P="$(lhj --all --no-write)"
@@ -958,8 +966,8 @@ check "no /proc: every session gets the same word, meaning and live facts as the
   '[ -n "$(facts "$OUT_M")" ] && [ "$(facts "$OUT_M")" = "$(facts "$OUT_P")" ]' "$(diff <(facts "$OUT_P") <(facts "$OUT_M") | head -n 30)$(cat "$ROOT/lh.err")"
 check "no /proc: running, idle, waiting on you, stopped, asleep and unknown, none of them because the host was not read" \
   '[ "$(jq -r "[.sessions[] | .word] | sort | join(\",\")" <<<"$OUT_M")" = "asleep,idle,running,stopped,unknown,waiting on you" ] && [ "$(jq -r ".hosts[0].ok" <<<"$OUT_M")" = true ]' "$OUT_M"
-check "no /proc: pid, session id, orca runtime from the parent chain, model, effort, bypass and the handle from ps -E" \
-  '[ "$(jq -c ".sessions[] | select(.key == \"w-lead-a\") | .live | [.pid, .sessionId, .runtime, .model, .effort, .bypass, .handle]" <<<"$OUT_M")" = "[101,\"$SID_A\",\"orca\",\"claude-x-1-0\",\"high\",true,\"term_a\"]" ]' "$OUT_M"
+check "no /proc: pid, session id, plugly runtime from the parent chain, model, effort, bypass and the handle from ps -E" \
+  '[ "$(jq -c ".sessions[] | select(.key == \"w-lead-a\") | .live | [.pid, .sessionId, .runtime, .model, .effort, .bypass, .handle]" <<<"$OUT_M")" = "[101,\"$SID_A\",\"plugly\",\"claude-x-1-0\",\"high\",true,\"term_a\"]" ]' "$OUT_M"
 check "no /proc: the plugly runtime through node and its script path, the session id from the one transcript" \
   '[ "$(jq -c ".sessions[] | select(.key == \"w-task-1\") | .live | [.runtime, .sessionId, .handle]" <<<"$OUT_M")" = "[\"plugly\",\"$SID_1\",\"term_1\"]" ]' "$OUT_M"
 check "no /proc: the process table came from ps -A and each agent cwd from lsof" \
@@ -978,13 +986,13 @@ check "no /proc: cm-status shows the lead running and only real problems in NEED
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; printf '0\n' > "$P/102/uid"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; printf '0\n' > "$P/102/uid"
 OUT="$(mac "$LH" --all --json 2>"$ROOT/lh.err")"
 check "no /proc: another user's agent process is not this session" '[ "$(word "$OUT" w-task-1)" = stopped ]' "$OUT"
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
-mkproc "$P" 107 1000 "$W/stray-1" "ORCA_TERMINAL_HANDLE=term_s" claude; : > "$P/107/nolsof"
+mkproc "$P" 107 1000 "$W/stray-1" "PLUGLY_TERMINAL_HANDLE=term_s" claude; : > "$P/107/nolsof"
 OUT="$(mac "$LH" --all --act --json 2>"$ROOT/lh.err")"
 check "no /proc: a live agent whose cwd lsof cannot read makes the scan incomplete: unknown, nothing resumed" \
   '[ "$(word "$OUT" w-task-1)" = unknown ] && meaning "$OUT" w-task-1 | grep -q "incomplete" && [ "$(creates)" = 0 ]' "$OUT"
@@ -1005,9 +1013,9 @@ check "no /proc and no lsof: unknown with the reason, never resumed" \
   '[ "$(word "$OUT" w-task-1)" = unknown ] && meaning "$OUT" w-task-1 | grep -q "no /proc on this host, and no ps or no lsof" && [ "$(creates)" = 0 ]' "$OUT$(cat "$ROOT/lh.err")"
 
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"orca","bypass":true}}'),
-         \"w-task-1\":$(row "$T1" '{"health":{"word":"idle"},"live":{"sessionId":"'"$SID_1"'","runtime":"orca","bypass":false}}'),
-         \"w-task-2\":$(row "$T2" '{"health":{"word":"idle"},"live":{"sessionId":"bbbbbbbb-0000-4000-8000-000000000002","runtime":"orca"}}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}'),
+         \"w-task-1\":$(row "$T1" '{"health":{"word":"idle"},"live":{"sessionId":"'"$SID_1"'","runtime":"plugly","bypass":false}}'),
+         \"w-task-2\":$(row "$T2" '{"health":{"word":"idle"},"live":{"sessionId":"bbbbbbbb-0000-4000-8000-000000000002","runtime":"plugly"}}')}"
 jq --arg b "$(isoz $((NOW - 86400 * 3)))" '.hosts.local = {bootAt: $b}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && cp "$ROOT/l.json" "$CM_HOME/ledger.json"
 transcript "$LEAD_A" "$SID_A" $((NOW - 1200)); transcript "$T1" "$SID_1" $((NOW - 1200)); transcript "$T2" bbbbbbbb-0000-4000-8000-000000000002 $((NOW - 1200))
 setboot "$P" $((NOW - 900))
@@ -1030,19 +1038,19 @@ check "no /proc: wake --apply resumes the same session with the bypass it had, v
 # review cases for the split argv and an incomplete scan
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A" "explain --dangerously-skip-permissions please"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A" "explain --dangerously-skip-permissions please"
 transcript "$LEAD_A" "$SID_A" "$NOW"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
 OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
 check "no /proc: a prompt that only mentions --dangerously-skip-permissions is not the bypass (argv is split on spaces)" \
   '[ "$(jq -r ".sessions[0].live.bypass" <<<"$OUT")" = false ] && [ "$(jq -r ".sessions[0].live.bypass" <<<"$(lhj --all --no-write)")" = false ]' "$OUT"
 mv "$STUB/pane-term_a.txt" "$DEAD/pa.$RANDOM"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions --resume "$SID_A"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions --resume "$SID_A"
 OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
 check "no /proc: a bypass flag whose pane cannot be read is not known: unrecorded, so never resumed with it automatically" '[ "$(jq -r ".sessions[0].live.bypass" <<<"$OUT")" = null ]' "$OUT"
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; : > "$P/102/noargs"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; : > "$P/102/noargs"
 OUT="$(mac "$LH" --all --act --json 2>"$ROOT/lh.err")"
 check "no /proc: a live agent missing from the ps args table makes the scan incomplete: unknown, never resumed beside it" \
   '[ "$(word "$OUT" w-task-1)" = unknown ] && meaning "$OUT" w-task-1 | grep -q "incomplete" && [ "$(creates)" = 0 ]' "$OUT"
@@ -1051,7 +1059,7 @@ ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
 wlrow "$LEAD_A" 'cm:running plan' > "$STUB/wl-local.json"
 mkproc "$P" 101 2000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
 transcript "$LEAD_A" "$SID_A" "$NOW"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
-mkproc "$P" 107 1000 "$W/stray-1" "ORCA_TERMINAL_HANDLE=term_s" claude; : > "$P/107/nolsof"
+mkproc "$P" 107 1000 "$W/stray-1" "PLUGLY_TERMINAL_HANDLE=term_s" claude; : > "$P/107/nolsof"
 OUT="$(mac "$LH" sleep w-lead-a --apply 2>&1)"
 check "sleep --apply refuses when the host scan was incomplete (a second copy may be unseen): nothing stopped" \
   'printf "%s" "$OUT" | grep -q "scan on local was incomplete" && ! grep -q "^kill" "$STUB/calls.log" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = running ]' "$OUT"
@@ -1060,7 +1068,7 @@ for up in 3000 7200; do   # etime as mm:ss, then as hh:mm:ss
   reset_world
   ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
   setboot "$P" $((NOW - up))
-  mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
+  mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
   transcript "$LEAD_A" "$SID_A" $((NOW - up - 600)); transcript "$LEAD_A" "$SID_1" $((NOW - 60))
   printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
   OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
@@ -1069,7 +1077,7 @@ for up in 3000 7200; do   # etime as mm:ss, then as hh:mm:ss
 done
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude "fix it, never pass --resume deadbeef here"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude "fix it, never pass --resume deadbeef here"
 transcript "$LEAD_A" "$SID_A" $((NOW - 600)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
 OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
 check "no /proc: --resume <word> inside a prompt is not taken for the session id (only an id-shaped word is)" \
@@ -1077,13 +1085,13 @@ check "no /proc: --resume <word> inside a prompt is not taken for the session id
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","bypass":false}}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; printf 'vim notes.txt\n' > "$P/102/args2"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; printf 'vim notes.txt\n' > "$P/102/args2"
 OUT="$(mac "$LH" --all --act --json 2>"$ROOT/lh.err")"
 check "no /proc: a pid that runs another command by the time its cwd is read makes the scan incomplete" \
   '[ "$(word "$OUT" w-task-1)" = unknown ] && meaning "$OUT" w-task-1 | grep -q "incomplete" && [ "$(creates)" = 0 ]' "$OUT"
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions "summarise bbbbbbbb-0000-4000-8000-000000000002, run with --resume bbbbbbbb-0000-4000-8000-000000000002"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions "summarise bbbbbbbb-0000-4000-8000-000000000002, run with --resume bbbbbbbb-0000-4000-8000-000000000002"
 transcript "$LEAD_A" "$SID_A" $((NOW - 600))
 printf 'I will say it once: never turn bypass permissions on here\n> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
 OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
@@ -1100,7 +1108,7 @@ check "no /proc: a headless agent whose cwd lsof cannot read makes the scan inco
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","bypass":false}}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; : > "$P/102/argsfail"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; : > "$P/102/argsfail"
 OUT="$(mac "$LH" --all --act --json 2>"$ROOT/lh.err")"
 check "no /proc: a live pid whose command cannot be read again after its cwd makes the scan incomplete" \
   '[ "$(word "$OUT" w-task-1)" = unknown ] && meaning "$OUT" w-task-1 | grep -q "incomplete" && [ "$(creates)" = 0 ]' "$OUT"
@@ -1114,7 +1122,7 @@ check "no /proc: a headless process missing from the args table makes the scan i
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
 setboot "$P" $((NOW - 3000))
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --model claude-x-1-0 "reopen --resume $SID_1 please"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --model claude-x-1-0 "reopen --resume $SID_1 please"
 transcript "$LEAD_A" "$SID_1" $((NOW - 3600)); transcript "$LEAD_A" "$SID_A" $((NOW - 4000))
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
 OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
@@ -1123,15 +1131,15 @@ check "no /proc: a --resume after the prompt starts is prompt text, even naming 
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
 setboot "$P" $((NOW - 3000))
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude -- "--resume $SID_1"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude -- "--resume $SID_1"
 transcript "$LEAD_A" "$SID_1" $((NOW - 3600)); transcript "$LEAD_A" "$SID_A" $((NOW - 4000))
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
 OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
 check "no /proc: -- ends the options, so a --resume after it is an argument" '[ "$(jq -r ".sessions[0].live.sessionId" <<<"$OUT")" != "$SID_1" ]' "$OUT"
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"orca","bypass":false}}'),\"w-b\":$(row "$T1" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":false}}'),\"w-b\":$(row "$T1" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
 transcript "$LEAD_A" "$SID_A" $((NOW - 1200))
-mkproc "$PR" 301 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_r" claude; : > "$PR/301/nolsof"
+mkproc "$PR" 301 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_r" claude; : > "$PR/301/nolsof"
 printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"name":"host-b"}]}}\n' > "$STUB/hosts.json"
 OUT="$(mac "$LH" --all --act --json 2>"$ROOT/lh.err")"
 check "an incomplete scan on any host stops an automatic resume elsewhere (a copy there cannot be ruled out)" \
@@ -1144,7 +1152,7 @@ check "a host that answers but cannot scan its processes at all also stops an au
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
 wlrow "$LEAD_A" 'cm:running plan' > "$STUB/wl-local.json"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions --resume "$SID_A" --model claude-x-1-0 --effort high "then try --model cheap-1 --effort low"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions --resume "$SID_A" --model claude-x-1-0 --effort high "then try --model cheap-1 --effort low"
 transcript "$LEAD_A" "$SID_A" $((NOW - 600))
 printf '> \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n' > "$STUB/pane-term_a.txt"
 mac "$LH" --all >/dev/null 2>&1
@@ -1169,29 +1177,29 @@ check "no /proc: slept on a menu, the mode is unrecorded, and wake --bypass on t
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","bypass":false}}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; : > "$P/102/argsdup"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; : > "$P/102/argsdup"
 OUT="$(mac "$LH" --all --act --json 2>"$ROOT/lh.err")"
 check "no /proc: a pid with two args lines (a forged one) has no trusted argv: the scan is incomplete" \
   '[ "$(word "$OUT" w-task-1)" = unknown ] && meaning "$OUT" w-task-1 | grep -q "incomplete" && [ "$(creates)" = 0 ]' "$OUT"
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","bypass":false}}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" /opt/claude/versions/2.0.50 --resume "$SID_1"; : > "$P/102/noargs"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" /opt/claude/versions/2.0.50 --resume "$SID_1"; : > "$P/102/noargs"
 OUT="$(mac "$LH" --all --act --json 2>"$ROOT/lh.err")"
 check "no /proc: a terminal process missing from the args table makes the scan incomplete whatever its name" \
   '[ "$(word "$OUT" w-task-1)" = unknown ] && [ "$(creates)" = 0 ]' "$OUT"
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","bypass":false}}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
-mkdir -p "$W/odd\\tdir"; mkproc "$P" 107 1000 "$W/odd\\tdir" "ORCA_TERMINAL_HANDLE=term_s" claude
+mkdir -p "$W/odd\\tdir"; mkproc "$P" 107 1000 "$W/odd\\tdir" "PLUGLY_TERMINAL_HANDLE=term_s" claude
 OUT="$(mac "$LH" --all --act --json 2>"$ROOT/lh.err")"
 check "no /proc: an lsof name with an escape (a backslash) is not taken for the path: the scan is incomplete" \
   '[ "$(word "$OUT" w-task-1)" = unknown ] && [ "$(creates)" = 0 ]' "$OUT"
 reset_world
-ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"orca","bypass":false}}'),\"w-b\":$(row "$T1" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":false}}'),\"w-b\":$(row "$T1" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
 wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
 transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
-mkproc "$PR" 301 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_r" claude; : > "$PR/301/nolsof"
+mkproc "$PR" 301 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_r" claude; : > "$PR/301/nolsof"
 printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"name":"host-b"}]}}\n' > "$STUB/hosts.json"
 OUT="$(mac "$LH" wake w-lead-a --apply 2>&1)"
 check "wake refuses while any host's scan is incomplete (a copy there cannot be ruled out)" \
@@ -1209,7 +1217,7 @@ check "no /proc: a cwd that cannot be read at the kill is left alone, state and 
 
 reset_world
 ledger "{\"w-b\":$(row "$T1" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
-mkproc "$PR" 301 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_r" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"
+mkproc "$PR" 301 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_r" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"
 printf '  esc to interrupt\n' > "$STUB/pane-term_r.txt"
 wlrow "$T1" 'cm:running remote' > "$STUB/wl-host-b.json"
 OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
@@ -1230,8 +1238,8 @@ reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}'),
          \"w-task-1\":$(row "$T1" '{"parent":"w-lead-a"}'),
          \"w-task-2\":$(row "$T2" '{"parent":"w-lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
-mkproc "$P" 101 1000 "$LEAD_A" "ORCA_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf '  esc to interrupt\n' > "$STUB/pane-term_a.txt"
-mkproc "$P" 102 1000 "$T1" "ORCA_TERMINAL_HANDLE=term_1" claude; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf '  esc to interrupt\n' > "$STUB/pane-term_a.txt"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
 transcript "$T1" "$SID_1" $((NOW - 3600)); transcript "$T2" "$SID_1" $((NOW - 3600)); transcript "$LEAD_A" "$SID_A" "$NOW"
 cp "$CM_HOME/ledger.json" "$ROOT/before.json"
 V="$("$SCRIPTS/cm-status.sh" 2>&1)"
@@ -1242,7 +1250,7 @@ check "cm-status: a tree of host, lead and the sessions it owns" \
 check "cm-status writes nothing" 'cmp -s "$ROOT/before.json" "$CM_HOME/ledger.json"'
 V="$("$SCRIPTS/cm-status.sh" --detail 2>&1)"
 check "cm-status --detail adds pid, session, handle, runtime and the host events log" \
-  'printf "%s\n" "$V" | grep -q "pid 101 · session $SID_A · handle term_a · orca" && printf "%s\n" "$V" | grep -q "^Host events"' "$V"
+  'printf "%s\n" "$V" | grep -q "pid 101 · session $SID_A · handle term_a · plugly" && printf "%s\n" "$V" | grep -q "^Host events"' "$V"
 
 echo "--- digest fleet health"
 reset_world

@@ -18,7 +18,7 @@ mkdir -p "$ROOT/noproj/scripts/hooks"; cp "$SCRIPTS/lib.sh" "$ROOT/noproj/script
 HOOK="$ROOT/noproj/scripts/hooks/msg-guard-hook.sh"
 # the per-session record of spawned subagent names lives under TMPDIR: a private one per run
 export CM_HOME="$ROOT/home" TMPDIR="$ROOT/tmp"; mkdir -p "$CM_HOME" "$TMPDIR"
-CWD="${CWD:-/home/user/orca/workspaces/acme-app/lane}"
+CWD="${CWD:-/home/user/plugly/workspaces/acme-app/lane}"
 SID=sess-a
 run() { # $1 = tool, $2 = to, $3 = cwd
   jq -n --arg t "$1" --arg to "$2" --arg w "${3:-$CWD}" --arg s "$SID" '{tool_name:$t,session_id:$s,cwd:$w,tool_input:{to:$to,message:"hi"}}' | "$HOOK"

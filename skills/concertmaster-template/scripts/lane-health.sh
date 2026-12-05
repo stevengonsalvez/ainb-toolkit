@@ -10,7 +10,7 @@
 #   live agent processes   from /proc on Linux; with no /proc (macOS) from `ps` (the process table, argv split on
 #                          spaces, the environment through `ps -E`) and `lsof -a -p <pid> -d cwd` for the cwd.
 #                          pid, cwd, session id (the cmdline `--resume <id>`, else the ONE transcript of that cwd),
-#                          runtime (orca or plugly, from the parent process chain, else the handle variable),
+#                          runtime (plugly, from the parent process chain, else the handle variable),
 #                          model and effort (cmdline flags, else the ledger), terminal handle (environ), last transcript write
 #   host events            boot time (/proc/stat btime, else `uptime -s`, else `sysctl -n kern.boottime`), `last -x`, a Spot preemption where the GCE
 #                          metadata server says so or the previous boot logged a power-key press (health.cloud: gce), and a
@@ -194,10 +194,10 @@ lh_probe() {
     esac
     for a in $agents; do [ "$b" = "$a" ] && { printf '%s' "$a"; return; }; done
   }
-  _lhkv() {   # one NAME=value of a process environment: the first PLUGLY and the first ORCA handle
+  _lhkv() {   # one NAME=value of a process environment: the first PLUGLY_TERMINAL_HANDLE and the first ORCA_TERMINAL_HANDLE
     case "$1" in
       PLUGLY_TERMINAL_HANDLE=*) if [ "$sph" = 0 ]; then sph=1; hp="${1#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
-      ORCA_TERMINAL_HANDLE=*) if [ "$sho" = 0 ]; then sho=1; ho="${1#ORCA_TERMINAL_HANDLE=}"; fi ;;
+      ORCA_TERMINAL_HANDLE=*) if [ "$sho" = 0 ]; then sho=1; ho="${1#ORCA_TERMINAL_HANDLE=}"; fi ;;   # legacy Orca compat (D-orca-compat): conflict check only
     esac
   }
   # ---- the no-/proc scan (macOS; bash 3.2, so pid-indexed arrays and no associative ones) ----
@@ -423,7 +423,7 @@ lh_probe() {
       et="$(_lhetime "${lps_et[$pid]:-}")"
       if isnum_lh "$et" && isnum_lh "${psnow:-}"; then pst=$((psnow - et)); fi
     fi
-    # handle: PLUGLY_TERMINAL_HANDLE first, else ORCA_TERMINAL_HANDLE; both set and different = ambiguous, none
+    # handle: PLUGLY_TERMINAL_HANDLE; a legacy ORCA_TERMINAL_HANDLE that differs from it is a conflict: no handle, no pane
     hp=""; ho=""; sph=0; sho=0; h=""
     if [ "$scan" = proc ]; then
       if [ -r "$d/environ" ]; then
@@ -433,11 +433,11 @@ lh_probe() {
       # best effort: ps -E splits the environment on spaces too, so a value with a space is cut at it
       while IFS= read -r -d '' kv || [ -n "$kv" ]; do _lhkv "$kv"; done < <(_lhpsenv "$pid")
     fi
-    if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then h=""; elif [ -n "$hp" ]; then h="$hp"; else h="$ho"; fi
+    if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then h=""; else h="$hp"; fi
     case "$h" in -*|*[!A-Za-z0-9._:-]*) h="" ;; esac
     # runtime: the first ancestor whose process name, argv[0] basename, or the script an interpreter (node, bun) runs
-    # is a plugly or orca program. Never a substring of a whole command line: a shell whose arguments name an
-    # .../orca/workspaces/... path is not the runtime.
+    # is a plugly program. Never a substring of a whole command line: a shell whose arguments name an
+    # .../plugly/workspaces/... path is not the runtime.
     rt=""; anc="$ppid"; depth=0
     while isnum_lh "$anc" && [ "$anc" -gt 1 ] && [ "$depth" -lt 15 ]; do
       acomm=""; acmd=""; a1=""
@@ -453,7 +453,6 @@ lh_probe() {
       for e in "$acomm" "${acmd##*/}" "$a1" "$a1d"; do
         case "$(printf '%s' "$e" | tr '[:upper:]' '[:lower:]')" in
           "plugly"|"plugly-"*|"plugly."*) rt="plugly"; break ;;
-          "orca"|"orca-"*|"orca."*) rt="orca"; break ;;
         esac
       done
       [ -z "$rt" ] || break
@@ -466,9 +465,7 @@ lh_probe() {
       fi
       depth=$((depth + 1))
     done
-    if [ -z "$rt" ]; then
-      if [ -n "$hp" ] && [ -z "$ho" ]; then rt=plugly; elif [ -n "$ho" ] && [ -z "$hp" ]; then rt=orca; fi
-    fi
+    if [ -z "$rt" ] && [ -n "$hp" ]; then rt=plugly; fi
     top=""; br=""; dirty=""; merged=""; onmain=""
     if [ -n "$pre" ] && printf '%s\n' "$cwd" | grep -Eq -- "$pre" && command -v git >/dev/null 2>&1; then
       top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || true)"
@@ -589,8 +586,8 @@ probe_host() {
     "$out" > "$out.json" 2>/dev/null || jq -n --arg host "$host" '{host: $host, ok: false, error: "probe output unreadable"}' > "$out.json"
 }
 
-# cli_for <runtime>: the CLI command for that runtime (orca or plugly), else the configured one.
-cli_for() { case "${1:-}" in orca|plugly) CM_CLI_KIND="$1" cm_cli ;; *) cm_cli ;; esac; }
+# cli_for <runtime>: the CLI command for plugly.
+cli_for() { cm_cli; }
 
 # pane_bottom <host> <runtime> <handle>: the bottom 12 non-empty lines of the pane; status 1 when unreadable.
 pane_bottom() {
@@ -664,10 +661,9 @@ if [ "$NOWRITE" = 0 ] && { [ "$ACT" = 1 ] || [ "$MODE" = all ] || [ "$MODE" = le
 fi
 if [ -s "$STORE" ] && jq -e 'type == "object"' "$STORE" >/dev/null 2>&1; then cp "$STORE" "$TMP/store.json"; else echo '{"workers":{}}' > "$TMP/store.json"; fi
 # others_acting: why a create or a kill must not happen now. While acting this run holds resume.lock itself
-# (resume.sh and the cutover scripts then stand down), so only a cutover can still be in the way.
+# (resume.sh then stands down).
 others_acting() {
   if [ "$HAVE_RLOCK" = 0 ] && cm_resume_lock_held; then echo "resume.sh is running"; return 0; fi
-  if [ -d "$CM_HOME/cutover-host.lock" ]; then echo "a cutover is running"; return 0; fi
   return 1
 }
 owns_locks() { # every create or kill re-checks that both locks are still this run's
@@ -800,7 +796,7 @@ HOST_ALIASES="$(jq -c --arg me "$(hostname -s 2>/dev/null | tr '[:upper:]' '[:lo
   '((.hosts // {}) | to_entries | map({key: (.key | ascii_downcase), value: .key}, (select((.value.hostname | type) == "string") | {key: (.value.hostname | ascii_downcase | split(".")[0]), value: .key})))
    + (if $me != "" then [{key: $me, value: "local"}] else [] end) | from_entries' "$TMP/store.json" 2>/dev/null || echo '{}')"
 if [ "${CM_HEALTH_NO_COMMENTS:-}" != 1 ] && CLI0="$(cm_cli)"; then
-  REPO_SEL=(); ORCA_REPO="$(cm_cfg .worktrees.orca_repo)"; [ -z "$ORCA_REPO" ] || REPO_SEL=(--repo "name:$ORCA_REPO")
+  REPO_SEL=(); PLUGLY_REPO="$(cm_plugly_repo)"; [ -z "$PLUGLY_REPO" ] || REPO_SEL=(--repo "name:$PLUGLY_REPO")
   while IFS= read -r h; do
     cm_cli_host_into HS "$h" || continue
     cm_timeout 30 "$CLI0" worktree list --json ${REPO_SEL[@]+"${REPO_SEL[@]}"} --limit 500 ${HS[@]+"${HS[@]}"} </dev/null > "$TMP/wl.$$.json" 2>/dev/null || continue
@@ -810,7 +806,7 @@ if [ "${CM_HEALTH_NO_COMMENTS:-}" != 1 ] && CLI0="$(cm_cli)"; then
           | {key: "\($h)|\(.path | normp)", value: ((.comment // "") | gsub("\\\\n"; "\n") | split("\n")[0] | .[0:160])}] | from_entries' \
       "$TMP/wl.$$.json" >> "$TMP/comments.ndjson" 2>/dev/null || true
     # every `cm:child <name>[@host]` line on this host: {name, host, by}. `@local` means the host the comment is on; any
-    # other name is mapped to its ledger host through HOST_ALIASES (an Orca name, a hostname -s, this machine's own name)
+    # other name is mapped to its ledger host through HOST_ALIASES (a Plugly name, a hostname -s, this machine's own name)
     jq -c --arg h "$h" --argjson al "$HOST_ALIASES" '.result.worktrees[]? | select((.path | type) == "string") | (.path | split("/") | last) as $by
           | (.comment // "") | gsub("\\\\n"; "\n") | split("\n")[]
           | (capture("^\\s*(cm:[A-Za-z-]+\\s+)?cm:child\\s+[\\[`'"'"'\"]?(?<n>[A-Za-z0-9][A-Za-z0-9._-]*)(@(?<o>[A-Za-z0-9._-]+))?") // empty)
@@ -1047,6 +1043,7 @@ $ST[0].names as $standingNames | $ST[0].sids as $standingSids
            elif $p.merged != "1" then "branch not merged"
            elif $p.onMain == "1" then "no work of its own on the branch (HEAD is on the main line)"
            elif $idle < $unknownIdleMin * 60 then "transcript written \($idle / 60 | floor) min ago"
+           elif ($p.pane.state // "unread") == "unread" then "its pane could not be verified"
            else "ok" end) as $why
         | { key: "u:\($p.host):\($p.wt)", rowId: null, adoptId: null, name: $name, host: $p.host, path: $p.wt, lane: null, parent: null,
             isLead: false, unknown: true, leadLike: $ll, state: null, word: (if $n >= 2 then "waiting on you" else "unknown" end),
@@ -1086,6 +1083,7 @@ $ST[0].names as $standingNames | $ST[0].sids as $standingSids
              elif $p.merged != "1" then "branch not merged"
              elif $p.onMain == "1" then "no work of its own on the branch (HEAD is on the main line)"
              elif (($now - ($p.tmtime // 0))) < $unknownIdleMin * 60 then "transcript written \((($now - ($p.tmtime // 0)) / 60) | floor) min ago"
+             elif ($p.pane.state // "unread") == "unread" then "its pane could not be verified"
              else "ok" end) as $why
           | . + {leadLike: $ll, sleep: ($why == "ok"), sleepWhy: $why,
                  meaning: (.meaning + (if $why == "ok" then "; branch merged and tree clean: put to sleep" else "; not slept: " + $why end))} end)

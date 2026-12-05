@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
-# runtime-check.sh test: STUBBED orca (the live terminal-read shape), fake Claude transcripts with set
+# runtime-check.sh test: STUBBED plugly (the live terminal-read shape), fake Claude transcripts with set
 # ages, a fixture ledger. Asserts the runtime-restart check: renamed terminal handles are detected and
 # refreshed in the ledger BY PATH; a stale lane (transcript older than 2 x its loop interval, 1 x when its
 # handle churned) is nudged ONCE through boot-sweep.sh --since/--lanes, a fresh one is skipped; menu,
 # mid-turn and shell-prompt lanes are not typed into; an unconfirmed nudge is retried once then gave-up and
 # never repeated every tick; a per-lane loopIntervalMin wins; non-standing lanes, the concertmaster and other
 # projects are never touched; --dry-run sends and writes nothing.
-# Touches nothing outside a mktemp dir. No real orca, no network.
+# Touches nothing outside a mktemp dir. No real plugly, no network.
 #
 #   scripts/test/runtime-check.sh         # exit 0 when every case passes
 set -uo pipefail
@@ -103,9 +103,9 @@ LIST="$ROOT/terminals.json"
 } > "$LIST"
 export LIST
 
-# Stub orca: the LIVE `terminal read --screen` shape (.result.terminal.tail). A nudge that works advances the lane's
+# Stub plugly: the LIVE `terminal read --screen` shape (.result.terminal.tail). A nudge that works advances the lane's
 # transcript (touch); t_unconf accepts input but nothing happens.
-cat > "$ROOT/orca" <<'S'
+cat > "$ROOT/plugly" <<'S'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/calls.log"
 cmd="$1 $2"; shift 2; h=""
@@ -127,8 +127,8 @@ case "$cmd" in
     echo '{"ok":true}' ;;
 esac
 S
-chmod +x "$ROOT/orca"
-export ORCA_CLI_COMMAND="$ROOT/orca"
+chmod +x "$ROOT/plugly"
+export PLUGLY_CLI_COMMAND="$ROOT/plugly"
 
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: want '$3' got '$2'"; fail=1; fi; }
@@ -176,8 +176,8 @@ check "ledger handle written for the lane that had none" "$(rec w-noterm2)" "t_n
 check "exactly the churn, stale, unconf, custom and noterm2 lanes got input" "$(sends)" "5"
 check "each nudged lane got one send" "$(for h in t_churn_new t_stale t_unconf t_custom t_noterm2; do sent_to $h; done | tr '\n' ' ')" "1 1 1 1 1 "
 check "nothing sent to fresh, between, busy, menu, shell, non-standing, dup, cm, other-project, codex" "$(grep -cE 'send --terminal (t_fresh|t_between|t_busy|t_menu|t_shell|t_zsh|t_slow|t_nonst|t_dup1|t_dup2|t_cm|t_other|t_codexterm|t_cf_new) ' "$STUB_DIR/calls.log" || true)" "0"
-check "a churned lane is told Orca restarted" "$(grep -c '^terminal send --terminal t_churn_new .*Orca restarted' "$STUB_DIR/calls.log" || true)" "1"
-check "a stale lane with NO churn gets the neutral status check, not a claim that Orca restarted" "$(grep -c '^terminal send --terminal t_stale .*Status check from the concertmaster' "$STUB_DIR/calls.log" || true)/$(grep -c '^terminal send --terminal t_stale .*Orca restarted' "$STUB_DIR/calls.log" || true)" "1/0"
+check "a churned lane is told Plugly restarted" "$(grep -c '^terminal send --terminal t_churn_new .*Plugly restarted' "$STUB_DIR/calls.log" || true)" "1"
+check "a stale lane with NO churn gets the neutral status check, not a claim that Plugly restarted" "$(grep -c '^terminal send --terminal t_stale .*Status check from the concertmaster' "$STUB_DIR/calls.log" || true)/$(grep -c '^terminal send --terminal t_stale .*Plugly restarted' "$STUB_DIR/calls.log" || true)" "1/0"
 check "no inbox note is written by the tick mode" "$(find "$CM_HOME/inbox" -type f 2>/dev/null | wc -l | tr -d ' ')" "0"
 
 # ---- second tick: nudged lanes are active now; unconfirmed retried once, then gave-up ------------
@@ -223,7 +223,7 @@ touch -d "@$((NOW - 45 * 60))" "$(tdirp "$(wt churnfresh)")/s.jsonl"
 jq '.workers["w-cfresh"].terminalChurnAt = (now | todate)' "$CM_HOME/ledger.json" > "$CM_HOME/l.tmp" && mv "$CM_HOME/l.tmp" "$CM_HOME/ledger.json"
 : > "$STUB_DIR/calls.log"; OUT="$("$SCRIPT")"
 check "a later tick still treats the lane as churned (1 x limit) and nudges it" "$(res w-cfresh)" "nudged"
-check "...with the restart text, not the neutral one" "$(grep -c '^terminal send --terminal t_cf_new .*Orca restarted' "$STUB_DIR/calls.log" || true)" "1"
+check "...with the restart text, not the neutral one" "$(grep -c '^terminal send --terminal t_cf_new .*Plugly restarted' "$STUB_DIR/calls.log" || true)" "1"
 check "once the lane took a turn it is no longer churned (next tick: ok)" "$(OUT="$("$SCRIPT")"; printf '%s\n' "$OUT" | awk -F'\t' '$1=="w-cfresh"{print $4}')" "ok"
 
 # ---- resume.lock: handles refresh, nothing is sent ---------------------------------------------
@@ -256,7 +256,7 @@ check "terminal list cut off (totalCount above its rows): one unreadable row, no
 echo "--- Code Mode dialog recovery"
 P2="$ROOT/panes"; export P2
 export CM_CODEMODE_SETTLE_S=0 CM_CODEMODE_POLLS=2
-cat > "$ROOT/orca2" <<'S'
+cat > "$ROOT/plugly2" <<'S'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/calls2.log"
 cmd="$1 $2"; shift 2; h=""; env=""; txt=""
@@ -287,8 +287,8 @@ case "$cmd" in
     echo '{"ok":true}' ;;
 esac
 S
-chmod +x "$ROOT/orca2"
-export ORCA_CLI_COMMAND="$ROOT/orca2" PLUGLY_CLI_COMMAND="$ROOT/orca2"
+chmod +x "$ROOT/plugly2"
+export PLUGLY_CLI_COMMAND="$ROOT/plugly2"
 export LIST2="$ROOT/terminals2.json" LIST_R="$ROOT/terminals-r.json"
 IDLE=('❯ ' '  ? for shortcuts')
 DIALOG=(' ╭──────────────────────────────────────────╮' ' │ Try Code Mode?                            │' ' │ ❯ 1. Yes, turn on Code Mode               │' ' │   2. No, start without it                 │' ' ╰──────────────────────────────────────────╯' ' Enter to confirm · Esc to start without it')

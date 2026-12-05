@@ -16,7 +16,7 @@
 # 600): lane, host, worktree, worktreeId, terminal, model, agent, beadsEpic,
 # current, prs, state, updatedAt. agent and worktreeId are the two additions to
 # the spec's list: resume must not run claude --continue in a codex or agy lane,
-# and must match a worktree by its Orca id as classify does.
+# and must match a worktree by its Plugly id as classify does.
 #
 # Exit 0 on success. Exit 1 when the ledger is missing or unreadable: the
 # existing roster is left untouched, never emptied.

@@ -6,7 +6,7 @@
 #   scripts/lessons-recon.sh --dry-run                        # the same report, change nothing (no stamp)
 #   scripts/lessons-recon.sh --due                            # exit 0 when 24 h passed since the stamp (or none), else 1
 #
-# What it reads (every host: `orca host list`, each call bounded by CM_HOST_TIMEOUT, 30 s):
+# What it reads (every host: `plugly host list`, each call bounded by CM_HOST_TIMEOUT, 30 s):
 #   comments   `cm:lesson <lane> | <what happened and the fix> | root cause: <gap>` lines in every worktree
 #              comment (cut on newline and " | ", scripts/lesson-parse.jq). An unreachable host is LISTED and
 #              retried next run; comments carry no timestamp, so they are never skipped by the stamp.

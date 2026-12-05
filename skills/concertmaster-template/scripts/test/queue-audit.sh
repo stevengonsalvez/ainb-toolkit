@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
-# queue-audit.sh test: stubbed gh and Orca CLI, a fixture ledger. Asserts: a PR or a worktree comment
+# queue-audit.sh test: stubbed gh and Plugly CLI, a fixture ledger. Asserts: a PR or a worktree comment
 # naming the issue makes an item OK, neither after the stall window is STALLED, a young item is OK, no
 # issue is NO-ISSUE, no timestamp is UNKNOWN-AGE, an unreadable host turns STALLED into UNVERIFIED, and a
 # failed gh call prints STALE and exits 3.
@@ -17,17 +17,17 @@ cat > "$ROOT/bin/gh" <<'S'
 [ -n "${GH_FAIL:-}" ] && exit 1
 echo '[{"number":90001,"title":"fix #101","body":"","state":"OPEN","createdAt":"2099-01-01T00:00:00Z"}]'
 S
-cat > "$ROOT/bin/orca" <<'S'
+cat > "$ROOT/bin/plugly" <<'S'
 #!/usr/bin/env bash
 case "$*" in
   "host list"*) echo '{"result":{"hosts":[]}}' ;;
-  "worktree list"*) [ -n "${ORCA_FAIL:-}" ] && exit 1
+  "worktree list"*) [ -n "${PLUGLY_FAIL:-}" ] && exit 1
     echo '{"result":{"worktrees":[{"path":"/w/acme-app/wt-a","comment":"working on #102"}]}}' ;;
 esac
 S
-chmod +x "$ROOT/bin/gh" "$ROOT/bin/orca"
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/plugly"
 export PATH="$ROOT/bin:$PATH" CM_HOME="$ROOT/home" HOME="$ROOT/home" CM_CONFIG=/nonexistent
-export CM_ORG=AcmeOrg CM_REPO=acme-app CM_PATH_MATCH=/acme-app/ ORCA_CLI_COMMAND="$ROOT/bin/orca"
+export CM_ORG=AcmeOrg CM_REPO=acme-app CM_PATH_MATCH=/acme-app/ PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
 now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; old="$(jq -nr 'now - 7200 | todate')"
 cat > "$CM_HOME/ledger.json" <<J
 {"workers":{},"queue":{"items":[
@@ -51,7 +51,7 @@ check "a young item: OK" "$(printf '%s\n' "$OUT" | flag q-4)" "OK"
 check "no issue: NO-ISSUE" "$(printf '%s\n' "$OUT" | flag q-5)" "NO-ISSUE"
 check "no timestamp: UNKNOWN-AGE" "$(printf '%s\n' "$OUT" | flag q-6)" "UNKNOWN-AGE"
 check "a closed item is not audited" "$(printf '%s\n' "$OUT" | flag q-7)" ""
-OUT="$(ORCA_FAIL=1 "$SCRIPT" 2>"$ROOT/err")"
+OUT="$(PLUGLY_FAIL=1 "$SCRIPT" 2>"$ROOT/err")"
 check "unread host: STALLED becomes UNVERIFIED" "$(printf '%s\n' "$OUT" | flag q-3)" "UNVERIFIED"
 check "unread host: listed on stderr" "$(grep -c '^unread: local$' "$ROOT/err")" "1"
 check "a PR still makes it OK with an unread host" "$(printf '%s\n' "$OUT" | flag q-1)" "OK"

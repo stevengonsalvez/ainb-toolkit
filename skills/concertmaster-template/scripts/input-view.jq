@@ -460,7 +460,7 @@ def iv_decide($action; $view; $id; $ctx):
           snapshot: { host: $host, path: ($path.value // null), state: $state, standing: $standing, parent: ($m.fields.parent.value // null), lane: ($m.fields.lane.value // null) } }
     end;
 
-# ---- the live-reply adapter: Orca / plugly / ssh answers read at the moment of action ----------------------------------------------------
+# ---- the live-reply adapter: plugly / ssh answers read at the moment of action ----------------------------------------------------
 # A reply is never trusted by shape, and ALWAYS yields one envelope (never zero outputs). complete is true only when the reply is an object whose
 # result is an object, ok is not false, the list is an array, truncated is absent or exactly false, and totalCount is absent or a whole number
 # that fits in the rows read. Any other shape is complete:false with the reason.

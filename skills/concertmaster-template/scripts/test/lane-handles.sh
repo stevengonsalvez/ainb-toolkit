@@ -9,8 +9,8 @@
 # send and never trusted, and the ledger handle is never a fallback; a failed write never leaves the old
 # handle to be served; ids and fields that would forge a row are refused; the file holds the observation
 # time; an installed copy carries the helper scripts; concurrent refreshes leave one whole line.
-# The handle is read from PLUGLY_TERMINAL_HANDLE first, else ORCA_TERMINAL_HANDLE, in the pid check too: both
-# orders, empty, hostile and repeated names.
+# The handle is read from PLUGLY_TERMINAL_HANDLE in the pid check too: empty,
+# hostile and repeated names.
 # Fake /proc via CM_PROC_ROOT, as in test/live-agent.sh. Touches nothing outside a mktemp dir.
 #
 #   scripts/test/lane-handles.sh       # exit 0 when every case passes
@@ -61,7 +61,7 @@ age_file() { local f; f="$(file "$1")"; printf '%s\t%s\t%s\t%s\t2020-01-01T00:00
 
 echo "--- refresh: the file comes from the live process"
 mkledger; reset_proc
-mkproc 101 "$WT" "ORCA_TERMINAL_HANDLE=term_live_1" /usr/local/bin/claude
+mkproc 101 "$WT" "PLUGLY_TERMINAL_HANDLE=term_live_1" /usr/local/bin/claude
 OUT="$(lh)"; RC=$?
 check "live agent: the file holds its handle (not the ledger's stale one), exit 0" '[ "$RC" = 0 ] && [ "$(field w-one 1)" = term_live_1 ]'
 check "the line is handle, host, agent, pid, written-at UTC (5 tab fields)" '[ "$(awk -F"\t" "{print NF}" "$(file w-one)")" = 5 ] && [ "$(field w-one 2)" = local ] && [ "$(field w-one 3)" = claude ] && [ "$(field w-one 4)" = 101 ] && field w-one 5 | grep -Eq "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"'
@@ -82,33 +82,33 @@ lh --quiet
 cm_lane_handle w-one 2>"$ROOT/err" >"$ROOT/out"; RC=$?
 check "no agent: the file says dead and the reader refuses (exit 1), prints nothing" '[ "$(field w-one 1)" = "-" ] && [ "$RC" = 1 ] && [ ! -s "$ROOT/out" ] && grep -q "no usable live agent" "$ROOT/err"'
 check "...even though the ledger still holds a handle for the lane (no fallback to it)" '[ "$(jq -r ".workers[\"w-one\"].terminal" "$CM_HOME/ledger.json")" = term_stale ]'
-mkproc 102 "$WT" "ORCA_TERMINAL_HANDLE=term_back" claude
+mkproc 102 "$WT" "PLUGLY_TERMINAL_HANDLE=term_back" claude
 lh --quiet
 check "the agent comes back: the next refresh replaces the dead mark" '[ "$(cm_lane_handle w-one 2>/dev/null)" = term_back ]'
 
 echo "--- duplicates, hand-started agents, inherited handles"
 reset_proc; mkledger
-mkproc 103 "$WT" "ORCA_TERMINAL_HANDLE=term_a" claude
-mkproc 104 "$WT" "ORCA_TERMINAL_HANDLE=term_b" claude
+mkproc 103 "$WT" "PLUGLY_TERMINAL_HANDLE=term_a" claude
+mkproc 104 "$WT" "PLUGLY_TERMINAL_HANDLE=term_b" claude
 OUT="$(lh)"
 check "two agents with different handles: marked dead (send to neither)" '[ "$(field w-one 1)" = "-" ] && grep -Eq "^w-one	-	duplicate" <<<"$OUT"'
 reset_proc; mkledger
-mkproc 105 "$WT" "ORCA_TERMINAL_HANDLE=term_a" claude
+mkproc 105 "$WT" "PLUGLY_TERMINAL_HANDLE=term_a" claude
 mkproc 106 "$WT" "" claude
 OUT="$(lh)"
-check "an Orca agent plus a hand-started one (no handle): marked dead" '[ "$(field w-one 1)" = "-" ] && grep -Eq "^w-one	-	duplicate" <<<"$OUT"'
+check "a Plugly agent plus a hand-started one (no handle): marked dead" '[ "$(field w-one 1)" = "-" ] && grep -Eq "^w-one	-	duplicate" <<<"$OUT"'
 reset_proc; mkledger
 mkproc 107 "$WT" "" claude
 OUT="$(lh)"
 check "a lone hand-started agent has no handle to send to: marked dead (no-handle)" '[ "$(field w-one 1)" = "-" ] && grep -Eq "^w-one	-	no-handle" <<<"$OUT"'
 reset_proc; mkledger
-mkproc 108 "$WT" "ORCA_TERMINAL_HANDLE=term_dev_old" claude
+mkproc 108 "$WT" "PLUGLY_TERMINAL_HANDLE=term_dev_old" claude
 OUT="$(lh)"
 check "a live handle that is ANOTHER lane's ledger terminal (an inherited variable): marked dead, ledger untouched" '[ "$(field w-one 1)" = "-" ] && grep -Eq "^w-one	-	held" <<<"$OUT" && [ "$(jq -r ".workers[\"w-one\"].terminal" "$CM_HOME/ledger.json")" = term_stale ]'
 
 echo "--- an undecidable check leaves the file; a stale file is never trusted"
 reset_proc; mkledger
-mkproc 109 "$WT" "ORCA_TERMINAL_HANDLE=term_keep" claude
+mkproc 109 "$WT" "PLUGLY_TERMINAL_HANDLE=term_keep" claude
 lh --quiet
 before="$(cat "$(file w-one)")"
 OUT="$(CM_PROC_ROOT="$ROOT/no-such-proc" "$LH")"
@@ -134,7 +134,7 @@ echo "--- file missing or empty: re-checked, never the ledger handle"
 rm -rf -- "${CM_HOME:?}/lanes"; mkledger; reset_proc
 CM_PROC_ROOT="$P" cm_lane_handle w-one 2>"$ROOT/err" >"$ROOT/out"; RC=$?
 check "missing file, no agent: re-checked, marked dead, refused (exit 1), NOT the ledger term_stale" '[ "$RC" = 1 ] && [ ! -s "$ROOT/out" ] && [ "$(field w-one 1)" = "-" ] && grep -q "re-checking" "$ROOT/err"'
-rm -rf -- "${CM_HOME:?}/lanes"; mkproc 150 "$WT" "ORCA_TERMINAL_HANDLE=term_found" claude
+rm -rf -- "${CM_HOME:?}/lanes"; mkproc 150 "$WT" "PLUGLY_TERMINAL_HANDLE=term_found" claude
 CM_PROC_ROOT="$P" cm_lane_handle w-one 2>"$ROOT/err" >"$ROOT/out"; RC=$?
 check "missing file, agent alive: the re-check finds it and the reader prints the LIVE handle" '[ "$RC" = 0 ] && [ "$(cat "$ROOT/out")" = term_found ]'
 rm -rf -- "${CM_HOME:?}/lanes"; mkdir -p "$CM_HOME/lanes/w-one"; : > "$(file w-one)"; reset_proc
@@ -166,7 +166,7 @@ cm_lane_handle_write w-one 'x;y' local claude 1 2>/dev/null; RC=$?
 check "writer refuses a handle with a shell metacharacter" '[ "$RC" = 1 ]'
 cm_lane_handle_write '../x' term_a local claude 1 2>/dev/null; RC=$?
 check "writer refuses a lane that is not a plain token" '[ "$RC" = 1 ] && [ ! -e "$CM_HOME/lanes/../x" ]'
-rm -rf -- "${CM_HOME:?}/lanes"; reset_proc; mkproc 110 "$WT" "ORCA_TERMINAL_HANDLE=term_dry" claude
+rm -rf -- "${CM_HOME:?}/lanes"; reset_proc; mkproc 110 "$WT" "PLUGLY_TERMINAL_HANDLE=term_dry" claude
 OUT="$(lh --dry-run)"
 check "--dry-run reports the refresh, writes no file and leaves the ledger alone" 'grep -q "refreshed" <<<"$OUT" && [ ! -e "$CM_HOME/lanes" ] && [ "$(jq -r ".workers[\"w-one\"].terminal" "$CM_HOME/ledger.json")" = term_stale ]'
 OUT="$(lh --worker w-two)"
@@ -186,8 +186,8 @@ check "two worker ids that differ only by case (one directory on a case-insensit
 echo "--- real-ledger shapes: a lane is a group of workers; colons in lane names; dead records"
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
 jq --arg a "$WT2" '.workers["w-two"].lane = "epic:project-x" | .workers["w-one"].lane = "epic:project-x"' "$CM_HOME/ledger.json" > "$ROOT/l.json" && mv "$ROOT/l.json" "$CM_HOME/ledger.json"
-mkproc 130 "$WT" "ORCA_TERMINAL_HANDLE=term_grp_a" claude
-mkproc 131 "$WT2" "ORCA_TERMINAL_HANDLE=term_grp_b" claude
+mkproc 130 "$WT" "PLUGLY_TERMINAL_HANDLE=term_grp_a" claude
+mkproc 131 "$WT2" "PLUGLY_TERMINAL_HANDLE=term_grp_b" claude
 OUT="$(lh)"
 check "two workers in ONE lane (colon in its name): each has its own file and handle, nothing ambiguous or invalid" '[ "$(field w-one 1)" = term_grp_a ] && [ "$(field w-two 1)" = term_grp_b ] && ! grep -Eq "	(ambiguous|invalid)	" <<<"$OUT"'
 check "...and --get takes the worker id, so a child spawned into an occupied lane is reachable" '[ "$(lh --get w-two 2>/dev/null)" = term_grp_b ]'
@@ -199,26 +199,26 @@ cm_lane_handle w-one 2>/dev/null >"$ROOT/out"; RC=$?
 check "missing file + the worker's record is DEAD (gone) and still holds a handle: that handle is never used (exit 3)" '[ "$RC" = 3 ] && [ ! -s "$ROOT/out" ]'
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
 jq 'del(.workers[].host)' "$CM_HOME/ledger.json" > "$ROOT/l.json" && mv "$ROOT/l.json" "$CM_HOME/ledger.json"
-mkproc 120 "$WT" "ORCA_TERMINAL_HANDLE=term_shared" claude
-mkproc 121 "$WT2" "ORCA_TERMINAL_HANDLE=term_shared" claude
+mkproc 120 "$WT" "PLUGLY_TERMINAL_HANDLE=term_shared" claude
+mkproc 121 "$WT2" "PLUGLY_TERMINAL_HANDLE=term_shared" claude
 OUT="$(lh)"
 check "two lanes (rows with no host field) whose agents carry ONE handle: both marked dead (held), neither can be sent to" '[ "$(field w-one 1)" = "-" ] && [ "$(field w-two 1)" = "-" ] && [ "$(printf "%s\n" "$OUT" | grep -c "	held	")" = 2 ]'
 reset_proc; mkledger; rm -rf -- "${CM_HOME:?}/lanes"
-mkproc 122 "$WT" "ORCA_TERMINAL_HANDLE=term_mine" claude
+mkproc 122 "$WT" "PLUGLY_TERMINAL_HANDLE=term_mine" claude
 jq '.workers["other-lane"] = {host: "local", state: "running"}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && mv "$ROOT/l.json" "$CM_HOME/ledger.json"   # a live record that is not looked at (no path)
 mkdir -p "$CM_HOME/lanes/other-lane"; printf 'term_mine\tlocal\tclaude\t-\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$CM_HOME/lanes/other-lane/handle"
 OUT="$(lh --worker w-one)"
 check "--lane: a handle another lane's FRESH file already holds is held, even though that lane is not in this run" '[ "$(field w-one 1)" = "-" ] && grep -q "fresh handle file" <<<"$OUT"'
 reset_proc; mkledger; rm -rf -- "${CM_HOME:?}/lanes"
 # (a second pass of the lane-in-this-run rule: a worker looked at in this run is judged by this run, not by its old file)
-mkproc 132 "$WT" "ORCA_TERMINAL_HANDLE=term_order" claude
+mkproc 132 "$WT" "PLUGLY_TERMINAL_HANDLE=term_order" claude
 mkdir -p "$CM_HOME/lanes/w-two"; printf 'term_order\tlocal\tclaude\t9\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$CM_HOME/lanes/w-two/handle"
 OUT="$(lh)"
 check "a fresh file of a worker that IS in this run does not decide: w-one refreshed whatever the ledger order" '[ "$(field w-one 1)" = term_order ] && grep -Eq "^w-one	term_order	refreshed" <<<"$OUT"'
 echo "--- concurrent refresh"
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
-mkproc 111 "$WT" "ORCA_TERMINAL_HANDLE=term_race" claude
-mkproc 112 "$WT2" "ORCA_TERMINAL_HANDLE=term_race2" claude
+mkproc 111 "$WT" "PLUGLY_TERMINAL_HANDLE=term_race" claude
+mkproc 112 "$WT2" "PLUGLY_TERMINAL_HANDLE=term_race2" claude
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do lh --quiet & done
 bad_reads=0
 for _ in $(seq 1 60); do
@@ -236,13 +236,13 @@ check "...and the end state is the live handle for each lane, no temp files left
 # a finished (gone) record of another worker that still carries the live handle does not hold it
 mkledger; reset_proc; rm -rf -- "${CM_HOME:?}/lanes"
 jq '.workers["w-old"] = {lane: "lane-a", host: "local", state: "gone", terminal: "term_fin"}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && mv "$ROOT/l.json" "$CM_HOME/ledger.json"
-mkproc 140 "$WT" "ORCA_TERMINAL_HANDLE=term_fin" claude
+mkproc 140 "$WT" "PLUGLY_TERMINAL_HANDLE=term_fin" claude
 OUT="$(lh)"
 check "a finished record of another worker holds no handle: the live worker is refreshed, not held" '[ "$(field w-one 1)" = term_fin ] && grep -Eq "^w-one	term_fin	refreshed" <<<"$OUT"'
 
 echo "--- a failed write never leaves the old handle to be served"
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
-mkproc 160 "$WT" "ORCA_TERMINAL_HANDLE=tFirst" claude
+mkproc 160 "$WT" "PLUGLY_TERMINAL_HANDLE=tFirst" claude
 lh --quiet
 check "setup: the first run wrote tFirst" '[ "$(field w-one 1)" = tFirst ]'
 reset_proc
@@ -257,13 +257,13 @@ else
   CM_PROC_ROOT="$P" cm_lane_handle w-one 2>/dev/null >"$ROOT/out"; RC=$?
   check "...not even when the re-check can run but cannot write" '[ "$(cat "$ROOT/out")" != tFirst ] && [ "$RC" != 0 ]'
   chmod 755 "$CM_HOME/lanes/w-one"
-  mkproc 161 "$WT" "ORCA_TERMINAL_HANDLE=tSecond" claude
+  mkproc 161 "$WT" "PLUGLY_TERMINAL_HANDLE=tSecond" claude
   CM_PROC_ROOT="$P" cm_lane_handle w-one 2>/dev/null >"$ROOT/out"; RC=$?
   check "the directory is writable again: the next read re-checks, writes, and the failure marker is cleared" '[ "$RC" = 0 ] && [ "$(cat "$ROOT/out")" = tSecond ] && [ ! -e "$CM_HOME/lanes/.failed/w-one" ]'
 fi
 chmod 755 "$CM_HOME/lanes/w-one" 2>/dev/null || true
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
-mkproc 162 "$WT" "ORCA_TERMINAL_HANDLE=tOld" claude
+mkproc 162 "$WT" "PLUGLY_TERMINAL_HANDLE=tOld" claude
 lh --quiet
 mkdir -p "$CM_HOME/lanes/.failed"; : > "$CM_HOME/lanes/.failed/w-one"
 reset_proc
@@ -274,7 +274,7 @@ echo "--- ids and fields that would forge a row are refused"
 reset_proc; rm -rf -- "${CM_HOME:?}/lanes"
 jq -n --arg a "$WT" --arg b "$WT2" '{workers: {"x\nw-b": {host: "local", path: $a, state: "running"},
     "w-b": {host: "local", path: $b, state: "running"}}}' > "$CM_HOME/ledger.json"
-mkproc 170 "$WT" "ORCA_TERMINAL_HANDLE=tEvil" claude
+mkproc 170 "$WT" "PLUGLY_TERMINAL_HANDLE=tEvil" claude
 OUT="$(lh)"
 check "a ledger key with a newline is refused, not split into a row for w-b" 'grep -Eq "^\"x\\\\nw-b\"	-	invalid" <<<"$OUT" && [ "$(field w-b 1)" = "-" ]'
 check "...and w-b never holds the foreign agent's handle" '! grep -rq tEvil "$CM_HOME/lanes"'
@@ -334,7 +334,7 @@ OUT="$(CM_PROC_ROOT="$ROOT/no-such-proc" "$LH")"
 check "an undecidable check shows no handle in the table (the ledger terminal is not a usable handle)" 'grep -Eq "^w-one	-	unknown" <<<"$OUT" && ! grep -q term_stale <<<"$OUT"'
 
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
-mkproc 191 "$WT" "ORCA_TERMINAL_HANDLE=term_shared" claude
+mkproc 191 "$WT" "PLUGLY_TERMINAL_HANDLE=term_shared" claude
 mkdir -p "$CM_HOME/lanes/w-old"; printf 'term_shared\tlocal\tclaude\t1\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$CM_HOME/lanes/w-old/handle"
 jq '.workers["w-old"] = {host: "local", path: "/x", state: "gone"}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && mv "$ROOT/l.json" "$CM_HOME/ledger.json"
 OUT="$(lh --worker w-one)"
@@ -348,11 +348,11 @@ mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
 cm_lane_handle_write w-one T1 local claude 99999
 cm_lane_handle w-one 2>"$ROOT/err" >"$ROOT/out"; RC=$?
 check "fresh file, its pid does not exist: treated as stale, re-checked, refused (exit 1), NOT T1" '[ "$RC" = 1 ] && [ ! -s "$ROOT/out" ] && grep -q "agent pid 99999 is gone" "$ROOT/err" && [ "$(field w-one 1)" = "-" ]'
-rm -rf -- "${CM_HOME:?}/lanes"; mkproc 200 "$WT" "ORCA_TERMINAL_HANDLE=T2" claude
+rm -rf -- "${CM_HOME:?}/lanes"; mkproc 200 "$WT" "PLUGLY_TERMINAL_HANDLE=T2" claude
 cm_lane_handle_write w-one T2 local claude 200
 cm_lane_handle w-one 2>"$ROOT/err" >"$ROOT/out"; RC=$?
 check "fresh file, its pid alive and holding the handle: served as is, no re-check" '[ "$RC" = 0 ] && [ "$(cat "$ROOT/out")" = T2 ] && ! grep -q "re-checking" "$ROOT/err"'
-reset_proc; mkproc 200 "$WT" "ORCA_TERMINAL_HANDLE=T_OTHER" claude
+reset_proc; mkproc 200 "$WT" "PLUGLY_TERMINAL_HANDLE=T_OTHER" claude
 cm_lane_handle w-one 2>"$ROOT/err" >"$ROOT/out"; RC=$?
 check "fresh file, the pid now holds ANOTHER terminal (pid reuse): stale, re-checked, the live handle served" '[ "$RC" = 0 ] && [ "$(cat "$ROOT/out")" = T_OTHER ] && grep -q "does not carry terminal T2" "$ROOT/err"'
 rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
@@ -374,9 +374,9 @@ check "...but the dead mark (a lone dash) is still written" '[ "$RC" = 0 ] && [ 
 mkdir -p "$CM_HOME/lanes/w-one"; printf -- '--json\tlocal\tclaude\t-\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$(file w-one)"
 cm_lane_handle w-one 2>/dev/null >"$ROOT/out"; RC=$?
 check "the reader never serves a hand-written --json: bad, re-checked, refused" '[ "$(cat "$ROOT/out")" != --json ] && [ "$RC" != 0 ]'
-rm -rf -- "${CM_HOME:?}/lanes"; mkproc 201 "$WT" "ORCA_TERMINAL_HANDLE=-" claude
+rm -rf -- "${CM_HOME:?}/lanes"; mkproc 201 "$WT" "PLUGLY_TERMINAL_HANDLE=-" claude
 OUT="$(lh)"
-check "live-agent.sh: ORCA_TERMINAL_HANDLE=- in an agent's environment is no handle (marked dead, ledger terminal not set to -)" 'grep -Eq "^w-one	-	no-handle" <<<"$OUT" && [ "$(jq -r ".workers[\"w-one\"].terminal" "$CM_HOME/ledger.json")" != "-" ]'
+check "live-agent.sh: PLUGLY_TERMINAL_HANDLE=- in an agent's environment is no handle (marked dead, ledger terminal not set to -)" 'grep -Eq "^w-one	-	no-handle" <<<"$OUT" && [ "$(jq -r ".workers[\"w-one\"].terminal" "$CM_HOME/ledger.json")" != "-" ]'
 cm_worker_set_handle w-one -x 2>/dev/null; RC=$?
 check "cm_worker_set_handle refuses a dash-led handle" '[ "$RC" = 1 ]'
 
@@ -393,7 +393,7 @@ rm -f -- "${CM_HOME:?}/lanes/w-one"; rm -rf -- "${CM_HOME:?}/lanes"
 
 echo "--- review round 3: reasons, held_by, symlinks"
 rm -rf -- "${CM_HOME:?}/lanes"; mkledger; reset_proc
-mkproc 210 "$WT" "ORCA_TERMINAL_HANDLE=T_unr" claude
+mkproc 210 "$WT" "PLUGLY_TERMINAL_HANDLE=T_unr" claude
 cm_lane_handle_write w-one T_unr local claude 210
 chmod 000 "$P/210/environ"
 if [ -r "$P/210/environ" ]; then echo "SKIP unreadable-environ case: this user reads a mode 000 file (root)"; else
@@ -401,7 +401,7 @@ if [ -r "$P/210/environ" ]; then echo "SKIP unreadable-environ case: this user r
   check "an unreadable environ is named as such, not as a gone pid" 'grep -q "cannot be inspected (environ unreadable)" "$ROOT/err" && ! grep -q "is gone" "$ROOT/err"'
 fi
 chmod 644 "$P/210/environ"
-reset_proc; mkproc 211 "$WT" "ORCA_TERMINAL_HANDLE=T_else" claude
+reset_proc; mkproc 211 "$WT" "PLUGLY_TERMINAL_HANDLE=T_else" claude
 cm_lane_handle_write w-one T_was local claude 211
 cm_lane_handle w-one 2>"$ROOT/err" >/dev/null
 check "a pid carrying another terminal is named as such" 'grep -q "agent pid 211 does not carry terminal T_was" "$ROOT/err"'
@@ -411,18 +411,18 @@ cm_lane_handle w-one 2>"$ROOT/err" >/dev/null
 check "a gone pid is named as gone" 'grep -q "agent pid 99998 is gone" "$ROOT/err"'
 
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
-mkproc 220 "$WT" "ORCA_TERMINAL_HANDLE=term_reused" claude
+mkproc 220 "$WT" "PLUGLY_TERMINAL_HANDLE=term_reused" claude
 mkdir -p "$CM_HOME/lanes/w-old2"; printf 'term_reused\tlocal\tclaude\t99997\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$CM_HOME/lanes/w-old2/handle"
 jq '.workers["w-old2"] = {host: "local", state: "running"}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && mv "$ROOT/l.json" "$CM_HOME/ledger.json"
 OUT="$(lh --worker w-one)"
 check "held_by: a fresh file whose agent pid is gone holds nothing: a reused terminal is not held by its dead former agent" '[ "$(field w-one 1)" = term_reused ] && grep -Eq "^w-one	term_reused	refreshed" <<<"$OUT"'
-reset_proc; mkproc 221 "$WT" "ORCA_TERMINAL_HANDLE=term_reused" claude; mkproc 222 "$WT2" "ORCA_TERMINAL_HANDLE=term_reused" claude
+reset_proc; mkproc 221 "$WT" "PLUGLY_TERMINAL_HANDLE=term_reused" claude; mkproc 222 "$WT2" "PLUGLY_TERMINAL_HANDLE=term_reused" claude
 printf 'term_reused\tlocal\tclaude\t222\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$CM_HOME/lanes/w-old2/handle"
 OUT="$(lh --worker w-one)"
 check "...but the same file with its agent ALIVE and carrying the terminal still holds it" '[ "$(field w-one 1)" = "-" ] && grep -q "fresh handle file" <<<"$OUT"'
 
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
-mkproc 230 "$WT" "ORCA_TERMINAL_HANDLE=term_two" claude; mkproc 229 "$WT" "ORCA_TERMINAL_HANDLE=term_two" claude; mkproc 231 "$WT" "ORCA_TERMINAL_HANDLE=term_two" claude
+mkproc 230 "$WT" "PLUGLY_TERMINAL_HANDLE=term_two" claude; mkproc 229 "$WT" "PLUGLY_TERMINAL_HANDLE=term_two" claude; mkproc 231 "$WT" "PLUGLY_TERMINAL_HANDLE=term_two" claude
 lh --quiet
 check "several processes with one handle: the file records the lowest pid (the parent), not the first by string order" '[ "$(field w-one 4)" = 229 ]'
 
@@ -477,7 +477,7 @@ check "the reader loop ran during the writes ($reads reads) and never saw an emp
 echo "--- an installed copy (lib.sh + the two helpers) still checks lanes"
 BIN="$ROOT/bin"; mkdir -p "$BIN"
 cp "$SCRIPTS/lib.sh" "$SCRIPTS/lane-handles.sh" "$SCRIPTS/live-agent.sh" "$BIN/"
-mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc; mkproc 180 "$WT" "ORCA_TERMINAL_HANDLE=term_inst" claude
+mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc; mkproc 180 "$WT" "PLUGLY_TERMINAL_HANDLE=term_inst" claude
 # shellcheck disable=SC2031  # the subshell sources the installed copy of lib.sh on purpose; CM_HOME is exported at the top
 (. "$BIN/lib.sh"; CM_PROC_ROOT="$P" cm_lane_handle w-one 2>/dev/null >"$ROOT/out"; echo $? > "$ROOT/rc")
 check "installed copy WITH lane-handles.sh and live-agent.sh: a missing file is re-checked and the live handle served" '[ "$(cat "$ROOT/rc")" = 0 ] && [ "$(cat "$ROOT/out")" = term_inst ]'
@@ -490,7 +490,7 @@ check "the OLD two-file copy fails closed (exit 3) and the log names the missing
 
 echo "--- round 5: empty id, per-lane lock, missing observer, debris, symlinked .failed"
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
-mkproc 101 "$WT" "ORCA_TERMINAL_HANDLE=term_live_1" claude
+mkproc 101 "$WT" "PLUGLY_TERMINAL_HANDLE=term_live_1" claude
 OUT="$("$LH" --get "" 2>/dev/null)"; RC=$?
 check "--get with an empty id exits 2 and prints no table" '[ "$RC" = 2 ] && [ -z "$OUT" ]'
 OUT="$("$LH" --worker "" 2>/dev/null)"; RC=$?
@@ -560,7 +560,7 @@ check "live-agent.sh missing next to lane-handles.sh: exit 1 even with --quiet, 
 
 # debris of an interrupted write, and markers of finished workers, are swept by a full run
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc
-mkproc 101 "$WT" "ORCA_TERMINAL_HANDLE=term_live_1" claude
+mkproc 101 "$WT" "PLUGLY_TERMINAL_HANDLE=term_live_1" claude
 mkdir -p "$CM_HOME/lanes/w-one" "$CM_HOME/lanes/.failed"
 : > "$CM_HOME/lanes/w-one/.handle.OLD123"; touch -d '10 minutes ago' "$CM_HOME/lanes/w-one/.handle.OLD123"
 : > "$CM_HOME/lanes/w-one/.handle.NEW456"
@@ -576,7 +576,7 @@ rm -rf -- "${CM_HOME:?}/lanes"
 
 # the reader fails closed when lanes/.failed is a symlink, even with a fresh file
 mkledger; reset_proc
-mkproc 101 "$WT" "ORCA_TERMINAL_HANDLE=term_live_1" claude
+mkproc 101 "$WT" "PLUGLY_TERMINAL_HANDLE=term_live_1" claude
 lh --quiet
 cm_lane_handle w-one 2>/dev/null >"$ROOT/out"; RC=$?
 check "baseline: a fresh file with a live agent is served" '[ "$RC" = 0 ] && [ "$(cat "$ROOT/out")" = term_live_1 ]'
@@ -710,76 +710,40 @@ echo "--- the checks themselves"
 PIPE_GREP_Q='printf [^|]*[|] *grep -[A-Za-z]*q'
 check "no check pipes printf into grep -q (SIGPIPE under pipefail fails a correct output when the host is loaded): here-strings only" '! grep -nE "$PIPE_GREP_Q" "$HERE/lane-handles.sh"'
 
-echo "--- the Plugly terminal handle: _cm_lane_agent_alive and lane-handles.sh read PLUGLY_TERMINAL_HANDLE first, else ORCA_TERMINAL_HANDLE"
+echo "--- the Plugly terminal handle: _cm_lane_agent_alive and lane-handles.sh read PLUGLY_TERMINAL_HANDLE"
 # shellcheck disable=SC2059  # the format carries the NUL separators on purpose
 penv() { local pid="$1" fmt="$2"; shift 2; printf "$fmt" "$@" > "$P/$pid/environ"; }
 alive() { _cm_lane_agent_alive "$@" 2>/dev/null; echo $?; }
 reset_proc; mkproc 401 "$WT" "" claude
 penv 401 'HOME=/h\0PLUGLY_TERMINAL_HANDLE=term_plug\0'
-check "plugly (a): only PLUGLY set: the file handle equal to it is alive (0)" '[ "$(alive 401 term_plug)" = 0 ]'
-penv 401 'HOME=/h\0ORCA_TERMINAL_HANDLE=term_orca\0'
-check "plugly (b): only ORCA set: alive (0) for it, 2 for another handle (unchanged)" '[ "$(alive 401 term_orca)" = 0 ] && [ "$(alive 401 term_other)" = 2 ]'
-# both set, non-empty and different is AMBIGUOUS: cannot tell which terminal the agent holds, 3 (fail closed, as an unreadable environ)
-penv 401 'ORCA_TERMINAL_HANDLE=term_orca\0PLUGLY_TERMINAL_HANDLE=term_plug\0'
-check "plugly (c1): both set and different, ORCA first: ambiguous, 3 for either handle and for a third" '[ "$(alive 401 term_plug)" = 3 ] && [ "$(alive 401 term_orca)" = 3 ] && [ "$(alive 401 term_other)" = 3 ]'
-penv 401 'PLUGLY_TERMINAL_HANDLE=term_plug\0ORCA_TERMINAL_HANDLE=term_orca\0'
-check "plugly (c2): both set and different, PLUGLY first: ambiguous, 3" '[ "$(alive 401 term_plug)" = 3 ] && [ "$(alive 401 term_orca)" = 3 ]'
-penv 401 'ORCA_TERMINAL_HANDLE=term_orca\0PLUGLY_TERMINAL_HANDLE=term_plug'
-check "plugly (c3): PLUGLY last with no closing NUL: still read, ambiguous, 3" '[ "$(alive 401 term_plug)" = 3 ] && [ "$(alive 401 term_orca)" = 3 ]'
-penv 401 'PLUGLY_TERMINAL_HANDLE=term_same\0ORCA_TERMINAL_HANDLE=term_same\0'
-check "plugly (d): both set and equal: alive (0)" '[ "$(alive 401 term_same)" = 0 ]'
-penv 401 'PLUGLY_TERMINAL_HANDLE=\0ORCA_TERMINAL_HANDLE=term_orca\0'
-check "plugly (e1): PLUGLY set but empty, ORCA first or last, ORCA set: ORCA is the handle" '[ "$(alive 401 term_orca)" = 0 ] && [ "$(alive 401 term_plug)" = 2 ]'
-penv 401 'ORCA_TERMINAL_HANDLE=term_orca\0PLUGLY_TERMINAL_HANDLE=\0'
-check "plugly (e2): ORCA first, PLUGLY empty after it: ORCA is the handle" '[ "$(alive 401 term_orca)" = 0 ]'
+check "plugly (a): PLUGLY set: alive (0) for it, 2 for another handle" '[ "$(alive 401 term_plug)" = 0 ] && [ "$(alive 401 term_other)" = 2 ]'
+penv 401 'HOME=/h\0PLUGLY_TERMINAL_HANDLE=term_plug'
+check "plugly (b): PLUGLY last with no closing NUL: still read (0)" '[ "$(alive 401 term_plug)" = 0 ]'
 penv 401 'PLUGLY_TERMINAL_HANDLE=\0HOME=/h\0'
-check "plugly (e3): PLUGLY empty and no ORCA: 2 (an empty PLUGLY is not a terminal)" '[ "$(alive 401 term_orca)" = 2 ]'
-penv 401 'PLUGLY_TERMINAL_HANDLE=bad;rm -rf\0ORCA_TERMINAL_HANDLE=term_orca\0'
-check "plugly (f1): hostile PLUGLY beside ORCA never falls back to ORCA: ambiguous, 3 (never 0)" '[ "$(alive 401 term_orca)" = 3 ]'
-penv 401 'ORCA_TERMINAL_HANDLE=term_orca\0PLUGLY_TERMINAL_HANDLE=-x\0'
-check "plugly (f2): a hostile PLUGLY after ORCA: ambiguous, 3 (never 0)" '[ "$(alive 401 term_orca)" = 3 ]'
+check "plugly (c): PLUGLY empty: 2 (an empty PLUGLY is not a terminal)" '[ "$(alive 401 term_plug)" = 2 ]'
 penv 401 'PLUGLY_TERMINAL_HANDLE=bad;rm -rf\0HOME=/h\0'
-check "plugly (f3): hostile PLUGLY alone: 2 (it is not the file handle), as before" '[ "$(alive 401 term_orca)" = 2 ]'
+check "plugly (d1): hostile PLUGLY (semicolon/spaces): 2 (not a handle)" '[ "$(alive 401 term_plug)" = 2 ]'
+penv 401 'HOME=/h\0PLUGLY_TERMINAL_HANDLE=-x\0'
+check "plugly (d2): hostile PLUGLY (leading dash): 2 (not a handle)" '[ "$(alive 401 term_plug)" = 2 ]'
 penv 401 'PLUGLY_TERMINAL_HANDLE=term_first\0HOME=/h\0PLUGLY_TERMINAL_HANDLE=term_last\0'
-check "plugly (dup): PLUGLY twice with different values: the FIRST counts (0 for it, 2 for the last)" '[ "$(alive 401 term_first)" = 0 ] && [ "$(alive 401 term_last)" = 2 ]'
-penv 401 'ORCA_TERMINAL_HANDLE=term_first\0ORCA_TERMINAL_HANDLE=term_last\0'
-check "plugly (dup): ORCA twice with different values and no PLUGLY: the FIRST counts" '[ "$(alive 401 term_first)" = 0 ] && [ "$(alive 401 term_last)" = 2 ]'
-penv 401 'PLUGLY_TERMINAL_HANDLE=\0PLUGLY_TERMINAL_HANDLE=term_late\0ORCA_TERMINAL_HANDLE=term_orca\0'
-check "plugly (dup): an empty first PLUGLY counts, a later non-empty one is ignored: ORCA is the handle" '[ "$(alive 401 term_orca)" = 0 ] && [ "$(alive 401 term_late)" = 2 ]'
+check "plugly (dup1): PLUGLY twice with different values: the FIRST counts (0 for it, 2 for the last)" '[ "$(alive 401 term_first)" = 0 ] && [ "$(alive 401 term_last)" = 2 ]'
+penv 401 'PLUGLY_TERMINAL_HANDLE=\0PLUGLY_TERMINAL_HANDLE=term_late\0HOME=/h\0'
+check "plugly (dup2): an empty first PLUGLY counts, a later non-empty one is ignored: 2" '[ "$(alive 401 term_late)" = 2 ]'
 penv 401 'HOME=/h\0'
-check "plugly: neither set: 2 (carries no terminal), as before" '[ "$(alive 401 term_orca)" = 2 ]'
+check "plugly: unset: 2 (carries no terminal)" '[ "$(alive 401 term_plug)" = 2 ]'
 check "plugly: a gone pid is still 1" '[ "$(alive 99991 term_plug)" = 1 ]'
 penv 401 'PLUGLY_TERMINAL_HANDLE=term_plug\0'; chmod 000 "$P/401/environ"
 if [ -r "$P/401/environ" ]; then echo "SKIP unreadable-environ case: this user reads a mode 000 file (root)"; else
   check "plugly: an unreadable environ is still 3 (fail closed)" '[ "$(alive 401 term_plug)" = 3 ]'
 fi
 chmod 644 "$P/401/environ"
-# end to end through lane-handles.sh: a lane already on Plugly (ORCA unset) is found and its file written
+# end to end through lane-handles.sh: a lane on Plugly is found and its file written
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc; mkproc 410 "$WT" "" claude
 penv 410 'HOME=/h\0PLUGLY_TERMINAL_HANDLE=term_on_plugly\0'
 lh --quiet
-check "plugly: lane-handles.sh finds a lane that only has PLUGLY_TERMINAL_HANDLE and records its handle" '[ "$(field w-one 1)" = term_on_plugly ] && [ "$(field w-one 4)" = 410 ]'
+check "plugly: lane-handles.sh finds a lane with PLUGLY_TERMINAL_HANDLE and records its handle" '[ "$(field w-one 1)" = term_on_plugly ] && [ "$(field w-one 4)" = 410 ]'
 cm_lane_handle w-one >"$ROOT/out" 2>/dev/null; RC=$?
 check "plugly: ...and the reader serves it (the pid check agrees)" '[ "$RC" = 0 ] && [ "$(cat "$ROOT/out")" = term_on_plugly ]'
-mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc; mkproc 411 "$WT" "" claude
-penv 411 'ORCA_TERMINAL_HANDLE=term_inherited\0PLUGLY_TERMINAL_HANDLE=term_real_plugly\0'
-OUT="$(lh)"
-check "plugly: an agent started from an Orca shell (both set, different): ambiguous, reported no-handle, no handle written" '[ "$(field w-one 1)" = "-" ] && grep -Eq "^w-one	-	no-handle" <<<"$OUT"'
-check "plugly: ...neither candidate is in any lane file or the ledger" '! grep -rqE "term_inherited|term_real_plugly" "$CM_HOME/lanes" "$CM_HOME/ledger.json"'
-# the mirror: an agent in an Orca terminal (the listed ledger terminal) that inherited a PLUGLY handle from the shell that started the Orca daemon
-mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc; mkproc 412 "$WT" "" claude
-penv 412 'ORCA_TERMINAL_HANDLE=term_stale\0PLUGLY_TERMINAL_HANDLE=term_inherited_plugly\0'
-OUT="$(lh)"
-check "plugly: an Orca agent with an inherited PLUGLY handle: no-handle, the inherited handle is never written" '[ "$(field w-one 1)" = "-" ] && grep -Eq "^w-one	-	no-handle" <<<"$OUT" && ! grep -rq term_inherited_plugly "$CM_HOME/lanes" "$CM_HOME/ledger.json"'
-cm_lane_handle w-one >"$ROOT/out" 2>/dev/null; RC=$?
-check "plugly: ...and the reader serves nothing (no send)" '[ "$RC" != 0 ] && [ ! -s "$ROOT/out" ]'
-# an old file (written before this rule) whose pid now reads as ambiguous is stale, never served
-mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc; mkproc 413 "$WT" "" claude
-penv 413 'HOME=/h\0ORCA_TERMINAL_HANDLE=term_old\0'
-lh --quiet
-penv 413 'ORCA_TERMINAL_HANDLE=term_old\0PLUGLY_TERMINAL_HANDLE=term_other\0'
-_cm_lane_handle_read w-one
-check "plugly: a fresh file whose pid is now ambiguous reads as stale (cannot tell), never fresh" '[ "$LH_STATE" = stale ] && grep -q "two different terminal handles" <<<"$LH_WHY"'
 rm -rf -- "${CM_HOME:?}/lanes"
 
 echo

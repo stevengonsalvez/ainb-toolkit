@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # runtime-check.sh: the tick's runtime restart check (SKILL.md § Resume, after the discover step).
-# An Orca RUNTIME restart (no VM reboot: scripts/boot-sweep.sh never runs) changes every terminal
+# A Plugly RUNTIME restart (no VM reboot: scripts/boot-sweep.sh never runs) changes every terminal
 # handle, resumes the sessions and silently kills the /loop wake of each standing lane. This
 # finds those lanes on THIS host, refreshes their ledger handles by worktree path, and nudges
 # them through boot-sweep.sh's own decision and nudge core (same safety checks, one nudge,
@@ -16,18 +16,18 @@
 #
 # For every standing local lane in the ledger (workers.<id>.standing true; never a gone, repurposed or
 # asleep record, never the concertmaster itself):
-#   handle     the lane's ONE Claude terminal, looked up by worktree PATH in `orca terminal list`
+#   handle     the lane's ONE Claude terminal, looked up by worktree PATH in `plugly terminal list`
 #              (never by the recorded handle). Exactly one: workers.<id>.terminal is rewritten
 #              to it when it differs. None: `no-terminal` (resume.sh's job). More than one:
 #              `duplicate`, untouched.
-#   churn      the recorded handle is no longer in the list for that path (an Orca restart).
+#   churn      the recorded handle is no longer in the list for that path (a Plugly restart).
 #   stale      the newest Claude transcript is older than 2 x the lane's loop interval:
 #              workers.<id>.loopIntervalMin, else config lanes[<workers.<id>.lane>].loop_minutes,
 #              else schedule.lane_loop_minutes (30). A churned lane is judged after ONE interval:
 #              its wake is already missed.
 #   nudge      stale lanes go to `boot-sweep.sh --since <now - limit> --lanes <path>`: nudged once
 #              unless a menu, mid-turn, no Claude footer or a shell prompt is on screen. A churned
-#              lane is told Orca restarted; a stale lane with no churn gets a NEUTRAL text (do
+#              lane is told Plugly restarted; a stale lane with no churn gets a NEUTRAL text (do
 #              nothing if your loop is armed), because nothing proves its timer died. Attempts are
 #              kept per transcript (a lane that got going starts fresh, one that did not is
 #              `gave-up` after two nudges) and a lane nudged 3 times in 6 h is `gave-up` too.
@@ -68,7 +68,7 @@ if ! [ -r "$LEDGER" ] || ! jq -e 'type == "object"' "$LEDGER" >/dev/null 2>&1; t
   cm_warn "runtime-check.sh: ledger $LEDGER missing or unreadable: nothing checked"; exit 1
 fi
 
-ORCA="$(cm_cli)" || exit 2
+PLUGLY="$(cm_cli)" || exit 2
 SWEEP="${CM_RUNTIME_SWEEP:-$HERE/boot-sweep.sh}"
 DEFAULT_MIN="$(cm_cfg .schedule.lane_loop_minutes 30)"
 { [[ "$DEFAULT_MIN" =~ ^[0-9]+$ ]] && [ "$DEFAULT_MIN" -gt 0 ]; } || DEFAULT_MIN=30
@@ -77,7 +77,7 @@ NOW="$(date +%s)"
 US=$'\037'   # unit separator: a non-whitespace IFS keeps empty fields (a tab would swallow them)
 LOCKED=0; [ -e "$CM_HOME/resume.lock" ] && LOCKED=1
 
-NUDGE_CHURN="Orca restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under $CM_HOME/briefs lists it if you lost it), and carry on."
+NUDGE_CHURN="Plugly restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under $CM_HOME/briefs lists it if you lost it), and carry on."
 NUDGE_QUIET="Status check from the concertmaster: you have had no turn for longer than your loop interval. If your standing /loop or wake is armed, do nothing special: carry on with your next step. If it is not armed, re-arm it now with the same prompt as before (your brief under $CM_HOME/briefs lists it), then carry on."
 
 norm() { sed -E 's#/\.(/|$)#/#g; s#//+#/#g; s#(.)/+$#\1#'; }
@@ -93,10 +93,10 @@ fi
 # list_whole <terminal-list JSON>: a whole list; a cut-off one (truncated, or totalCount above its rows) is unreadable, never "no terminal"
 list_whole() { printf '%s' "$1" | jq -e '(.result.terminals | type == "array") and ((.result.truncated // false) != true)
     and ((.result.totalCount // 0) <= (.result.terminals | length))' >/dev/null 2>&1; }
-tl="$(cm_timeout 60 "$ORCA" terminal list --limit 500 --json </dev/null 2>/dev/null)"
+tl="$(cm_timeout 60 "$PLUGLY" terminal list --limit 500 --json </dev/null 2>/dev/null)"
 if ! list_whole "$tl"; then
   cm_warn "runtime-check.sh: terminal list unreadable: no lane checked, nothing changed"
-  row - - - unreadable "orca terminal list failed or was cut off; nothing checked this tick"; exit 0
+  row - - - unreadable "plugly terminal list failed or was cut off; nothing checked this tick"; exit 0
 fi
 terms="$(printf '%s' "$tl" | jq -r --arg re "$CM_PATH_MATCH" '.result.terminals[]? | select((.worktreePath // "") | test($re)) | select((.agentIdentity // "") == "claude") | [.handle, .worktreePath] | @tsv')"
 
@@ -191,7 +191,7 @@ codemode_pass() {
         return 0
       fi
       cm_cli_host_into hsel "$host" || { cm_unreadable_host "$host" "host $host has no usable --environment: its Code Mode dialogs were not checked"; continue; }
-      hl="$(cm_timeout 60 "$ORCA" terminal list "${hsel[@]}" --limit 500 --json </dev/null 2>/dev/null)"
+      hl="$(cm_timeout 60 "$PLUGLY" terminal list "${hsel[@]}" --limit 500 --json </dev/null 2>/dev/null)"
       list_whole "$hl" || { cm_warn "runtime-check.sh: terminal list of host $host unreadable or cut off: its Code Mode dialogs not checked"; cm_unreadable_host "$host" "terminal list of host $host unreadable or cut off: its Code Mode dialogs were not checked"; continue; }
     fi
     while IFS="$US" read -r id hp path standing; do
@@ -261,7 +261,7 @@ while IFS="$US" read -r id path rec interval churnat standbad; do
   # churn persists until the lane takes a turn: the ledger remembers when the handle changed (terminalChurnAt),
   # so a later tick still knows the restart killed this lane's timer after the first tick refreshed the handle
   if [ "$churn" = 0 ] && [[ "${churnat:-0}" =~ ^[0-9]+$ ]] && [ "${churnat:-0}" -gt 0 ] && [ "$m" != unknown ] && [ "$churnat" -gt "$m" ]; then
-    churn=1; note="Orca restart seen at $(date -u -d "@$churnat" +%FT%TZ 2>/dev/null || echo "$churnat"), no turn since"
+    churn=1; note="Plugly restart seen at $(date -u -d "@$churnat" +%FT%TZ 2>/dev/null || echo "$churnat"), no turn since"
   fi
   if [ "$m" = unknown ]; then row "$id" "$cur" - unknown "${note:+$note; }no Claude transcript visible: not nudged"; continue; fi
   { [[ "$interval" =~ ^[0-9]+$ ]] && [ "$interval" -gt 0 ]; } || interval="$DEFAULT_MIN"

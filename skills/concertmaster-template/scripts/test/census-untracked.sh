@@ -3,7 +3,7 @@
 # census-untracked.sh (test): rule 2 of the census-to-zero work. Untracked tool scratch
 # (census.ignore_untracked) is not dirt; tracked changes and untracked source files still are.
 # Also: discover.sh prs.open carries each open PR's label names (stall.sh exempts a do-not-merge PR on them).
-# Fixture git repos, stubbed orca and gh, synthetic names (lane-a, lane-b ...). Touches only a mktemp dir.
+# Fixture git repos, stubbed plugly and gh, synthetic names (lane-a, lane-b ...). Touches only a mktemp dir.
 #
 #   scripts/test/census-untracked.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -31,8 +31,8 @@ census_ps local "$(census_row acme-app "$REPO" main main)" \
 
 # lane-a: only the five noise kinds (plus a nested log) -> clean
 A="$ROOT/local/lane-a"
-mkdir -p "$A/.beads" "$A/.agents/scratch" "$A/.orca" "$A/.wrangler/tmp" "$A/pkg"
-printf 'x\n' > "$A/.beads/issues.jsonl"; printf 'x\n' > "$A/.agents/scratch/n.txt"; printf 'x\n' > "$A/.orca/state"
+mkdir -p "$A/.beads" "$A/.agents/scratch" "$A/.plugly" "$A/.wrangler/tmp" "$A/pkg"
+printf 'x\n' > "$A/.beads/issues.jsonl"; printf 'x\n' > "$A/.agents/scratch/n.txt"; printf 'x\n' > "$A/.plugly/state"
 printf 'x\n' > "$A/.wrangler/tmp/c"; printf 'x\n' > "$A/run.log"; printf 'x\n' > "$A/pkg/deep.log"
 # lane-b: noise plus an untracked source file -> dirty 1
 B="$ROOT/local/lane-b"; mkdir -p "$B/src"; printf 'x\n' > "$B/run.log"; printf 'code\n' > "$B/src/new.ts"
@@ -44,8 +44,8 @@ printf 'a\n' > "$D/.beads/keep.jsonl"; git -C "$D" add .beads/keep.jsonl; git -C
 git -C "$D" push -q origin lane-d 2>/dev/null
 printf 'b\n' >> "$D/.beads/keep.jsonl"; printf 'x\n' > "$D/data/other.jsonl"
 # lane-f: look-alikes of the tool paths deeper in the tree are real files, not noise
-F="$ROOT/local/lane-f"; mkdir -p "$F/src/.orca" "$F/.beads/sub" "$F/pkg/.wrangler" "$F/docs/.agents/scratch"
-printf 'x\n' > "$F/src/.orca/x.ts"; printf 'x\n' > "$F/.beads/sub/deep.jsonl"; printf 'x\n' > "$F/pkg/.wrangler/c.ts"; printf 'x\n' > "$F/docs/.agents/scratch/n.md"
+F="$ROOT/local/lane-f"; mkdir -p "$F/src/.plugly" "$F/.beads/sub" "$F/pkg/.wrangler" "$F/docs/.agents/scratch"
+printf 'x\n' > "$F/src/.plugly/x.ts"; printf 'x\n' > "$F/.beads/sub/deep.jsonl"; printf 'x\n' > "$F/pkg/.wrangler/c.ts"; printf 'x\n' > "$F/docs/.agents/scratch/n.md"
 # lane-e: nothing at all
 # lane-g: only bd runtime files at the root -> clean (8 ignored)
 G="$ROOT/local/lane-g"; mkdir -p "$G/.beads/embeddeddolt/main/.dolt"
@@ -63,12 +63,12 @@ DOC="$ROOT/doc.json"
 census_discover > "$DOC" 2>"$ROOT/err" || { echo "discover.sh failed"; cat "$ROOT/err"; exit 1; }
 g() { jq -r --arg n "$1" --arg f "$2" '.worktrees[] | select(.path | endswith("/" + $n)) | .git[$f] | tostring' "$DOC"; }
 
-check "noise only (jsonl, scratch, .orca, .wrangler, nested log) is dirty 0" '[ "$(g lane-a dirty)" = 0 ]'
+check "noise only (jsonl, scratch, .plugly, .wrangler, nested log) is dirty 0" '[ "$(g lane-a dirty)" = 0 ]'
 check "noise only is counted apart: ignoredUntracked 6" '[ "$(g lane-a ignoredUntracked)" = 6 ]'
 check "untracked source file next to noise is dirty 1" '[ "$(g lane-b dirty)" = 1 ] && [ "$(g lane-b ignoredUntracked)" = 1 ]'
 check "modified tracked file next to noise is dirty 1" '[ "$(g lane-c dirty)" = 1 ]'
 check "tracked .beads jsonl change counts; untracked jsonl outside .beads counts" '[ "$(g lane-d dirty)" = 2 ]'
-check "look-alikes deeper in the tree are real dirt (src/.orca, .beads/sub, pkg/.wrangler, docs/.agents/scratch)" '[ "$(g lane-f dirty)" = 4 ] && [ "$(g lane-f ignoredUntracked)" = 0 ]'
+check "look-alikes deeper in the tree are real dirt (src/.plugly, .beads/sub, pkg/.wrangler, docs/.agents/scratch)" '[ "$(g lane-f dirty)" = 4 ] && [ "$(g lane-f ignoredUntracked)" = 0 ]'
 check "clean worktree is dirty 0, ignored 0" '[ "$(g lane-e dirty)" = 0 ] && [ "$(g lane-e ignoredUntracked)" = 0 ]'
 
 check "bd runtime files (dolt.gate.lock, embeddeddolt/, auto-import jsonl, root .beads.gate.lock) are dirty 0" '[ "$(g lane-g dirty)" = 0 ]'

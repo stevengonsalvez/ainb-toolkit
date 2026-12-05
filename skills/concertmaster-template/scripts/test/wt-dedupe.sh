@@ -23,7 +23,7 @@ check() { if (eval "$2"); then pass "$1"; else fail "$1" "${3:-}"; fi; }
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 
 export CM_CONFIG="$HERE/fixtures/config.test.yaml" CM_HOME="$ROOT/home"; mkdir -p "$CM_HOME"
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_ORCA_REPO
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO
 
 # run <lib.sh> <args for cm_wt_dedupe> with the reply on stdin (a file in $IN); RC, OUT
 run() { local lib="$1"; shift; OUT="$(bash -c '. "$1"; shift; cm_wt_dedupe "$@"' _ "$lib" "$@" < "$IN" 2>/dev/null)"; RC=$?; }

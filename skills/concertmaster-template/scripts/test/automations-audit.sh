@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
-# automations-audit.sh (test): behaviour tests for the Orca automations audit. The
-# orca CLI is a stub that answers `host list` and `automations list` from files in a
-# mktemp dir; the config is written there too. No Orca, no network.
+# automations-audit.sh (test): behaviour tests for the Plugly automations audit. The
+# plugly CLI is a stub that answers `host list` and `automations list` from files in a
+# mktemp dir; the config is written there too. No Plugly, no network.
 #
 #   scripts/test/automations-audit.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -12,10 +12,10 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-autoaudit.XXXXXX")" || { echo "cannot crea
 if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then echo "temp dir missing" >&2; exit 1; fi
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 mkdir -p "$ROOT/bin" "$ROOT/home"
-export HOME="$ROOT/home" CM_HOME="$ROOT/cm" STUB_DIR="$ROOT" ORCA_CLI_COMMAND="$ROOT/bin/orca-stub"
+export HOME="$ROOT/home" CM_HOME="$ROOT/cm" STUB_DIR="$ROOT" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly-stub"
 unset CM_CONFIG CM_PROJECT
 
-cat > "$ROOT/bin/orca-stub" <<'S'
+cat > "$ROOT/bin/plugly-stub" <<'S'
 #!/usr/bin/env bash
 case "$1 $2" in
   "host list") cat "$STUB_DIR/hosts.json" ;;
@@ -27,7 +27,7 @@ case "$1 $2" in
   *) exit 1 ;;
 esac
 S
-chmod +x "$ROOT/bin/orca-stub"
+chmod +x "$ROOT/bin/plugly-stub"
 echo '{"result":{"hosts":[{"name":"this machine"},{"name":"host-b"}]}}' > "$ROOT/hosts.json"
 cat > "$ROOT/auto-local.json" <<'J'
 {"result":{"automations":[
@@ -54,7 +54,7 @@ cfg 'automations: { forbidden_agents: [codex] }'
 check "forbidden agent, duplicate name, ok, disabled, other project, other host" "$(flags)" \
   "FORBIDDEN:a1 DUPLICATE:a2 ok:a3 ok:a4 DUPLICATE:a6 DUPLICATE:b1 "
 check "an unrelated automation is not listed" "$("$SCRIPT" 2>/dev/null | grep -c a5)" "0"
-check "the host column names the Orca environment" "$("$SCRIPT" 2>/dev/null | grep b1 | cut -f2)" "host-b"
+check "the host column names the Plugly environment" "$("$SCRIPT" 2>/dev/null | grep b1 | cut -f2)" "host-b"
 
 cfg 'automations: { forbidden_agents: [codex], expected: ["acme planned recovery"] }'
 check "an expected name is not a duplicate (case-insensitive)" "$("$SCRIPT" 2>/dev/null | grep a6 | cut -f1)" "ok"
@@ -80,7 +80,7 @@ printf 'schema: concertmaster.config/v1\n' > "$ROOT/config.yaml"
 check "unknown arg: exit 2" "$("$SCRIPT" --nope >/dev/null 2>&1; echo $?)" "2"
 cfg ''
 echo 'not json' > "$ROOT/auto-local.json"
-check "garbage answer from orca: exit 0, no rows from that host" "$("$SCRIPT" 2>/dev/null | cut -f3 | tr '\n' ' ')" "b1 "
+check "garbage answer from plugly: exit 0, no rows from that host" "$("$SCRIPT" 2>/dev/null | cut -f3 | tr '\n' ' ')" "b1 "
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]
