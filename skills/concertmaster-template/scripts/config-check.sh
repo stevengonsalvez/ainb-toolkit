@@ -55,8 +55,6 @@ printf 'config: %s\n' "$CFG"
 req "schema is concertmaster.config/v1"        '.schema == "concertmaster.config/v1"'
 if printf '%s' "$JSON" | jq -e '(.cli // "plugly") == "plugly"' >/dev/null 2>&1; then
   ok "cli is plugly (or unset)"
-elif printf '%s' "$JSON" | jq -e '.cli == "orca"' >/dev/null 2>&1; then   # legacy Orca compat (D-orca-compat)
-  bad "cli is legacy 'orca': migrate to cli: plugly (or remove cli)"   # legacy Orca compat (D-orca-compat)
 else
   bad "cli is plugly (or unset)"
 fi
@@ -67,8 +65,6 @@ req "github.org"                                ".github.org | $nonempty_str"
 req "github.main_repo"                          ".github.main_repo | $nonempty_str"
 if printf '%s' "$JSON" | jq -e ".worktrees.plugly_repo | $nonempty_str" >/dev/null 2>&1; then
   ok "worktrees.plugly_repo"
-elif printf '%s' "$JSON" | jq -e ".worktrees.orca_repo | $nonempty_str" >/dev/null 2>&1; then   # legacy Orca compat (D-orca-compat)
-  bad "worktrees.plugly_repo missing: only legacy worktrees.orca_repo is set; rename to worktrees.plugly_repo"   # legacy Orca compat (D-orca-compat)
 else
   bad "worktrees.plugly_repo"
 fi

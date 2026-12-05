@@ -114,11 +114,10 @@ cm_resolve_self_host() {
   fi
 }
 
-# cm_plugly_repo [default]: project repo name (CM_PLUGLY_REPO, else worktrees.plugly_repo, else legacy fallback).
+# cm_plugly_repo [default]: project repo name (CM_PLUGLY_REPO, else worktrees.plugly_repo).
 cm_plugly_repo() {
   local v="${CM_PLUGLY_REPO:-}"
   [ -n "$v" ] || v="$(cm_cfg .worktrees.plugly_repo)"
-  [ -n "$v" ] || v="$(cm_cfg .worktrees.orca_repo)"   # legacy Orca compat (D-orca-compat)
   printf '%s' "${v:-${1:-}}"
 }
 
@@ -1032,23 +1031,17 @@ _cm_lane_handle_commit() {
 # the two copies are identical) and mirrored by handle_of in teardown.sh's process scan (shell text run on the
 # host, so it keeps its own copy of the same rule).
 #   - the whole environ is read before choosing (the names come in either order); the FIRST value of a name counts
-#   - PLUGLY_TERMINAL_HANDLE and ORCA_TERMINAL_HANDLE both set, both non-empty and different: AMBIGUOUS
-#     (an agent in a legacy terminal can carry an inherited Plugly handle): return 1, no handle
-#   - ORCA_TERMINAL_HANDLE set alone (legacy handle): return 1, no handle
-#   - otherwise PLUGLY_TERMINAL_HANDLE when non-empty (empty when absent), return 0.
+#   - the handle is PLUGLY_TERMINAL_HANDLE when non-empty (empty when absent); always return 0.
 # Sets CM_EH_HANDLE to the chosen value, raw (the caller keeps a plain token only). The
 # caller tests the file is readable first.
 cm_environ_handle() {
-  local kv hp="" ho="" sp=0 so=0
+  local kv hp="" sp=0
   CM_EH_HANDLE=""
   while IFS= read -r -d '' kv || [ -n "$kv" ]; do
     case "$kv" in
       PLUGLY_TERMINAL_HANDLE=*) if [ "$sp" = 0 ]; then sp=1; hp="${kv#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
-      ORCA_TERMINAL_HANDLE=*)   if [ "$so" = 0 ]; then so=1; ho="${kv#ORCA_TERMINAL_HANDLE=}"; fi ;;   # legacy Orca compat (D-orca-compat)
     esac
   done < "$1"
-  if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then return 1; fi   # legacy Orca compat (D-orca-compat)
-  if [ -z "$hp" ] && [ -n "$ho" ]; then return 1; fi   # legacy Orca compat (D-orca-compat)
   CM_EH_HANDLE="$hp"
   return 0
 }

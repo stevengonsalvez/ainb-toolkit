@@ -105,12 +105,6 @@ eq "summary counts other-project apart (4 rows)"                      "$(jq -r '
 TABLE="$(CM_CONFIG="$ROOT/scoped.yaml" "$HERE/../classify.sh" --table < "$ROOT/discover.json" 2>/dev/null)"
 case "$TABLE" in *other-project*) ok "--table lists the other-project rows" ;; *) bad "--table lists the other-project rows" ;; esac
 
-# Legacy repo key fallback: worktrees.plugly_repo missing, only legacy worktrees.orca_repo set — legacy Orca compat (D-orca-compat)
-sed -e 's/^  plugly_repo: acme-app/  orca_repo: acme-app/' "$ROOT/scoped.yaml" > "$ROOT/legacy.yaml"   # legacy Orca compat (D-orca-compat)
-OUT="$(CM_CONFIG="$ROOT/legacy.yaml" "$HERE/../classify.sh" < "$ROOT/discover.json" 2>"$ROOT/legacy.err")" || { echo "classify.sh legacy failed"; exit 1; }
-eq "legacy repo fallback: another repo is still other-project" "$(cls lane-b1)" other-project
-grep -q 'WARNING: worktrees.plugly_repo missing' "$ROOT/legacy.err" && ok "legacy repo fallback warns on stderr" || bad "legacy repo fallback warns on stderr"
-
 # Without the scope keys nothing is declared out of scope by repo or name; the git-only rule needs ownership.
 OUT="$(CM_CONFIG="$ROOT/unscoped.yaml" "$HERE/../classify.sh" < "$ROOT/discover.json" 2>/dev/null)" || { echo "classify.sh failed"; exit 1; }
 eq "no scope config: another repo is not reclassified"                "$(cls lane-b1)" unknown-git
