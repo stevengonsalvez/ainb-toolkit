@@ -114,7 +114,7 @@ cm_resolve_self_host() {
   fi
 }
 
-# cm_plugly_repo [default]: project repo name (CM_PLUGLY_REPO, else worktrees.plugly_repo, else the default).
+# cm_plugly_repo [default]: project repo name (CM_PLUGLY_REPO, else worktrees.plugly_repo).
 cm_plugly_repo() {
   local v="${CM_PLUGLY_REPO:-}"
   [ -n "$v" ] || v="$(cm_cfg .worktrees.plugly_repo)"
@@ -1113,8 +1113,8 @@ _cm_lane_handle_commit() {
 # into live-agent.sh (that script is streamed to a remote bash that has no lib.sh; test/live-agent.sh checks
 # the two copies are identical) and mirrored by handle_of in teardown.sh's process scan (shell text run on the
 # host, so it keeps its own copy of the same rule).
-#   - the whole environ is read before choosing (the names come in either order); the FIRST value of a name counts
-#   - PLUGLY_TERMINAL_HANDLE when non-empty (empty when absent), return 0.
+#   - the whole environ is read first; the FIRST value of PLUGLY_TERMINAL_HANDLE counts, even when empty
+#   - the handle is PLUGLY_TERMINAL_HANDLE when non-empty (empty when absent); always return 0.
 # Sets CM_EH_HANDLE to the chosen value, raw (the caller keeps a plain token only). The
 # caller tests the file is readable first.
 cm_environ_handle() {
@@ -1143,7 +1143,7 @@ _cm_lane_agent_alive() {
   [ -d "$root" ] || return 0
   [ -d "$root/$1" ] || return 1
   [ -r "$root/$1/environ" ] || return 3
-  cm_environ_handle "$root/$1/environ" || return 3
+  cm_environ_handle "$root/$1/environ"
   if [ -n "$CM_EH_HANDLE" ] && [ "$CM_EH_HANDLE" = "$2" ]; then return 0; fi
   return 2
 }

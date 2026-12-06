@@ -105,7 +105,6 @@ eq "summary counts other-project apart (4 rows)"                      "$(jq -r '
 TABLE="$(CM_CONFIG="$ROOT/scoped.yaml" "$HERE/../classify.sh" --table < "$ROOT/discover.json" 2>/dev/null)"
 case "$TABLE" in *other-project*) ok "--table lists the other-project rows" ;; *) bad "--table lists the other-project rows" ;; esac
 
-
 # Without the scope keys nothing is declared out of scope by repo or name; the git-only rule needs ownership.
 OUT="$(CM_CONFIG="$ROOT/unscoped.yaml" "$HERE/../classify.sh" < "$ROOT/discover.json" 2>/dev/null)" || { echo "classify.sh failed"; exit 1; }
 eq "no scope config: another repo is not reclassified"                "$(cls lane-b1)" unknown-git

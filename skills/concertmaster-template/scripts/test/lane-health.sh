@@ -590,7 +590,6 @@ mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume
 transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"
 OUT="$(lhj --all --act)"
 check "a comment that cannot be marked cm:asleep: the worker is not slept (fail closed)" '! grep -q "^kill" "$STUB/calls.log" && meaning "$OUT" done-9 | grep -q "could not be marked"' "$OUT"
-
 echo "--- sleep and wake a lead, the resume path and teardown"
 reset_world
 git -C "$ROOT/acme/main-co" worktree add -q -b lead-g "$W/lead-g" main 2>/dev/null

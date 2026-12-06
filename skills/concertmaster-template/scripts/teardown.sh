@@ -1019,7 +1019,6 @@ pick() {
     PLUGLY_TERMINAL_HANDLE=*) if [ "$sp" = 0 ]; then sp=1; hp="${1#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
   esac
 }
-tok() { case "$1" in ""|-*|*[!A-Za-z0-9._:-]*) printf "%s" "<invalid>" ;; *) printf "%s" "$1" ;; esac; }
 handle_of() {
   local hp="" sp=0 kv e h
   if [ -r "/proc/$1/environ" ]; then
