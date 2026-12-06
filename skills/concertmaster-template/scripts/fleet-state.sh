@@ -154,7 +154,7 @@ cmd_write() {
   # precedence per field: the flag, then the ledger (the concertmaster's source of truth), then the last value in the
   # comment, then unknown. A bare every-tick `write` therefore publishes a ledger change at once.
   lf="$(jq -r '.freeze // empty' <<<"${prev:-null}" 2>/dev/null)"; lw="$(jq -r '.window // empty' <<<"${prev:-null}" 2>/dev/null)"; lp="$(jq -r '.prod // empty' <<<"${prev:-null}" 2>/dev/null)"
-  local led v fz fzbad; led="$(cm_ledger_path)"
+  local led v fz fzbad dk; led="$(cm_ledger_path)"
   fzbad=0
   if [ -e "$led" ] && ! jq -s -e 'length == 1 and (.[0] | type) == "object"' "$led" >/dev/null 2>&1; then
     fzbad=1   # a ledger that is there but is empty, holds two documents or cannot be read as ONE object: its freeze cannot be ruled out
@@ -163,6 +163,8 @@ cmd_write() {
     # with no state, a list) is a freeze that cannot be read, and is NEVER read as off: jq `//` read all of those as "not given" and the
     # line kept its old value (or went out as off) during a freeze (stall.sh refuses the same shapes: ledger .freeze is not an object
     # with state on or off)
+    # a freeze key written twice: jq keeps only the last, which may be the off one; any repeat at or under freeze, or a scan that fails, is a freeze that cannot be read
+    if ! dk="$(cm_input_dupkeys "$led" 2>/dev/null)" || printf '%s\n' "$dk" | grep -q '^\["freeze"'; then fzbad=1; fi
     fz="$(jq -r 'if .freeze == null then "absent" elif (.freeze | type) == "object" and (.freeze.state == "on" or .freeze.state == "off") then .freeze.state else "bad" end' "$led")"
     case "$fz" in on|off) lf="$fz" ;; bad) fzbad=1 ;; esac
     v="$(jq -r '.freeze.window // empty' "$led" | tr -d ' ')"; [ -z "$v" ] || lw="$v"

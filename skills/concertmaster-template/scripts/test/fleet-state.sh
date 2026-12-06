@@ -138,6 +138,13 @@ for body in "" '{"freeze":{"state":"off"}} {"freeze":{"state":"off"}}'; do
   OUT="$("$F" write 2>&1)"; RC=$?
   [ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && ! grep -q 'freeze=off' "$CMF" && pass "ledger of ${#body} bytes that is not one object: freeze=on" || fail "not one document (${#body})" "rc=$RC $(cat "$CMF") / $OUT"
 done
+# a freeze key written twice: jq keeps the last (off), the line must still go out as freeze=on
+for body in '{"workers":{},"freeze":{"state":"on"},"freeze":{"state":"off"}}' '{"workers":{},"freeze":{"state":"on","state":"off"}}'; do
+  setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+  aled "$body"
+  OUT="$("$F" write 2>&1)"; RC=$?
+  [ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && ! grep -q 'freeze=off' "$CMF" && pass "repeated freeze key: freeze=on, not the last value" || fail "repeated freeze key" "rc=$RC $(cat "$CMF") / $OUT"
+done
 setcm "$(st on 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
 aled '{"workers":{},"freeze":{"state":"ON"}}'
 "$F" write --freeze off >/dev/null 2>&1; RC=$?

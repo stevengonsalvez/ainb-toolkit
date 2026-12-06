@@ -128,7 +128,7 @@ What is held. `cm_workers_gate` (`lib.sh`) returns 3 and the reader acts on NO w
 
 Readers that do NOT take the gate, and why.
 - `digest.sh`: it reports the shape of a tick; a hidden or mis-stated ask is a display fault, nothing is acted on. It prints "unreadable" for a `workers` that is not an object. Not gated for a repeated key.
-- `fleet-state.sh`: reads only the ledger `freeze` and `deployWindows`; a `freeze` that is not exactly `{state: "on"|"off"}` or a ledger that cannot be read is published as `freeze=on`, never off.
+- `fleet-state.sh`: reads only the ledger `freeze` and `deployWindows`; a `freeze` that is not exactly `{state: "on"|"off"}`, a `freeze` (or a key under it) written twice (checked with `cm_input_dupkeys`; jq would keep only the last), or a ledger that cannot be read is published as `freeze=on`, never off.
 - `followups.sh`: reads `followUps`, `workers` and `queue` with jq (last key wins) and acts on them (it opens issues and adopts worktrees). It is NOT gated for a repeated key; its ledger writes ARE refused by `cm_ledger_write`. A known limit.
 - `lane-health.sh`: acts on worker rows (probe, nudge, sleep). It checks that `workers` is an object but NOT for a repeated key; its ledger writes are refused by `cm_ledger_write`. A known limit.
 - `lane-handles.sh`: it has its own guard and is not part of this section.
