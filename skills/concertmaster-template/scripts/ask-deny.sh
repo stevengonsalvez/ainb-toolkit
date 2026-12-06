@@ -37,7 +37,7 @@
 #     ask_bad($k)                    null for a well-formed ledger ask, else why it is the owner's before any text is
 #                                    read: a non-text question, topic, lane, worker or path, a files[] that is not a
 #                                    list of text, or those fields over 4000 characters as JSON
-#     ask_owner_why($k; $workers; $allow; $never; $deny; $squash; $cred; $ask)
+#     ask_owner_why($k; $workers; $allow; $never; $deny; $squash; $cred; $ask; $own)
 #                                    null when a ledger ask of kind $k may be decided without the owner, else why it is
 #                                    owner-only. The one definition of "owner-only": scripts/stall.sh exempts these asks
 #                                    as Blocked and scripts/digest.sh --full lists them under "Blocked on you", so the two
@@ -47,7 +47,8 @@
 #                                    ask-timeout.sh gates and the deny scan above. secrets ALWAYS goes to the owner
 #                                    (whether a key is shared with production is a property of the key, not of the
 #                                    wording). Every other kind, and a missing or unknown one, is owner-only.
-#                                    $cred is CM_ASK_DENY_CRED and $ask is CM_ASK_DELEGATED_ASK; ask_bad runs first.
+#                                    $cred is CM_ASK_DENY_CRED, $ask is CM_ASK_DELEGATED_ASK and $own is CM_ASK_OWN_KINDS (the
+#                                    configured own-scope kinds, as ask-timeout.sh reads them; a kind outside it is owner-only); ask_bad runs first.
 #                                    $workers is the ledger .workers object (a noCode ask whose worker has a PR is refused).
 #                                    Who is asking is also read, in the order ask-timeout.sh reads it, and each of these is
 #                                    owner-only: a workers map that is not an object, a blank worker id, a worker row that
@@ -104,9 +105,11 @@ if [ -n "$CM_ASK_DELEGATED_CLASSES" ]; then
 else
   CM_ASK_DELEGATED_ASK='a^'
 fi
+# The own-scope kinds: the same list ask-timeout.sh reads (CM_OWN_SCOPE_KINDS, else config away.own_scope_kinds).
+CM_ASK_OWN_KINDS="${CM_OWN_SCOPE_KINDS:-$(cm_cfg .away.own_scope_kinds 'code design test scope product')}"
 CM_ASK_OWNER_LABEL="${CM_OWNER_NAME:-}"
 if [ -z "$CM_ASK_OWNER_LABEL" ] || [ "$CM_ASK_OWNER_LABEL" = owner ]; then CM_ASK_OWNER_LABEL="the owner"; fi
-export CM_ASK_OWNER_LABEL
+export CM_ASK_OWNER_LABEL CM_ASK_OWN_KINDS
 unset _ask_x _ask_owner
 
 # shellcheck disable=SC2016  # jq program, not shell
@@ -149,7 +152,7 @@ CM_ASK_DENY_DEFS='def ask_norm: gsub("[\u2018\u2019\u201a\u2032]"; "'"'"'") | gs
           ($workers | if type == "object" then . else {} end | to_entries | map(. + {k: (.key | gsub("^\\s+|\\s+$"; ""))})) as $es
           | {ws: (reduce $es[] as $e ({}; .[(if $e.k == "" then $e.key else $e.k end)] = $e.value)),
              dup: ([$es[] | select(.k != "") | .k] | group_by(.) | map(select(length > 1) | .[0]))};
-      def ask_owner_why($k; $workers; $allow; $never; $deny; $squash; $cred; $ask):
+      def ask_owner_why($k; $workers; $allow; $never; $deny; $squash; $cred; $ask; $own):
           ($ENV.CM_ASK_OWNER_LABEL // "the owner") as $owner
           | (if ($k | IN(ask_known_kinds[])) then $k else "unknown kind" end) as $ks
           | ask_bad($k) as $bad
@@ -193,7 +196,7 @@ CM_ASK_DENY_DEFS='def ask_norm: gsub("[\u2018\u2019\u201a\u2032]"; "'"'"'") | gs
             # a secrets ask never ladders: a key shared with production (an OTA or store signing key, a CLI token, a repo-level
             # GitHub secret) reads the same as a test one, so the owner decides every one
             elif $k == "secrets" then "of kind secrets (a secrets ask always goes to the owner)"
-            elif ($k | IN("code", "design", "test", "scope", "product")) then
+            elif ($own | split(" ") | map(select(. != "")) | index($k)) != null then
               ask_text as $t | ask_bad_files($allow; $never) as $bf | ask_hits($deny; $squash) as $h
               # every ask that ask-timeout.sh keeps with the owner for who is asking (its "never" set), in the same order of reading:
               # the workers map, the worker id (trimmed, blank), the worker row, the lane of that row, and the lane of the ask itself

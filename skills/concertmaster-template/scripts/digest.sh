@@ -352,7 +352,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
   --slurpfile progF <(printf '%s' "$PROG_DOC") --slurpfile censusF <(printf '%s' "$CENSUS_DOC") \
   --argjson hideScopes "$HIDE_SCOPES" --argjson hidePaths "$HIDE_PATHS" --argjson runsTrunc "$RUNS_TRUNC" --arg deployJob "$DEPLOY_JOB" \
   --argjson healthStaleS "$HEALTH_STALE_S" --argjson full "$FULL" --argjson mergedLimit "$MERGED_LIMIT" --argjson openLimit "$OPEN_LIMIT" --arg project "$CM_PROJECT" --arg owner "$CM_OWNER_NAME" --arg tzl "$CM_TZ_LABEL" --arg verdictBy "${CM_VERDICT_BY:-$(cm_cfg .away.verdict_by verdict-agent)}" \
-  --arg askDeny "$CM_ASK_DENY" --arg askCred "$CM_ASK_DENY_CRED" --arg askAsk "$CM_ASK_DELEGATED_ASK" --arg askSquash "$CM_ASK_SQUASH" --arg askAllow "$CM_ASK_ALLOW" --arg askNever "$CM_ASK_NEVER_PATHS" \
+  --arg askDeny "$CM_ASK_DENY" --arg askCred "$CM_ASK_DENY_CRED" --arg askAsk "$CM_ASK_DELEGATED_ASK" --arg askOwn "$CM_ASK_OWN_KINDS" --arg askSquash "$CM_ASK_SQUASH" --arg askAllow "$CM_ASK_ALLOW" --arg askNever "$CM_ASK_NEVER_PATHS" \
   "$CM_JQ_STATE_DEFS$INTERNAL_DEF$CM_ASK_DENY_DEFS"'
   def ts: if . == null then null
           else (tostring | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch null) end;
@@ -581,7 +581,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
       | .workersRaw as $wobj
       | def cell: clean | gsub("\\|"; "/") | gsub("^\\s+|\\s+$"; "");
       ([ $asks[] | select(type == "object" and .state == "open")
-         | select(ask_owner_why(ask_kind; $wobj; $askAllow; $askNever; $askDeny; $askSquash; $askCred; $askAsk) != null)
+         | select(ask_owner_why(ask_kind; $wobj; $askAllow; $askNever; $askDeny; $askSquash; $askCred; $askAsk; $askOwn) != null)
          | "\(if (.lane | type) == "string" then .lane elif .lane != null then "(invalid lane)"
                elif (.worker | type) == "string" then .worker elif .worker != null then "(invalid worker)"
                else "concertmaster" end | cell | .[0:40])\(if (.issue // null) != null then " #\(.issue | cell)" else "" end): ask \(.id // "?" | cell | .[0:40]) | answer: \(.question // "(no question recorded)" | tostring | .[0:320] | cell | .[0:160]) (\(ask_kind | if . == "" then "no kind" elif IN(ask_known_kinds[]) then cell else "unknown kind" end), open \(.askedAt | ago))" ]
@@ -667,7 +667,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
     ( if $full | not then empty else .workersRaw as $wobj | section("Needs \($owner)"; [ $workers[] | select((.state | cm_state_norm) == "blocked-on-owner")
         | "\(.lane // "-" | clean) \(.task // .id | clean | .[0:60]): \(.blockedQuestion // "see concertmaster" | tostring | .[0:400] | clean)" ]
       + [ $asks[] | select(type == "object" and .state == "open")
-          | select(ask_owner_why(ask_kind; $wobj; $askAllow; $askNever; $askDeny; $askSquash; $askCred; $askAsk) != null)
+          | select(ask_owner_why(ask_kind; $wobj; $askAllow; $askNever; $askDeny; $askSquash; $askCred; $askAsk; $askOwn) != null)
           | "ask: \(.question // "" | tostring | .[0:160] | clean | .[0:80]) (open \(.askedAt | ago))" ]
       + $listBad) end ),
     ( if $full | not then empty else section("Open follow-ups"; [ (.followUps // [])[] | select(.state != "done")

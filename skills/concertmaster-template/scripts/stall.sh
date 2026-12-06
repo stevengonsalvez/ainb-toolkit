@@ -606,7 +606,7 @@ def PRN: ["number", "string"];
 # not text is dropped from $L.workers, and the "noCode ask whose worker has a PR" check would then find no row and let the
 # ask ladder (the validation stage also exits 3 for such a row, so nothing is judged either way)
 | $L0.workers as $askWorkers
-| def askOwnerWhy($k): ask_owner_why($k; $askWorkers; $askAllow; $askNever; $askDeny; $askSquash; $askCred; $askAsk); .
+| def askOwnerWhy($k): ask_owner_why($k; $askWorkers; $askAllow; $askNever; $askDeny; $askSquash; $askCred; $askAsk; $askOwn); .
 | ($L.freeze // {}) as $fz
 | (($fz.state // "") == "on" and ((($fz.ttl // null) | ts) as $t | $t == null or $now < $t)) as $frozen
 # PR head first-seen: a new sha resets it; first sight starts at updatedAt (the push was at or before it)
@@ -814,7 +814,7 @@ if ! jq -n $JQ_FLAGS -L "$HERE" --slurpfile cls "$CLS" --slurpfile disc "$DISC" 
      --slurpfile acts "$TMP/acts.ndjson" --slurpfile seen "$TMP/seen.json" --argjson dupkeys "$DUPS" \
      --argjson claimMin "$CLAIM_MIN" --argjson now "$NOW" --arg nowIso "$NOW_ISO" --argjson since "$SINCE_S" --argjson rungs "$RUNGS" --argjson held "$HELD" \
      --argjson never "$NEVER" --argjson collab "$COLLAB" --arg selfName "${CM_SELF_WORKTREE:-}" \
-     --arg askDeny "$CM_ASK_DENY" --arg askCred "$CM_ASK_DENY_CRED" --arg askAsk "$CM_ASK_DELEGATED_ASK" --arg askSquash "$CM_ASK_SQUASH" --arg askAllow "$CM_ASK_ALLOW" --arg askNever "$CM_ASK_NEVER_PATHS" \
+     --arg askDeny "$CM_ASK_DENY" --arg askCred "$CM_ASK_DENY_CRED" --arg askAsk "$CM_ASK_DELEGATED_ASK" --arg askOwn "$CM_ASK_OWN_KINDS" --arg askSquash "$CM_ASK_SQUASH" --arg askAllow "$CM_ASK_ALLOW" --arg askNever "$CM_ASK_NEVER_PATHS" \
      -f <(printf 'include "comment-segs";\n%s\n%s\n%s\n' "$STATE_DEFS" "$CM_ASK_DENY_DEFS" "$PROG") > "$TMP/out.json" 2>"$TMP/jq.err"; then
   JQERR="$(head -c 200 "$TMP/jq.err" | tr '\n' ' ')"
   if looks_secret_text "$JQERR"; then JQERR="the jq error is withheld: it looks like a credential"; fi

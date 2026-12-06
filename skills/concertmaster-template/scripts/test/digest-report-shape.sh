@@ -409,6 +409,12 @@ check "group text is the same with or without decisions, programme and census fi
 jq --arg a "$(ago 1)" '.asks = [{id: "a-x", kind: "code", state: "answered", question: "q", askedAt: $a}]' "$L" > "$L.t" && mv "$L.t" "$L"
 check "and the same with an answered ask (only open asks show anywhere)" "$(body "$(run)")" "$(body "$GROUP_BARE")"
 
+# 5c. the configured own-scope kinds (away.own_scope_kinds) decide what the owner report lists, as ask-timeout.sh reads them
+base_ledger 2
+jq --arg a "$(ago 1)" '.asks = [{id: "a-design-ok", kind: "design", state: "open", lane: "lane-x", issue: 5, question: "reword the intro paragraph?", files: ["docs/intro.md"], askedAt: $a}]' "$L" > "$L.t" && mv "$L.t" "$L"
+lacks "own-scope kinds default: a clean design ask is the concertmaster's, not in Blocked on you" "$(run --full)" "a-design-ok"
+has "own-scope kinds code only: the same design ask stays with the owner" "$(CM_OWN_SCOPE_KINDS=code run --full)" "ask a-design-ok"
+
 # 6. SKILL.md names the shape: two tables, the five-row cap, and stall.sh in the tick ----------------
 sect() { awk -v h="$1" '$0 ~ "^## " h "$" {on=1; next} /^## / {on=0} on' "$SK"; }
 # line breaks and runs of spaces folded: a phrase may wrap in the Markdown
