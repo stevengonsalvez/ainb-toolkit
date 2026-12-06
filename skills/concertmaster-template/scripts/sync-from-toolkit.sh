@@ -82,6 +82,12 @@ if [ -f "$TARGET/config.yaml" ]; then
   if [ -n "$cfg_cli" ] && [ "$cfg_cli" != "plugly" ]; then
     die "REFUSED: $TARGET/config.yaml sets unsupported cli: $cfg_cli (must be plugly or unset). migrate to cli: plugly before syncing."
   fi
+  if [ -n "${cfg_json:-}" ]; then
+    # cm_plugly_repo reads only worktrees.plugly_repo: without it the synced scripts lose the repo scope (hard rule 13)
+    if ! printf '%s' "$cfg_json" | jq -e '(.worktrees.plugly_repo | type == "string" and test("\\S"))' >/dev/null 2>&1; then
+      die "REFUSED: $TARGET/config.yaml has no worktrees.plugly_repo. set worktrees.plugly_repo to the project repo name (then run scripts/config-check.sh) before syncing."
+    fi
+  fi
 fi
 
 # ---- what is the engine -----------------------------------------------------------

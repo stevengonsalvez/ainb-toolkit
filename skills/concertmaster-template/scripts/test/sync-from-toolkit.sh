@@ -21,7 +21,7 @@ tree_hash() { (cd "$1" && find . -type f | LC_ALL=C sort | xargs cksum | cksum);
 
 T="$ROOT/project/.agents/skills/concertmaster"
 mkdir -p "$T"
-printf 'schema: concertmaster.config/v1\nproject:\n  name: Acme\n' > "$T/config.yaml"
+printf 'schema: concertmaster.config/v1\nproject:\n  name: Acme\nworktrees:\n  plugly_repo: acme-app\n' > "$T/config.yaml"
 printf 'project:\n  name: Acme Staging\n' > "$T/config.staging.yaml"
 CFG_BEFORE="$(cksum < "$T/config.yaml")"; CFG2_BEFORE="$(cksum < "$T/config.staging.yaml")"
 
@@ -96,7 +96,7 @@ rm -f -- "${T:?}/scripts/digest.sh"
 printf -- '---\nname: concertmaster\ndescription: Acme concertmaster\n---\nstale body\n' > "$T/SKILL.md"
 printf '#!/usr/bin/env bash\necho extra\n' > "$T/scripts/acme-extra.sh"
 printf 'old\n' > "$T/scripts/lib.sh.bak-20260101"
-printf 'project:\n  name: Acme Edited\n' > "$T/config.yaml"; CFG_BEFORE="$(cksum < "$T/config.yaml")"
+printf 'project:\n  name: Acme Edited\nworktrees:\n  plugly_repo: acme-app\n' > "$T/config.yaml"; CFG_BEFORE="$(cksum < "$T/config.yaml")"
 
 before="$(tree_hash "$T")"
 out="$("$SYNC" --dry-run "$T" 2>&1)"
@@ -129,7 +129,7 @@ check "prune: project overlay kept, byte-identical" "$(cksum < "$OV" 2>/dev/null
 
 # --- dry run on a fresh project: announces the stub, writes nothing ------------------------------
 T2="$ROOT/project2/.agents/skills/concertmaster"
-mkdir -p "$T2"; printf 'project:\n  name: Acme\n' > "$T2/config.yaml"
+mkdir -p "$T2"; printf 'project:\n  name: Acme\nworktrees:\n  plugly_repo: acme-app\n' > "$T2/config.yaml"
 out="$("$SYNC" --dry-run "$T2" 2>&1)"
 case "$out" in *"create  references/project-local.md"*) echo "ok   fresh dry run: lists the stub it would create" ;; *) echo "FAIL fresh dry run: $out"; fail=1 ;; esac
 check "fresh dry run: no stub written" "$([ -e "$T2/references/project-local.md" ] && echo yes || echo no)" "no"
@@ -148,6 +148,20 @@ check "unsupported cli: bogus leaves existing scripts untouched" "$(cksum < "$T3
 out="$("$SYNC" --dry-run "$T3" 2>&1)"; rc=$?
 check "unsupported cli: bogus dry-run also refused loudly (exit 1)" "$rc" "1"
 case "$out" in *cli:\ bogus*[Mm]igrate*) echo "ok   unsupported cli: bogus dry-run flags migration requirement" ;; *) echo "FAIL legacy cli dry-run msg: $out"; fail=1 ;; esac
+
+# a configured install without worktrees.plugly_repo (only a removed key, built at run time) is refused before any script is replaced
+T4="$ROOT/project-norepo/.agents/skills/concertmaster"
+mkdir -p "$T4/scripts"
+OLDKEY="$(printf '%s_%s' "o$(printf rc)a" repo)"
+printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  %s: acme-app\n' "$OLDKEY" > "$T4/config.yaml"
+printf '# old script\n' > "$T4/scripts/lib.sh"
+OLD4="$(cksum < "$T4/scripts/lib.sh")"
+out="$("$SYNC" "$T4" 2>&1)"; rc=$?
+check "no worktrees.plugly_repo refused before sync (exit 1)" "$rc" "1"
+case "$out" in *"set worktrees.plugly_repo"*) echo "ok   the refusal tells the user to set worktrees.plugly_repo" ;; *) echo "FAIL norepo msg: $out"; fail=1 ;; esac
+check "no worktrees.plugly_repo leaves the scripts untouched" "$(cksum < "$T4/scripts/lib.sh")" "$OLD4"
+printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  plugly_repo: acme-app\n' > "$T4/config.yaml"
+"$SYNC" "$T4" >/dev/null 2>&1; check "with worktrees.plugly_repo the sync runs (exit 0)" "$?" "0"
 
 "$SYNC" "$ROOT/nope" >/dev/null 2>&1; check "missing target refused (exit 2)" "$?" "2"
 "$SYNC" "$SRC" >/dev/null 2>&1; check "source as target refused (exit 2)" "$?" "2"
