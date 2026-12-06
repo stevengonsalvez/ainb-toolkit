@@ -23,7 +23,7 @@ import argparse, concurrent.futures as cf, fnmatch, json, os, re, shutil, subpro
 
 os.environ["PATH"] = os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin:/Applications/Plugly.app/Contents/Resources/bin"
 # footer line only: starts the line, effort optional, so a subagent row ("  ⎿ opus-5.5 ...") cannot match
-MODEL_RE = re.compile(r"^[ \t]*((?:opus|sonnet|haiku|fable)[-0-9.a-z]*(?:\[[0-9a-z]+\])?)(?: · (?:eff ([a-z]+))?|[ \t]*$)", re.M)
+MODEL_RE = re.compile(r"^[ \t]*((?:opus|sonnet|haiku|fable)-[0-9][0-9.]*(?:\[[0-9a-z]+\])?)(?: · (?:eff ([a-z]+))?|[ \t]*$)", re.M)
 LOCAL_NAMES = {"local", "this machine"}
 OTHER_AGENTS = {"codex", "copilot", "antigravity", "gemini", "opencode", "devin", "cursor"}
 ORDER = {"opus": 0, "fable": 1, "sonnet": 2, "haiku": 3, "none": 9, "unread": 8}
@@ -34,11 +34,16 @@ def repair(s):
     return s.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
+def plugly_parse(text):
+    d = json.loads(text)
+    return d if isinstance(d, dict) else None
+
+
 def plugly(args, timeout):
     try:
         r = subprocess.run([shutil.which("plugly") or "plugly", *args, "--json"], capture_output=True, timeout=timeout)
         # json.loads accepts a lone surrogate escape (a title cut mid-emoji) that strict parsers reject
-        return json.loads(r.stdout.decode("utf-8", "replace"))
+        return plugly_parse(r.stdout.decode("utf-8", "replace"))
     except Exception:
         return None
 
@@ -85,8 +90,13 @@ def main():
     if not shutil.which("plugly"):
         print("plugly CLI not found", file=sys.stderr); sys.exit(2)
 
-    hosts_json = plugly(["host", "list"], 60) or {}
+    hosts_json = plugly(["host", "list"], 60)
+    hostfail = not hosts_json or not hosts_json.get("ok")
+    hosts_json = hosts_json or {}
     envs = ["local"] + [h["name"] for h in (hosts_json.get("result") or {}).get("hosts", []) if h.get("kind") == "environment" and h.get("name")]
+    if a.host and hostfail:
+        print(f"host list failed, cannot resolve: {', '.join(h for h in a.host if h not in LOCAL_NAMES) or ', '.join(a.host)}", file=sys.stderr)
+        sys.exit(2)
     if a.host:
         want = ["local" if h in LOCAL_NAMES else h for h in a.host]
         unknown = [h for h in a.host if h not in LOCAL_NAMES and h not in envs]
@@ -94,7 +104,7 @@ def main():
             print(f"unknown host: {', '.join(unknown)}. known: this machine (local), {', '.join(e for e in envs if e != 'local')}", file=sys.stderr)
             sys.exit(2)
         envs = [e for e in envs if e in want]
-    unreachable, work = [], []
+    unreachable, work = (["saved environments (host list failed)"] if hostfail else []), []
     for e in envs:
         d = plugly(["terminal", "list", *env_args(e)], 120)
         res = (d or {}).get("result") or {}
@@ -141,17 +151,24 @@ def self_test():
     assert found("sonnet-5.5 · eff med") == [("sonnet-5.5", "med")]
     assert found("  sonnet-5.5 · 🟢 0/50 · ctx 31%") == [("sonnet-5.5", "")]
     assert found("a\n  haiku-4.5 · eff low\n  fable-1 · eff high\n") == [("haiku-4.5", "low"), ("fable-1", "high")]
+    assert not any(found(x) for x in ("sonnet", "haikus", "opus-", "fable-the-story"))
+    assert plugly_parse("[]") is None and plugly_parse('{"ok":true}') == {"ok": True}
     assert not found("  ⎿ opus-5.5 · eff high  (subagent)") and not found("use opus-5.5 · eff high here")
     assert repair("lead \ud83d") == "lead \ufffd"
     repair("lead \ud83d").encode("utf-8")
     with tempfile.TemporaryDirectory() as d:
         fake = os.path.join(d, "plugly")
         with open(fake, "w") as f:
-            f.write('#!/bin/sh\necho \'{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"kind":"environment","name":"box1"}]}}\'\n')
+            f.write('#!/bin/sh\n[ -n "$FAKE_HOSTFAIL" ] && { echo "$FAKE_HOSTFAIL"; exit 0; }\necho \'{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"kind":"environment","name":"box1"}]}}\'\n')
         os.chmod(fake, 0o755)
         env = dict(os.environ, PATH=d + ":" + os.environ.get("PATH", ""))
         r = subprocess.run([sys.executable, "-I", __file__, "--host", "nope"], capture_output=True, text=True, env=env)
         assert r.returncode == 2 and "nope" in r.stderr and "box1" in r.stderr, (r.returncode, r.stderr)
+        r = subprocess.run([sys.executable, "-I", __file__, "--counts"], capture_output=True, text=True, env=dict(env, FAKE_HOSTFAIL='{"ok":false}'))
+        assert "not read:" in r.stdout and "saved environments (host list failed)" in r.stdout, r.stdout
+        for bad in ('{"ok":false}', "[]"):
+            r = subprocess.run([sys.executable, "-I", __file__, "--host", "box1"], capture_output=True, text=True, env=dict(env, FAKE_HOSTFAIL=bad))
+            assert r.returncode == 2 and "host list failed, cannot resolve: box1" in r.stderr, (bad, r.returncode, r.stderr)
     print("self-test ok")
 
 
