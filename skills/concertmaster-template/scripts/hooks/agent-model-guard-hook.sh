@@ -15,11 +15,14 @@
 #      either names no sha or both name the same sha, inside the TTL (7 days with a sha, 12 hours without); only two
 #      different shas are allowed together. A repeat is denied with a pointer to the earlier one. A prompt that names
 #      no PR is allowed and not tracked. A reviewer with an explicit non-Opus model is never tracked.
-#      A PR is named as owner/repo#N, #N, PR #N, PR: #N, PR-N, PRs #N, pull/N or a pull URL; with several, the one
-#      nearest the word review is the one reviewed. The repo in the key is the one written next to the PR in the prompt,
-#      else the cwd git origin, else "?". A sha is a hex word after head/sha/commit/at/@ holding a letter a-f.
+#      A PR is named as owner/repo#N, name#N, #N, PR #N, PR: #N, PR-N, PRs #N, pull/N or a pull URL; an explicit form
+#      beats a bare #N, then the one nearest the word review is the one reviewed. The repo in the key is the one
+#      written next to the PR in the prompt, else the cwd git origin, else "?". A sha is a hex word after
+#      head/sha/commit/at/@ holding a letter a-f (nearest the PR or review; one after previous/old/base/prior/since/
+#      delta is ignored; a..b means b); with none, the first hex word with a digit and a letter.
 #      Ledger: $CM_HOME/opus-reviews.tsv (default ~/.concertmaster): epoch, repo#pr, sha, type. The check and the
-#      append run under an atomic mkdir lock (macOS has no flock; a lock whose epoch file is over 10 s old is taken over), and rows older than 7 days are pruned on append.
+#      append run under an atomic mkdir lock (macOS has no flock; a lock whose epoch file is over 2 s old is
+#      taken over), and rows older than 7 days are pruned on append.
 #      A review is recorded when it is allowed, before it runs: if it never runs, set CM_ALLOW_OPUS_REVIEW_AGAIN=1.
 # Allowed: any other tool, a non-Opus model, parse doubt, a missing jq, a session outside this project's checkouts
 # (worktrees.path_match, or a git origin in github.org, same scope as rm-guard-hook.sh), CM_ALLOW_OPUS_AGENT=1
@@ -80,75 +83,97 @@ if [ "$reviewer" = 0 ]; then
 fi
 [ "${CM_ALLOW_OPUS_REVIEW_AGAIN:-0}" = 1 ] && exit 0
 
-text="$(printf '%s %s' "$(printf '%s' "$input" | jq -r '.tool_input.description // ""' 2>/dev/null)" "$(printf '%s' "$input" | jq -r '.tool_input.prompt // ""' 2>/dev/null)" | tr '\n' ' ' | tr '[:upper:]' '[:lower:]')"
-# PR reference: owner/repo#N, owner/repo/pull/N, pull/N, "PR #N" / "PR: #N" / "PR-N" / "PRs #N" / "PR N" / "pull request N", bare #N.
-# With several, the one nearest the word "review" wins. Prints "<repo or -> <number>".
-prref="$(printf '%s' "$text" | awk '
+# shortcut: scans the first 8 KB, raise if prompts name the PR later
+text="$(printf '%s %s' "$(printf '%s' "$input" | jq -r '.tool_input.description // ""' 2>/dev/null)" "$(printf '%s' "$input" | jq -r '.tool_input.prompt // ""' 2>/dev/null)" | tr '\n' ' ' | tr '[:upper:]' '[:lower:]' | cut -c1-8192)"
+# One awk pass prints "<repo or -> <pr> <sha or ->".
+# PR reference: owner/repo#N, name#N, owner/repo/pull/N, pull/N, "PR #N" / "PR: #N" / "PR-N" / "PRs #N" / "PR N" /
+# "pull request N" rank above a bare #N; within a rank the one nearest the word "review" wins.
+# sha: a hex word (7 to 40, one letter a-f, so never a timestamp) introduced by head/sha/commit/at/@, nearest the PR
+# reference or the word review, not one right after previous/old/base/prior/since/delta, and b of an a..b range;
+# else the first hex word holding both a digit and a letter.
+parsed="$(printf '%s' "$text" | awk '
   function ok(p) { return p <= 1 || substr(t, p - 1, 1) !~ /[a-z0-9_]/ }
-  function add(p, len, rp, n) {
-    if (n + 0 < 1 || length(n) > 6) return
-    for (j = 1; j <= nc; j++) if (p < ce[j] && p + len > cs[j]) return
-    nc++; cs[nc] = p; ce[nc] = p + len; cr[nc] = rp; cn[nc] = n
+  function add(p, len, rp, n, rank,   q) {
+    if (n + 0 < 1 || length(n) > 6) return 0
+    for (q = p; q < p + len; q++) if (q in cov) return 0
+    for (q = p; q < p + len; q++) cov[q] = 1
+    nc++; cs[nc] = p; ce[nc] = p + len; cr[nc] = rp; cn[nc] = n; ck[nc] = rank
+    return 1
   }
-  function scan(re, kind,   s, base, rst, rln, tok, p, pre, k, n) {
+  function scan(re, kind,   s, base, rst, rln, tok, p, pre, k, n, adv, w) {
     s = t; base = 0
     while (match(s, re)) {
-      rst = RSTART; rln = RLENGTH; p = base + rst; tok = substr(s, rst, rln)
+      rst = RSTART; rln = RLENGTH; p = base + rst; tok = substr(s, rst, rln); adv = 1
       if (ok(p)) {
-        if (kind == "A") { k = index(tok, "#"); add(p, rln, substr(tok, 1, k - 1), substr(tok, k + 1)) }
-        else if (kind == "B") { k = index(tok, "/pull/"); add(p, rln, substr(tok, 1, k - 1), substr(tok, k + 6)) }
-        else if (kind == "C") add(p, rln, "", substr(tok, 6))
+        if (kind == "A") { k = index(tok, "#"); w = add(p, rln, substr(tok, 1, k - 1), substr(tok, k + 1), 0) }
+        else if (kind == "B") { k = index(tok, "/pull/"); w = add(p, rln, substr(tok, 1, k - 1), substr(tok, k + 6), 0) }
+        else if (kind == "C") w = add(p, rln, "", substr(tok, 6), 0)
         else if (kind == "D") {
           match(tok, /[0-9]+$/); n = substr(tok, RSTART)
-          pre = substr(t, 1, p - 1); k = ""
+          pre = substr(t, (p > 80 ? p - 80 : 1), (p > 80 ? 80 : p - 1)); k = ""
           if (match(pre, /[a-z0-9_.-]+\/[a-z0-9_.-]+ +$/)) { k = substr(pre, RSTART); sub(/ +$/, "", k) }
-          add(p, length(tok), k, n)
+          w = add(p, length(tok), k, n, 0)
         }
-        else add(p, rln, "", substr(tok, 2))
+        else if (kind == "F") { k = index(tok, "#"); w = add(p, rln, substr(tok, 1, k - 1), substr(tok, k + 1), 0) }
+        else w = add(p, rln, "", substr(tok, 2), 1)
+        if (w) adv = rln
       }
-      base += rst; s = substr(s, rst + 1)
+      base += rst - 1 + adv; s = substr(s, rst + adv)
     }
   }
+  function hex(h) { return h ~ /^[0-9a-f]+$/ && length(h) >= 7 && length(h) <= 40 }
+  function near(p, q, r) { r = p > q ? p - q : q - p; return r }
   { t = $0 }
   END {
-    scan("[a-z0-9_.-]+/[a-z0-9_.-]+#[0-9]+", "A")
-    scan("[a-z0-9_.-]+/[a-z0-9_.-]+/pull/[0-9]+", "B")
-    scan("pull/[0-9]+", "C")
-    scan("(pr|prs|pull request|pull requests)[ :#-]*[0-9]+", "D")
-    scan("#[0-9]+", "E")
+    if (index(t, "#")) { scan("[a-z0-9_.-]+/[a-z0-9_.-]+#[0-9]+", "A") }
+    if (index(t, "pull/")) { scan("[a-z0-9_.-]+/[a-z0-9_.-]+/pull/[0-9]+", "B"); scan("pull/[0-9]+", "C") }
+    if (index(t, "pr") || index(t, "pull request")) scan("(pr|prs|pull request|pull requests)[ :#-]*[0-9]+", "D")
+    if (index(t, "#")) { scan("[a-z0-9_.-]+#[0-9]+", "F"); scan("#[0-9]+", "E") }
     if (nc == 0) exit
-    s = t; base = 0; nr = 0
-    while (match(s, "review")) { nr++; rs[nr] = base + RSTART; re_[nr] = rs[nr] + 6; base += RSTART; s = substr(s, RSTART + 1) }
-    best = 1; bg = -1
+    nr = 0
+    s = t; base = 0
+    while ((k = index(s, "review")) > 0) { nr++; rp[nr] = base + k; base += k; s = substr(s, k + 1) }
+    best = 1; bk = 9; bg = -1
     for (i = 1; i <= nc; i++) {
       g = 0
       if (nr > 0) {
         g = 1000000
         for (r = 1; r <= nr; r++) {
-          d = (cs[i] >= re_[r]) ? cs[i] - re_[r] : ((ce[i] <= rs[r]) ? rs[r] - ce[i] : 0)
+          d = (cs[i] >= rp[r] + 6) ? cs[i] - rp[r] - 6 : ((ce[i] <= rp[r]) ? rp[r] - ce[i] : 0)
           if (d < g) g = d
         }
       }
-      if (bg < 0 || g < bg) { bg = g; best = i }
+      if (ck[i] < bk || (ck[i] == bk && g < bg)) { bk = ck[i]; bg = g; best = i }
     }
-    print (cr[best] == "" ? "-" : cr[best]), cn[best]
+    # tokens with start positions; "@" is the word at; a in a..b is skipped
+    L = length(t); nt = 0; i = 1
+    while (i <= L) {
+      c = substr(t, i, 1)
+      if (c ~ /[a-z0-9]/) {
+        j = i; while (j < L && substr(t, j + 1, 1) ~ /[a-z0-9]/) j++
+        nt++; tw[nt] = substr(t, i, j - i + 1); tp[nt] = i; rng[nt] = (substr(t, j + 1, 2) == ".." && hex(tw[nt]))
+        i = j + 1
+      } else { if (c == "@") { nt++; tw[nt] = "at"; tp[nt] = i; rng[nt] = 0 } i++ }
+    }
+    sb = ""; sg = -1; fb = ""
+    for (i = 1; i <= nt; i++) {
+      pw = (i > 1 ? tw[i - 1] : "")
+      h = ""; hi = 0
+      if (tw[i] == "head" || tw[i] == "sha" || tw[i] == "commit" || tw[i] == "at") { hi = i + 1; if (hi <= nt && rng[hi]) hi++; if (hi <= nt) h = tw[hi] }
+      if (hex(h) && h ~ /[a-f]/ && pw !~ /^(previous|old|base|prior|since|delta)$/) {
+        g = near(tp[hi], cs[best]); if (g > near(tp[hi], ce[best])) g = near(tp[hi], ce[best])
+        for (r = 1; r <= nr; r++) { d = near(tp[hi], rp[r]); if (d < g) g = d }
+        if (sg < 0 || g < sg) { sg = g; sb = substr(h, 1, 7) }
+      }
+      if (fb == "" && !rng[i] && hex(tw[i]) && tw[i] ~ /[0-9]/ && tw[i] ~ /[a-f]/ && pw !~ /^(previous|old|base|prior|since|delta)$/) fb = substr(tw[i], 1, 7)
+    }
+    if (sb == "") sb = fb
+    print (cr[best] == "" ? "-" : cr[best]), cn[best], (sb == "" ? "-" : sb)
   }')"
-[ -n "$prref" ] || exit 0   # no PR named: nothing to track
-read -r prrepo pr <<<"$prref"
+[ -n "$parsed" ] || exit 0   # no PR named: nothing to track
+read -r prrepo pr sha <<<"$parsed"
 [ "$prrepo" = "-" ] && prrepo=""
-# head sha: a hex word (7 to 40) after head/sha/commit/at/@ that holds a letter a-f (a digit-only run is a timestamp or
-# a number), else the first hex word holding both a digit and a letter
-sha="$(printf '%s' "$text" | awk '
-  function hex(h) { return h ~ /^[0-9a-f]+$/ && length(h) >= 7 && length(h) <= 40 }
-  { t = $0; gsub(/[^a-z0-9@]/, " ", t); n = split(t, w, " ")
-    for (i = 1; i <= n; i++) {
-      h = ""
-      if (w[i] ~ /^@[0-9a-f]+$/) h = substr(w[i], 2)
-      else if (i < n && (w[i] == "head" || w[i] == "sha" || w[i] == "commit" || w[i] == "at")) h = w[i + 1]
-      if (hex(h) && h ~ /[a-f]/) { print substr(h, 1, 7); found = 1; exit }
-      if (fb == "" && hex(w[i]) && w[i] ~ /[0-9]/ && w[i] ~ /[a-f]/) fb = substr(w[i], 1, 7)
-    } }
-  END { if (!found && fb != "") print fb }')"
+[ "$sha" = "-" ] && sha=""
 key="$(printf '%s' "${prrepo:-${repo:-?}}" | tr '[:upper:]' '[:lower:]')#$pr"
 ledger="${CM_HOME:-$HOME/.concertmaster}/opus-reviews.tsv"
 mkdir -p "$(dirname "$ledger")" 2>/dev/null || exit 0
@@ -156,22 +181,23 @@ lock="$ledger.lock.d"
 token="$(date +%s).$$"
 i=0
 until mkdir "$lock" 2>/dev/null; do
-  # a lock whose epoch is over 10 s old (or that never got one) is a crashed hook: move it aside atomically, and put it
-  # back if the epoch we move is not the stale one we read (a waiter re-took the lock in between)
+  # a lock whose epoch is over 2 s old (the hook body takes milliseconds) or that never got one is a crashed hook: move
+  # it aside atomically, and put it back if the epoch we move is not the stale one we read (a waiter re-took it).
+  # shortcut: the takeover race is narrowed, not eliminated; worst case is one duplicate allow, raise if that matters
   held="$(cat "$lock/epoch" 2>/dev/null)"; he="${held%%.*}"
   case "$he" in *[!0-9]*) he="" ;; esac
-  if { [ -n "$he" ] && [ $(( $(date +%s) - he )) -gt 10 ]; } || { [ -z "$he" ] && [ "$i" -ge 10 ]; }; then
+  if { [ -n "$he" ] && [ $(( $(date +%s) - he )) -gt 2 ]; } || { [ -z "$he" ] && [ "$i" -ge 10 ]; }; then
     dead="$lock.dead.$$"
     if mv "$lock" "$dead" 2>/dev/null; then
       if [ "$(cat "$dead/epoch" 2>/dev/null)" = "$held" ]; then rm -rf "$dead"; elif [ -e "$lock" ]; then rm -rf "$dead"; else mv "$dead" "$lock"; fi
     fi
-    i=$((i + 1)); [ "$i" -ge 30 ] && exit 0
+    i=$((i + 1)); [ "$i" -ge 40 ] && exit 0
     continue
   fi
-  i=$((i + 1)); [ "$i" -ge 30 ] && exit 0   # could not lock in 3 s: do not block the spawn
+  i=$((i + 1)); [ "$i" -ge 40 ] && exit 0   # could not lock in 4 s: do not block the spawn
   sleep 0.1
 done
-printf '%s' "$token" > "$lock/epoch"
+printf '%s' "$token" 2>/dev/null > "$lock/epoch"
 trap '[ "$(cat "$lock/epoch" 2>/dev/null)" = "$token" ] && rm -rf "$lock"' EXIT
 now="$(date +%s)"
 if [ -r "$ledger" ]; then
