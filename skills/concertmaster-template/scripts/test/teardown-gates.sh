@@ -1422,5 +1422,11 @@ out="$(env "${RSENV[@]}" STUB_PATH="$W25" STUB_PLUGLY_NONE=1 "$TD" local "$W25" 
 if [ "$rc" = 0 ] && grep -q 'report only, NOT filed' <<<"$out" && ! grep -q 'ok new=' <<<"$out" && grep -q 'done: .* torn down' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS push off by default: --apply --salvage reports, files nothing, then removes"; else FAIL=$((FAIL + 1)); echo "FAIL push-off apply rc=$rc: $out"; fi
 [ "$(git -C "$RB" rev-list --count main)" = "$RC_OFF" ] && { PASS=$((PASS + 1)); echo "PASS push off by default: plugly-research untouched"; } || { FAIL=$((FAIL + 1)); echo "FAIL push-off pushed"; }
 
+echo "== repeated-key gate: a ledger that says one thing to its writer and another to jq refuses teardown"
+ledger "{\"workers\":{\"w-a\":$(w "$W1" '"standing":false,"standing":false')}}"
+run "a worker row that writes a key twice refuses (cm_workers_gate)"  3 'ledger held: a worker row writes the same key twice' "$W1"
+ledger "{\"workers\":{\"w-a\":$(w "$W1" '"standing":false')}}"
+run "control: the same row with each key once allows"                  0 'single-task worker' "$W1"
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

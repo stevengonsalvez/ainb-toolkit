@@ -120,7 +120,7 @@ What is held. `cm_workers_gate` (`lib.sh`) returns 3 and the reader acts on NO w
 
 | reader | takes | what a hold does |
 |---|---|---|
-| `capacity-check.sh`, `runtime-check.sh`, `boot-sweep.sh`, `roster.sh`, `classify.sh`, `unlinked-worktrees.sh` | `cm_workers_gate` | the reader names the reason; capacity-check lists no candidate, runtime-check checks and sends nothing (exit 1, an unreadable row), boot-sweep holds every nudge, roster.sh keeps the old roster, classify.sh marks every item standing-unknown, unlinked-worktrees.sh reports the ledger and exempts no standing lane |
+| `capacity-check.sh`, `runtime-check.sh`, `boot-sweep.sh`, `roster.sh`, `classify.sh`, `unlinked-worktrees.sh`, `teardown.sh` | `cm_workers_gate` | the reader names the reason; teardown.sh refuses (a ledger gate, exit 3, before it reads the candidate rows); capacity-check lists no candidate, runtime-check checks and sends nothing (exit 1, an unreadable row), boot-sweep holds every nudge, roster.sh keeps the old roster, classify.sh marks every item standing-unknown, unlinked-worktrees.sh reports the ledger and exempts no standing lane |
 | `resume.sh` | `cm_rows_readable_at` before the run (rc 3 holds, via the gate) and `cm_workers_gate` again at the re-check | the lane is left alone, nothing created, nothing sent; the roster step runs for any ledger that EXISTS, so a zero-byte file no longer reads as "no ledger" |
 | `ask-timeout.sh` | `cm_input_dupkeys` (the same scan) | NARROWER than the whole ledger: an ask row with a repeated key, an ask whose worker row has one, or a repeat of `asks` or `workers` itself is "repeated key: stays with the owner" (never, no verdict). A ledger the scan cannot read judges nothing (exit 1) |
 | `stall.sh` | `cm_input_dupkeys` (the same scan) | WHOLE TICK: a repeat under `workers`, `asks`, `freeze`, `queue` or `lanes` is a reason in `$inputBad`, so no lane, PR or ask is judged that tick, each repeat is a gap, and nothing is nudged. A ledger the scan cannot read is stale input (exit 3) |
@@ -131,7 +131,7 @@ Readers that do NOT take the gate, and why.
 - `fleet-state.sh`: reads only the ledger `freeze` and `deployWindows`; a `freeze` that is not exactly `{state: "on"|"off"}` or a ledger that cannot be read is published as `freeze=on`, never off.
 - `followups.sh`: reads `followUps`, `workers` and `queue` with jq (last key wins) and acts on them (it opens issues and adopts worktrees). It is NOT gated for a repeated key; its ledger writes ARE refused by `cm_ledger_write`. A known limit.
 - `lane-health.sh`: acts on worker rows (probe, nudge, sleep). It checks that `workers` is an object but NOT for a repeated key; its ledger writes are refused by `cm_ledger_write`. A known limit.
-- `teardown.sh`, `lane-handles.sh`: they have their own guards and are not part of this section.
+- `lane-handles.sh`: it has its own guard and is not part of this section.
 
 The hold is conservative by design: it can stop a healthy lane for a tick because of damage in an unrelated row. That is the right side to err on, since the fault it guards is a ledger that says one thing to its writer and another to jq, and the repair is one edit by hand (the reason names this section, and `scripts/jdupkeys <ledger>` names the path).
 
