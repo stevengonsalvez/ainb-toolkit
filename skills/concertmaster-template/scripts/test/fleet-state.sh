@@ -131,6 +131,13 @@ setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
 printf 'not json' > "$CM_HOME/ledger.json"
 OUT="$("$F" write 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && pass "a ledger that cannot be read: freeze=on" || fail "unreadable ledger" "rc=$RC $(cat "$CMF") / $OUT"
+# a zero-byte ledger and a ledger of two JSON objects are not one readable document: freeze=on, never the old freeze=off refreshed
+for body in "" '{"freeze":{"state":"off"}} {"freeze":{"state":"off"}}'; do
+  setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+  printf '%s' "$body" > "$CM_HOME/ledger.json"
+  OUT="$("$F" write 2>&1)"; RC=$?
+  [ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && ! grep -q 'freeze=off' "$CMF" && pass "ledger of ${#body} bytes that is not one object: freeze=on" || fail "not one document (${#body})" "rc=$RC $(cat "$CMF") / $OUT"
+done
 setcm "$(st on 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
 aled '{"workers":{},"freeze":{"state":"ON"}}'
 "$F" write --freeze off >/dev/null 2>&1; RC=$?

@@ -156,8 +156,8 @@ cmd_write() {
   lf="$(jq -r '.freeze // empty' <<<"${prev:-null}" 2>/dev/null)"; lw="$(jq -r '.window // empty' <<<"${prev:-null}" 2>/dev/null)"; lp="$(jq -r '.prod // empty' <<<"${prev:-null}" 2>/dev/null)"
   local led v fz fzbad; led="$(cm_ledger_path)"
   fzbad=0
-  if [ -s "$led" ] && ! jq -e 'type == "object"' "$led" >/dev/null 2>&1; then
-    fzbad=1   # a ledger that is there but cannot be read as a document: its freeze cannot be ruled out
+  if [ -e "$led" ] && ! jq -s -e 'length == 1 and (.[0] | type) == "object"' "$led" >/dev/null 2>&1; then
+    fzbad=1   # a ledger that is there but is empty, holds two documents or cannot be read as ONE object: its freeze cannot be ruled out
   elif [ -s "$led" ]; then
     # the ledger freeze is exactly {state: "on"|"off", ...} or absent/null. Anything else ("ON", "on ", true, a bare "on", an object
     # with no state, a list) is a freeze that cannot be read, and is NEVER read as off: jq `//` read all of those as "not given" and the
