@@ -297,7 +297,7 @@ for c in 'workers false|{"workers":false}' 'workers []|{"workers":[]}' 'workers 
   check "roster: ledger gate (${c%%|*}): roster untouched, exit 1, the reason said" '! "$SCRIPTS/roster.sh" 2>"$ROOT/roster.err" && cmp -s "$R" "$ROOT/roster.before" && grep -Eq "cannot be read|unreadable" "$ROOT/roster.err"'
 done
 MUTRO="$ROOT/mut-roster"; mkdir -p "$MUTRO" && cp -R "$SCRIPTS"/. "$MUTRO"/ 2>/dev/null
-sed -i 's/^if ! GATE_WHY="\$(cm_workers_gate "\$LEDGER")"; then$/if false; then/' "$MUTRO/roster.sh"
+sed -i.bak 's/^if ! GATE_WHY="\$(cm_workers_gate "\$LEDGER")"; then$/if false; then/' "$MUTRO/roster.sh"
 if ! cmp -s "$SCRIPTS/roster.sh" "$MUTRO/roster.sh"; then
   printf '%s\n' '{"workers":false}' > "$CM_HOME/ledger.json"
   check "roster: mutant with the gate off: workers false writes a roster again (caught)" '"$MUTRO/roster.sh" >/dev/null 2>&1; ! cmp -s "$R" "$ROOT/roster.before"'
@@ -525,7 +525,7 @@ done
 rawcase ctl - -
 check "control: an intact ledger is resumed (a terminal is created)" '[ "$(creates)" = 1 ]'
 MUTR="$ROOT/mut-resume"; mkdir -p "$MUTR" && cp -R "$SCRIPTS"/. "$MUTR"/ 2>/dev/null
-sed -i 's/^    if ! gwhy="\$(cm_workers_gate "\$LEDGER")"; then /    if false; then /' "$MUTR/resume.sh"
+sed -i.bak 's/^    if ! gwhy="\$(cm_workers_gate "\$LEDGER")"; then /    if false; then /' "$MUTR/resume.sh"
 if ! cmp -s "$SCRIPTS/resume.sh" "$MUTR/resume.sh"; then
   for c in 'ledger null at the re-check|null|-' 'a repeated state key at the re-check|'"$RAWBASE"'|-' 'ledger null before the run|-|null' 'a repeated state key before the run|-|'"$RAWBASE"; do
     IFS='|' read -r rl rraw rpre <<<"$c"
@@ -549,7 +549,7 @@ for zm in pre re; do
 done
 rawcase ctl - -
 MUTZ="$ROOT/mut-zero"; mkdir -p "$MUTZ" && cp -R "$SCRIPTS"/. "$MUTZ"/ 2>/dev/null
-sed -i 's/^if \[ -e "\$LEDGER" \]; then$/if [ -s "$LEDGER" ]; then/; s/^  if \[ -e "\$LEDGER" \]; then$/  if [ -s "$LEDGER" ]; then/' "$MUTZ/resume.sh"
+sed -i.bak 's/^if \[ -e "\$LEDGER" \]; then$/if [ -s "$LEDGER" ]; then/; s/^  if \[ -e "\$LEDGER" \]; then$/  if [ -s "$LEDGER" ]; then/' "$MUTZ/resume.sh"
 if ! cmp -s "$SCRIPTS/resume.sh" "$MUTZ/resume.sh"; then
   for zm in pre re; do
     zbrun "$zm" "$MUTZ"
@@ -569,7 +569,10 @@ check "O3 an unknown-state lead, the tick filter: exit 5, names the unknown stat
 sed -i 's/"state": "Asleep"/"state": "asleep"/' "$CM_HOME/ledger.json"
 O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?
 check "O3 a lead put to sleep, the tick filter: exit 5, says asleep, no respawn advice" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "put to sleep" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand"'
-sed -i 's/"state": "asleep"/"state": "running"/' "$CM_HOME/ledger.json"
+sed -i 's/"state": "asleep"/"state": "parked"/' "$CM_HOME/ledger.json"
+O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?
+check "O3 a parked lead, the tick filter: exit 5, says parked, no respawn advice, nothing created" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "parked on purpose" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand" && [ "$(creates)" = 0 ]'
+sed -i 's/"state": "parked"/"state": "running"/' "$CM_HOME/ledger.json"
 O3OUT="$("$SCRIPTS/resume.sh" --host local --path /nowhere/else 2>&1)"; O3RC=$?
 check "O3 control: a filter that matches no ledger row keeps the old line" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "respawn by hand"'
 

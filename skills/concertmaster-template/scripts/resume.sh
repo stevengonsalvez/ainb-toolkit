@@ -211,10 +211,12 @@ if [ -n "$F_LANE" ] || [ -n "$F_PATH" ] || [ -n "$F_HOST" ] || [ -n "$F_WID" ]; 
             | select(($l != "" and (.key == $l or .value.lane == $l)) or ($p != "" and ((.value.path // "") | type) == "string" and ((.value.path // "") | normp) == ($p | normp))
                      or ($w != "" and .value.worktreeId == $w)) ] as $r
           | if ([$r[] | select(.value.state | cm_state_unknown)] | length) > 0 then "unknown"
-            elif ([$r[] | select(.value.state | cm_state_asleep)] | length) > 0 then "asleep" else "" end' "$LEDGER" 2>/dev/null)" || fstate=""
+            elif ([$r[] | select(.value.state | cm_state_asleep)] | length) > 0 then "asleep"
+            elif ([$r[] | select((.value.state | cm_state_norm) == "parked")] | length) > 0 then "parked" else "" end' "$LEDGER" 2>/dev/null)" || fstate=""
       case "$fstate" in
         unknown) echo "no roster row matches the filter: the ledger state of this worktree is not a known state (a near miss or a wrong type), so the roster left it out. Nothing resumed; never respawn it. Fix the ledger row"; exit 5 ;;
         asleep) echo "no roster row matches the filter: the ledger row is put to sleep on purpose (state asleep). Nothing resumed; it is never respawned"; exit 5 ;;
+        parked) echo "no roster row matches the filter: the ledger row is parked on purpose (state parked), so the roster left it out. Nothing resumed; never respawn it by hand"; exit 5 ;;
       esac
     fi
     echo "no roster row matches the filter: nothing resumed, respawn by hand if the lane is dead"; exit 5
