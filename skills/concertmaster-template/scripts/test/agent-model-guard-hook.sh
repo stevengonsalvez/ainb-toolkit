@@ -12,7 +12,7 @@ TMP="$(mktemp -d)"
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $TMP" >&2 || rm -rf -- "${TMP:?}"' EXIT
 export CM_CONFIG=/nonexistent CM_PATH_MATCH="/acme-app/" CM_ORG=acme CM_HOME="$TMP/cm"
 unset CM_ALLOW_OPUS_AGENT CM_ALLOW_OPUS_REVIEW_AGAIN CM_OPUS_PINNED_TYPES CM_OPUS_REVIEW_TYPES
-CWD="${CWD:-/home/user/orca/workspaces/acme-app/lane}"
+CWD="${CWD:-/home/user/plugly/workspaces/acme-app/lane}"
 run() { # $1 = subagent_type, $2 = model ("" = none), $3 = prompt, $4 = cwd (optional)
   jq -n --arg t "$1" --arg m "$2" --arg p "$3" --arg w "${4:-$CWD}" \
     '{tool_name:"Agent",cwd:$w,tool_input:({subagent_type:$t,description:"d",prompt:$p} + (if $m == "" then {} else {model:$m} end))}' | "$HOOK"
