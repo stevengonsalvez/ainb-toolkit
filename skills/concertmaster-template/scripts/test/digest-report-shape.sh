@@ -22,7 +22,7 @@ trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, ke
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 STUB="$ROOT/stub"
 mkdir -p "$ROOT/bin" "$ROOT/home" "$ROOT/cm" "$STUB"
-unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL CM_NEVER_TOUCH CM_ORCA_REPO CM_PATH_MATCH CM_SELF_WORKTREE CM_EXTRA_REPOS
+unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL CM_NEVER_TOUCH CM_PATH_MATCH CM_SELF_WORKTREE CM_EXTRA_REPOS
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm" STUB_DIR="$STUB" PATH="$ROOT/bin:$PATH"
 cp "$HERE/fixtures/config.test.yaml" "$ROOT/config.yaml"
 # the delegated release and deploy classes: none by default, so the config lists the usual ones
@@ -55,7 +55,7 @@ while [ $# -gt 0 ]; do case "$1" in --state) state="$2"; shift 2 ;; *) shift ;; 
 exit 0
 S
 # Fleet CLI stub: three hosts, host-b unreachable. $STUB/cli.rc makes every call fail (the CLI is down).
-cat > "$ROOT/bin/orca" <<'S'
+cat > "$ROOT/bin/plugly" <<'S'
 #!/usr/bin/env bash
 [ -f "$STUB_DIR/cli.rc" ] && { echo "fleet cli stub: down" >&2; exit "$(cat "$STUB_DIR/cli.rc")"; }
 env=""
@@ -78,8 +78,8 @@ case "$1 $2" in
     esac ;;
 esac
 S
-chmod +x "$ROOT/bin/gh" "$ROOT/bin/orca"
-export ORCA_CLI_COMMAND="$ROOT/bin/orca" PLUGLY_CLI_COMMAND="$ROOT/bin/orca"
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/plugly"
+export PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
 
 PASS=0; FAIL=0
 has() { case "$2" in *"$3"*) PASS=$((PASS + 1)); printf 'PASS %s\n' "$1" ;; *) FAIL=$((FAIL + 1)); printf 'FAIL %s: "%s" not in:\n%s\n' "$1" "$3" "$2" ;; esac; }
@@ -111,15 +111,15 @@ lacks "fleet CLI down: the unread host is no Blocked row" "$(sec "$OUT" 'Blocked
 has "fleet CLI down: the local host is listed as not read under Fleet health" "$(sec "$OUT" 'Fleet health')" "- host not read: local ("
 rm -f -- "$STUB/cli.rc"
 # a quiet fleet: one local host, one running lane, nothing blocked
-cat > "$ROOT/bin/orca-quiet" <<'S'
+cat > "$ROOT/bin/plugly-quiet" <<'S'
 #!/usr/bin/env bash
 case "$1 $2" in
   "host list") printf '%s' '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}]}}' ;;
   "worktree list") printf '%s' '{"ok":true,"result":{"worktrees":[{"path":"/w/acme/lane-q","displayName":"lane-q","comment":"cm:running quiet"}]}}' ;;
 esac
 S
-chmod +x "$ROOT/bin/orca-quiet"
-OUT="$(ORCA_CLI_COMMAND="$ROOT/bin/orca-quiet" PLUGLY_CLI_COMMAND="$ROOT/bin/orca-quiet" run --full)"
+chmod +x "$ROOT/bin/plugly-quiet"
+OUT="$(PLUGLY_CLI_COMMAND="$ROOT/bin/plugly-quiet" run --full)"
 check "nothing blocked, every host read: one none line" "$(sec "$OUT" 'Blocked on you' | tr '\n' '|')" "Blocked on you (0)|- none||"
 check "Blocked comes right after Priorities in --full" "$(printf '%s\n' "$OUT" | grep -E '^(Priorities|Blocked on you|Merged)' | head -n 3 | sed 's/ (.*//' | tr '\n' '|')" "Priorities|Blocked on you|Merged|"
 has "no programme file: says not written, never silent" "$OUT" "Programmes: not written yet"
@@ -408,6 +408,27 @@ GROUP_BARE="$(run)"
 check "group text is the same with or without decisions, programme and census files" "$(body "$GROUP_FULL")" "$(body "$GROUP_BARE")"
 jq --arg a "$(ago 1)" '.asks = [{id: "a-x", kind: "code", state: "answered", question: "q", askedAt: $a}]' "$L" > "$L.t" && mv "$L.t" "$L"
 check "and the same with an answered ask (only open asks show anywhere)" "$(body "$(run)")" "$(body "$GROUP_BARE")"
+
+# 5b. the group text names no host, lane, owner, ask text or open PR title: counts and generic wording only; --full has them
+base_ledger 2
+jq --arg a "$(ago 1)" '.asks = [{id: "a-sec", kind: "secrets", state: "open", question: "who may read the Quibble vault contents?", askedAt: $a}]
+  | .priorities = [{id: "p-q", rank: 1, what: "ship the Zorbo roster", owner: "Zed Quibbleton", state: "active"}]' "$L" > "$L.t" && mv "$L.t" "$L"
+printf '%s' '[{"number":31,"title":"feat(zorbo): Quibble roster sort","isDraft":false,"reviewDecision":"REVIEW_REQUIRED"}]' > "$STUB/open.json"
+GROUP_PRIV="$(run)"
+for leak in "host-a" "lane-blk" "lane-wo" "define the lease of the test tenant" "Quibble vault" "which table holds the backfill" "Quibble roster sort" "Zed Quibbleton" "Zorbo roster"; do
+  lacks "group text leaks nothing private: $leak" "$GROUP_PRIV" "$leak"
+done
+has "group text: Open PRs is a count" "$GROUP_PRIV" "Open PRs: 1"
+has "group text: Lanes is a count with the unread hosts counted" "$GROUP_PRIV" "Lanes: 5 active, 1 host(s) not read"
+has "group text: Waiting is a count of items and PRs to review" "$GROUP_PRIV" "Waiting: 6 item(s) need an answer, 1 open PR(s) need review"
+has "group text: Priorities is a count" "$GROUP_PRIV" "Priorities: 1 open"
+FULL_PRIV="$(run --full)"
+for keep in "host-a" "lane-blk" "Quibble vault" "Quibble roster sort" "Zed Quibbleton" "Zorbo roster"; do
+  has "--full still has: $keep" "$FULL_PRIV" "$keep"
+done
+printf '%s' '[{"number":32,"title":"password: Zq9vXt7LmRw2NbKd","isDraft":false}]' > "$STUB/open.json"
+lacks "a password-labelled PR title is withheld whole in --full (the label is not stripped first)" "$(run --full)" "Zq9vXt7LmRw2NbKd"
+printf '[]' > "$STUB/open.json"
 
 # 5c. the configured own-scope kinds (away.own_scope_kinds) decide what the owner report lists, as ask-timeout.sh reads them
 base_ledger 2

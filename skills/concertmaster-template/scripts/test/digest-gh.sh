@@ -38,11 +38,11 @@ rc=0; [ -f "$STUB_DIR/$state.rc" ] && rc="$(cat "$STUB_DIR/$state.rc")"
 [ "$rc" != 0 ] && echo "gh: HTTP 401 stub" >&2
 exit "$rc"
 S
-# Fleet CLI stub: the lanes read finds no CLI answer (host list fails), so these cases never touch a real orca or plugly.
+# Fleet CLI stub: the lanes read finds no CLI answer (host list fails), so these cases never touch a real plugly.
 # scripts/test/digest-progress.sh covers the lanes themselves.
-printf '#!/bin/sh\necho "fleet cli stub: not available" >&2\nexit 1\n' > "$ROOT/bin/orca"
-chmod +x "$ROOT/bin/gh" "$ROOT/bin/orca"
-export ORCA_CLI_COMMAND="$ROOT/bin/orca" PLUGLY_CLI_COMMAND="$ROOT/bin/orca"
+printf '#!/bin/sh\necho "fleet cli stub: not available" >&2\nexit 1\n' > "$ROOT/bin/plugly"
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/plugly"
+export PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
 
 PASS=0; FAIL=0
 check() { # check <label> <got> <want>
@@ -188,9 +188,13 @@ has "group digest: Merged kept" "$OUT" "- #5 merged one (al)"
 has "group digest: Deployed kept" "$OUT" "- v9.9.9 at "
 has "group digest: Next kept" "$OUT" "Next: #12 L2 normal (1 waiting)"
 lacks "group digest: no Needs section" "$OUT" "Needs Owner"
-WST="$(printf '%s\n' "$OUT" | sed -n '/^Waiting on Owner/,/^Waiting on Reviewer/p')"
-has "group digest: Waiting on Owner lists the blocked question" "$WST" "- L1 needs an answer: which way?"
-has "group digest: Waiting on Owner lists the open ask" "$WST" "- ask: open ask text"
+has "group digest: Waiting is one count line" "$OUT" "Waiting: 2 item(s) need an answer"
+lacks "group digest: the blocked question stays out" "$OUT" "which way?"
+lacks "group digest: the open ask text stays out" "$OUT" "open ask text"
+lacks "group digest: no Waiting on <name> section" "$OUT" "Waiting on Owner"
+WST="$(run --full | sed -n '/^Waiting on Owner/,/^Waiting on Reviewer/p')"
+has "--full: Waiting on Owner lists the blocked question" "$WST" "- L1 needs an answer: which way?"
+has "--full: Waiting on Owner lists the open ask" "$WST" "- ask: open ask text"
 lacks "group digest: no Decided section" "$OUT" "Decided while"
 lacks "group digest: no forbidden-agents section" "$OUT" "Forbidden agents on Acme work"
 lacks "group digest: no greeting" "$OUT" "Hi "
@@ -264,7 +268,9 @@ has "group: a concertmaster scope never hides a PR whose files include product c
 has "group: a file row with no path is not tooling and does not crash" "$OUT" "- #8009 "
 has "group: Merged count excludes tooling" "$OUT" "Merged (6)"
 has "group: one tooling line with merged and open counts" "$OUT" "Tooling: 3 concertmaster PRs merged, 1 open"
-has "group: open tooling PR is listed under Open PRs (everything in progress)" "$(printf '%s\n' "$OUT" | sed -n '/^Open PRs/,/^$/p')" "- #8101 "
+has "group: Open PRs is a count (the open tooling PR counts too)" "$OUT" "Open PRs: 2"
+lacks "group: no open PR line" "$OUT" "- #8101 "
+has "--full: the open tooling PR is listed under Open PRs" "$(run --full | sed -n '/^Open PRs/,/^$/p')" "- #8101 "
 check "group: exactly one Tooling line" "$(printf '%s\n' "$OUT" | grep -c '^Tooling:')" "1"
 OWN="$(run --full)"
 has "owner: tooling PR listed" "$OWN" "- #8001 feat(concertmaster): digest line"

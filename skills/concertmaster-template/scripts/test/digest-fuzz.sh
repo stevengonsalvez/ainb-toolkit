@@ -29,7 +29,7 @@ trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, ke
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 BASE="$ROOT/base"
 mkdir -p "$ROOT/bin" "$BASE/cm" "$BASE/home" "$ROOT/jobs"
-unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL CM_NEVER_TOUCH CM_ORCA_REPO CM_PATH_MATCH CM_SELF_WORKTREE CM_EXTRA_REPOS
+unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL CM_NEVER_TOUCH CM_PATH_MATCH CM_SELF_WORKTREE CM_EXTRA_REPOS
 { cat "$HERE/fixtures/config.test.yaml"; printf 'digest:\n  deploy_workflow: Release Deploy\n  deploy_job: Ship to Prod\n'; } > "$ROOT/config.yaml"
 # the delegated release and deploy classes: none by default, so the config lists the usual ones
 cat >> "$ROOT/config.yaml" <<'EOF2'
@@ -63,15 +63,15 @@ esac
 exit 0
 S
 # Fleet CLI stub: one local host, its worktrees from $STUB_DIR/wt.json.
-cat > "$ROOT/bin/orca" <<'S'
+cat > "$ROOT/bin/plugly" <<'S'
 #!/usr/bin/env bash
 case "$1 $2" in
   "host list") printf '%s' '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}]}}' ;;
   "worktree list") cat "$STUB_DIR/wt.json" ;;
 esac
 S
-chmod +x "$ROOT/bin/gh" "$ROOT/bin/orca"
-export ORCA_CLI_COMMAND="$ROOT/bin/orca" PLUGLY_CLI_COMMAND="$ROOT/bin/orca"
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/plugly"
+export PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
 
 ago() { jq -nr --argjson h "$1" 'now - $h * 3600 | floor | todate'; }
 . "$HERE/digest-base.sh"
@@ -286,7 +286,8 @@ S1="$(printf '%s\n' "$OUT" | sed -n '/^Open follow-ups (/,/^$/p')"
 has "wrong-typed lists: Open follow-ups names .followUps unreadable" "$S1" "- unreadable (ledger .followUps is not a list)"
 check "wrong-typed lists: Open follow-ups never says none" "$(printf '%s\n' "$S1" | grep -c '^- none')" "0"
 RC="$(run_in "$ROOT/t")"
-has "wrong-typed lists: the group text Waiting on Owner names it too" "$(sed -n '/^Waiting on Owner (/,/^$/p' "$ROOT/t/out")" "- unreadable (ledger .asks is not a list)"
+check "wrong-typed lists: the group text has one Waiting count line" "$(grep -c '^Waiting: [0-9]* item(s) need an answer' "$ROOT/t/out")" "1"
+check "wrong-typed lists: and the group text names no ledger path" "$(grep -c "(ledger \." "$ROOT/t/out")" "0"
 fresh '.asks = null | .followUps = null | .workers = null'
 RC="$(run_in "$ROOT/t" --full)"; OUT="$(cat "$ROOT/t/out")"
 check "null lists: no unreadable line (null is an empty list)" "$(printf '%s\n' "$OUT" | grep -c 'unreadable (ledger')" "0"
@@ -523,7 +524,7 @@ for st in open answered in-progress decided closed; do
 done
 # mutant: the narrow list again must name the closed ask unreadable
 mkdir -p "$ROOT/mut-ask" && cp "$HERE"/../*.sh "$HERE"/../*.jq "$ROOT/mut-ask/" 2>/dev/null
-sed -i 's/^CM_ASK_STATES="open answered in-progress decided closed"$/CM_ASK_STATES="open answered decided"/' "$ROOT/mut-ask/lib.sh"
+sed -i.bak 's/^CM_ASK_STATES="open answered in-progress decided closed"$/CM_ASK_STATES="open answered decided"/' "$ROOT/mut-ask/lib.sh"
 if ! cmp -s "$HERE/../lib.sh" "$ROOT/mut-ask/lib.sh"; then
   fresh '.'; jq '.asks += [{id: "a-p1", kind: "merge", state: "closed", lane: "lane-p1", question: "an old question", askedAt: "2026-01-01T00:00:00Z"}]' "$ROOT/b.json" > "$ROOT/t/cm/ledger.json"
   SAVE_SCRIPT="$SCRIPT"; SCRIPT="$ROOT/mut-ask/digest.sh"; run_in "$ROOT/t" --full >/dev/null; SCRIPT="$SAVE_SCRIPT"

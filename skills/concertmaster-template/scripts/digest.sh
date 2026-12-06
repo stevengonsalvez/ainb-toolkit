@@ -5,7 +5,7 @@
 #   scripts/digest.sh [--full] [--ledger <path>] [--since-hours <n>]
 #
 # Default output is the text for a chat group: terse "- " bullets, no greeting.
-# Sections: Priorities FIRST (ledger .priorities, every state but done and dropped, lowest rank first, at most 10; the group text and --full), then merged, deployed (and stopped deploys), Open PRs, Lanes, Waiting on <name> x2, fleet health, plus a "Next" line
+# Sections: Priorities FIRST (ledger .priorities, every state but done and dropped, lowest rank first, at most 10; a count in the group text, the rows in --full), then merged, deployed (and stopped deploys), Open PRs, Lanes, Waiting on <name> x2, fleet health, plus a "Next" line
 # when work is queued. Open PRs lists EVERY open PR (tooling too), see "In progress" below.
 # The group text leaves the concertmaster's own tooling PRs out of Merged (title scope in
 # digest.hide_scopes, default [concertmaster]; or every changed file under a prefix in
@@ -32,7 +32,11 @@
 # forbidden agents on <project> work (only when ledger.violations has rows or ledger.violationCheck is
 # incomplete), Supabase stacks without a worktree (only when
 # ledger.supabaseStacks has orphans or is incomplete), and a one-line fleet footer (running, hosts, open PRs).
-# In progress, always everything, in the group text and in --full: "Open PRs" lists EVERY open PR
+# The group text carries counts and generic wording only for the in-progress sections: "Priorities: N open", "Open PRs: N",
+# "Lanes: N active" (with "K host(s) not read" when a host could not be read) and one "Waiting: N item(s) need an answer"
+# line (plus the open PRs that need review). It never prints a host name, a lane name, an owner name, an ask or comment
+# text, or an open PR title: a chat group is not the owner.
+# --full (the owner report) lists them in full: "Priorities" with the rows, "Open PRs" lists EVERY open PR
 # (tooling PRs too) grouped by area (the title's conventional-commit scope, else "other"), one plain-English line
 # and its state each (draft, waiting for review, changes requested, approved); "Lanes" lists every active lane
 # (the worktree comment's first cm: state: running, busy, merge-ready, queued, spawning, stuck, blocked, ask,
@@ -368,11 +372,11 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
     (if ($lines | length) == 0 then "- none" else ($lines[] | "- " + .) end), "";
 
   # In progress (always everything). area: the conventional-commit scope of the title, else "other". plain: the title without
-  # its "type(scope):" prefix and trailing "(#N)". prstate: one plain-English state for an open PR.
+  # its conventional-commit "type(scope):" prefix (only a known type, so a label like "password:" stays in the line the credential scan reads) and trailing "(#N)". prstate: one plain-English state for an open PR.
   def clean: tostring | gsub("[[:cntrl:]]+"; " ");
-  def parea: ((.title // "" | clean | capture("^[A-Za-z]+\\((?<s>[^)]*)\\)!?:")? | .s | split(",")[0] | gsub("^\\s+|\\s+$"; "") | ascii_downcase) // "")
+  def parea: ((.title // "" | clean | capture("^(?i:feat|fix|chore|docs|test|tests|refactor|perf|build|ci|style|revert|release|deps)\\((?<s>[^)]*)\\)!?:")? | .s | split(",")[0] | gsub("^\\s+|\\s+$"; "") | ascii_downcase) // "")
              | if . == "" then "other" else . end;
-  def plain: (.title // "" | clean | sub("^[A-Za-z]+(\\([^)]*\\))?!?:\\s*"; "") | sub("\\s*\\(#[0-9]+\\)\\s*$"; "") | .[0:90]);
+  def plain: (.title // "" | clean | sub("^(?i:feat|fix|chore|docs|test|tests|refactor|perf|build|ci|style|revert|release|deps)(\\([^)]*\\))?!?:\\s*"; "") | sub("\\s*\\(#[0-9]+\\)\\s*$"; "") | .[0:90]);
   def prstate: if .isDraft == true then "draft"
                elif .reviewDecision == "APPROVED" then "approved"
                elif .reviewDecision == "CHANGES_REQUESTED" then "changes requested"
@@ -566,6 +570,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
     # Priorities come first: the ledger .priorities rows not done or dropped, lowest rank first,
     # at most 10 lines, text cleaned like every other agent-written line.
     ( if ($prRaw | type) != "array" then "Priorities: unreadable (ledger .priorities is not a list)"
+      elif $full | not then "Priorities: \($prios | length) open\(if $prBad > 0 then ", \($prBad) unreadable" else "" end)"
       else "Priorities (\($prios | length))",
            (if ($prios | length) == 0 then (if $prBad > 0 then empty else "- none" end)
             else (($prios[:10][] | prioline), (if ($prios | length) > 10 then "- +\(($prios | length) - 10) more, see the ledger" else empty end)) end),
@@ -618,6 +623,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
     "",
     # In progress: every open PR, every active lane, then who is waited on. Always everything, never headlines.
     ( if $ghOpen == null then "Open PRs: unknown (gh failed)"
+      elif $full | not then "Open PRs: \($ghOpen | length)\(if ($ghOpen | group_by(.repo // "") | any(.[]; length >= $openLimit)) then "+" else "" end)"
       else "Open PRs (\($ghOpen | length)\(if ($ghOpen | group_by(.repo // "") | any(.[]; length >= $openLimit)) then "+" else "" end))",
            (if ($ghOpen | length) == 0 then "- none"
             else ($ghOpen | map(. + {a: parea}) | group_by(.a) | sort_by([-(length), .[0].a])[]
@@ -626,6 +632,8 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
     ( ["running", "busy", "merge-ready", "queued", "spawning", "stuck", "blocked", "ask", "waiting-owner"] as $active
       | $lanesF[0] as $L
       | if $L == null then "Lanes: unknown (fleet CLI not available)"
+        elif $full | not then
+          "Lanes: \([ $L.wts[] | select(.first.tag | IN($active[])) ] | length) active\(if ($L.unreach | length) > 0 then ", \($L.unreach | length) host(s) not read" else "" end)"
         else ([ $L.wts[] | select(.first.tag | IN($active[])) ] | sort_by(.lane)) as $act
           | "Lanes (\($act | length))",
             (if ($act | length) == 0 then (if ($L.unreach | length) > 0 then "- none read" else "- none" end) else ($act[] | "- \(.lane) on \(.host): \(.first.tag) \(.first.text | .[0:140])" | sub("\\s+$"; "")) end),
@@ -639,11 +647,13 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
           else [ $lanesF[0].unreach[] | "lane asks not read on \(.host): \(.error | clean | .[0:80])" ] end ) as $unread
       | ( if $ghOpen == null then []
           else [ $ghOpen[] | select(.isDraft != true and (.reviewDecision == "REVIEW_REQUIRED" or ((.repo // "") == "" and (.reviewDecision == null or .reviewDecision == "")))) | pref ] end ) as $review
-      | ( $waitNames | to_entries[] | .key as $k | .value as $name
+      | if $full | not then
+          "Waiting: \(($wait | length) + ($listBad | length)) item(s) need an answer\(if ($review | length) > 0 then ", \($review | length) open PR(s) need review" else "" end)", ""
+        else ( $waitNames | to_entries[] | .key as $k | .value as $name
           | ([ $wait[] | select(.w == $name) | .t ] + (if $k == 0 then $listBad + $unread else [] end) + (if $k == 1 and ($review | length) > 0 then ["\($review | length) open PRs still need review or approval: \($review | join(" "))"] else [] end)) as $items
           | "Waiting on \($name) (\($items | length))",
             (if ($items | length) == 0 then "- none" else ($items[] | "- " + .) end),
-            "" ) ),
+            "" ) end ),
     # Fleet health (scripts/lane-health.sh --all writes ledger .health each tick). The group text carries counts only;
     # --full names each session that needs a look. A check older than 2 lane loops says the concertmaster check is missing.
     ( (.health // {}) as $hl | ($hl.checkedAt | ts) as $hc
