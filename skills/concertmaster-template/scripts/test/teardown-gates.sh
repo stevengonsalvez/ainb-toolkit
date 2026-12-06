@@ -862,6 +862,13 @@ ledger "{\"workers\":{\"w-a\":$(w "$W1" '"standing":false'),\"w-b\":{\"host\":\"
 run "C8 host with edge spaces and a capital still refuses"   3 'ledger standing:true (w-b)' "$W1"
 ledger "{\"workers\":{\"w-a\":$(w "$W1" '"standing":false'),\"w-b\":{\"host\":\"other-host\",\"path\":\"$W1\",\"standing\":true}}}"
 run "C8 control: a row on another host is ignored"           0 'single-task worker' "$W1"
+# a row matched only through the widened host match holds but never grants permission: LOCAL, edge spaces and a blank host with standing:false refuse
+for hv in '"LOCAL"' '" local "' '""'; do
+  ledger "{\"workers\":{\"w-a\":{\"host\":$hv,\"path\":\"$W1\",\"standing\":false}}}"
+  run "C8b host $hv with standing:false is no permission: refuses"  3 'standing' "$W1"
+done
+ledger "{\"workers\":{\"w-a\":{\"host\":\"local\",\"path\":\"$W1\",\"standing\":false}}}"
+run "C8b control: the exact host local with standing:false allows"  0 'single-task worker' "$W1"
 # C9: a lane whose lead is unreadable cannot be matched to a worker: the standing answer is unknown
 for lv in '{"L":{"lead":false}}' '{"L":null}' '{"L":{"lead":7}}' '{"L":{"lead":""}}' '{"L":"w-a"}' 'false' '[]'; do
   ledger "{\"workers\":{\"w-a\":$(w "$W1" '"standing":false')},\"lanes\":$lv}"

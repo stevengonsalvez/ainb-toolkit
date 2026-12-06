@@ -1403,7 +1403,7 @@ EOF_K
       if [ -z "$LIDS" ]; then
         check ledger "no live worker for this path"
         gate "standing state unknown: no live ledger worker for $HOST:$WT (adopt it with standing true or false first)"
-      elif LW="$(printf '%s\n' "$LIDS" | jq -R . | jq -cs --slurpfile L "$LEDGER" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'
+      elif LW="$(printf '%s\n' "$LIDS" | jq -R . | jq -cs --arg h "$HOST" --slurpfile L "$LEDGER" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'
               (. | unique) as $ids | $L[0] as $r
               | [ $ids[] as $k | $r.workers[$k] + {id: $k} ] as $ws
               | [ ($r.lanes // {})[]? | .lead? // empty ] as $leads
@@ -1427,7 +1427,8 @@ EOF_K
                                                           and .value.parent != null and (.value.parent | type) != "string") | .key ] ) | unique ) as $rowBad
               | { ids: [ $ws[].id ],
                   standingTrue: [ $ws[] | select(.standing == true) | .id ],
-                  standingUnknown: [ $ws[] | select((.standing | type) != "boolean") | .id ],
+                  # a row matched only through the widened host match (a capital, edge spaces, a blank host) holds but never grants: only the exact host (or an absent key on local) can say standing is false
+                  standingUnknown: [ $ws[] | select((.standing | type) != "boolean" or ((((has("host") | not) and $h == "local") or .host == $h) | not)) | .id ],
                   lead: [ $ws[].id as $k | $k | select($leads | index($k)) ],
                   leadsBad: $leadsBad,
                   rowBad: $rowBad,
