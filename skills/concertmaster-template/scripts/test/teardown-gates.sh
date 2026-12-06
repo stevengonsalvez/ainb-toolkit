@@ -1427,6 +1427,8 @@ ledger "{\"workers\":{\"w-a\":$(w "$W1" '"standing":false,"standing":false')}}"
 run "a worker row that writes a key twice refuses (cm_workers_gate)"  3 'ledger held: a worker row writes the same key twice' "$W1"
 ledger "{\"workers\":{\"w-a\":$(w "$W1" '"standing":false')}}"
 run "control: the same row with each key once allows"                  0 'single-task worker' "$W1"
+ledger "{\"asks\":[{\"id\":\"a1\",\"state\":\"answered\",\"usedAt\":1,\"usedAt\":2}],\"workers\":{\"w-a\":$(w "$W1" '"standing":false')}}"
+run "an ask row that writes a key twice (usedAt) refuses"             3 'ledger held: an ask row writes the same key twice' "$W1"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

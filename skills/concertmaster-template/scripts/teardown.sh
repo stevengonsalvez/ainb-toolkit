@@ -1367,7 +1367,7 @@ elif [ -n "$WT" ]; then
   elif ! jq -se 'length == 1 and (.[0] | type == "object" and ((.workers // null) | type) == "object")' "$LEDGER" >/dev/null 2>&1; then
     check ledger "UNKNOWN ($LEDGER is not an object with a workers object)"
     gate "ledger unreadable or malformed: standing and beads state unknown"
-  elif ! WG_WHY="$(cm_workers_gate "$LEDGER")"; then
+  elif ! WG_WHY="$(cm_workers_gate "$LEDGER" asks)"; then
     check ledger "UNKNOWN ($WG_WHY)"
     gate "ledger held: $WG_WHY (standing and beads state unknown)"
   elif ! CANDS="$(jq -r --arg h "$HOST" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"' .workers | to_entries[]
