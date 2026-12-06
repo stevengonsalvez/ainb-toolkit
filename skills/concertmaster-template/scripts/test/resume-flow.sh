@@ -566,13 +566,13 @@ J
 : > "$STUB/calls.log"; rm -rf -- "${CM_HOME:?}/resume.attempts"
 O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?; CALLS="$(cat "$STUB/calls.log")"
 check "O3 an unknown-state lead, the tick filter: exit 5, names the unknown state, no respawn advice, nothing created" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "not a known state" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand" && [ "$(creates)" = 0 ]'
-sed -i 's/"state": "Asleep"/"state": "asleep"/' "$CM_HOME/ledger.json"
+sed -i.bak 's/"state": "Asleep"/"state": "asleep"/' "$CM_HOME/ledger.json"
 O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?
 check "O3 a lead put to sleep, the tick filter: exit 5, says asleep, no respawn advice" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "put to sleep" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand"'
-sed -i 's/"state": "asleep"/"state": "parked"/' "$CM_HOME/ledger.json"
+sed -i.bak 's/"state": "asleep"/"state": "parked"/' "$CM_HOME/ledger.json"
 O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?
 check "O3 a parked lead, the tick filter: exit 5, says parked, no respawn advice, nothing created" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "parked on purpose" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand" && [ "$(creates)" = 0 ]'
-sed -i 's/"state": "parked"/"state": "running"/' "$CM_HOME/ledger.json"
+sed -i.bak 's/"state": "parked"/"state": "running"/' "$CM_HOME/ledger.json"
 O3OUT="$("$SCRIPTS/resume.sh" --host local --path /nowhere/else 2>&1)"; O3RC=$?
 check "O3 control: a filter that matches no ledger row keeps the old line" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "respawn by hand"'
 

@@ -194,7 +194,7 @@ for d in "$PROC"/[0-9]*; do
     case "$cwd" in "$want"/*) ;; *) continue ;; esac
   fi
   handle=""
-  # an ambiguous handle (cm_environ_handle returns 1) stays empty: lane-handles.sh then reports no-handle and
+  # no PLUGLY_TERMINAL_HANDLE leaves the handle empty: lane-handles.sh then reports no-handle and
   # never writes a terminal the agent may not be in
   if [ -r "$d/environ" ] && cm_environ_handle "$d/environ"; then handle="$CM_EH_HANDLE"; fi
   # The handle is written to the ledger and into commands later: a plain token only.

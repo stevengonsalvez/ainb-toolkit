@@ -459,7 +459,7 @@ for dc in 'kind merge then design|"lane":"dev-sweeper","kind":"merge","kind":"de
   check "B2 $dl: --claim refused (rc 2)" "$("$SCRIPT" --ledger "$LD" --claim d1 >/dev/null 2>&1; echo $?)" "2"
 done
 dupcase x '"lane":"dev-sweeper","kind":"design","question":"table or list?"' '{"wk":{"lane":"dev-sweeper","state":"running","state":"parked"}}'
-sed -i 's/"id":"d1",/"id":"d1","worker":"wk",/' "$LD"
+sed -i.bak 's/"id":"d1",/"id":"d1","worker":"wk",/' "$LD"
 check "B2 a repeated key in the worker row an ask names: never, stays with Owner One" "$(dd1) $(dwhy)" "never repeated key in the worker row: stays with Owner One"
 printf '{"schema":"concertmaster.ledger/v1","project":"acme","workers":{},"asks":[{%s,"lane":"dev-sweeper","kind":"design","question":"q"}],"asks":[]}\n' "$ASKB" > "$LD"
 check "B2 the asks key itself written twice: no ask is due" "$("$SCRIPT" --ledger "$LD" | head -n 1 | cut -d' ' -f1)" "due=0"
@@ -475,7 +475,7 @@ if ! cmp -s "$SCRIPT" "$ROOT/mut-b2/ask-timeout.sh"; then
   dupcase x '"lane":"dev-sweeper","kind":"design","question":"table or list?","files":["supabase/migrations/x.sql"],"files":["src/a.ts"],"filesAt":"2026-10-17T18:55:00Z"'
   check "B2 mutant: the migration-then-src files ask is verdict-due again (the harm)" "$("$MUT" --ledger "$LD" --all | awk '$1 == "d1" { print $2 }')" "verdict-due"
   dupcase x '"lane":"dev-sweeper","kind":"design","question":"table or list?"' '{"wk":{"lane":"dev-sweeper","state":"running","state":"parked"}}'
-  sed -i 's/"id":"d1",/"id":"d1","worker":"wk",/' "$LD"
+  sed -i.bak 's/"id":"d1",/"id":"d1","worker":"wk",/' "$LD"
   check "B2 mutant: the repeated-key worker row no longer holds its ask (the harm)" "$("$MUT" --ledger "$LD" --all | awk '$1 == "d1" { print $2 }')" "verdict-due"
 else check "B2 mutant: the perl edit matches ask-timeout.sh" "no" "yes"; fi
 
