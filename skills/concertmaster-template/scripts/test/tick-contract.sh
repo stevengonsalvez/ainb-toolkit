@@ -2,7 +2,8 @@
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
 # tick-contract.sh (test): SKILL.md carries the "no light ticks" contract in BOTH places that govern a tick
-# (§ The tick and § Reporting) in the same words, and no sentence still lets a tick skip the table.
+# (§ The tick and § Reporting) in the same words, and no sentence still lets a tick skip the table. The printed shape is
+# the two-table one: the Blocked on you and Moved this tick tables and the next: line.
 # A text lint, so the two sections cannot drift apart. Reads SKILL.md only. It also pins the deploy-window ask rules
 # (the phrases listed below), and proves each pin can fail.
 #
@@ -13,7 +14,7 @@ SK="$HERE/../../SKILL.md"
 PASS=0; FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
-RULE='No light ticks: every tick runs discover + classify + programme-rollup + asks scan and prints the programme table, the census problems line, blockers and the thread table.'
+RULE='No light ticks: every tick runs discover + classify + programme-rollup + asks scan + stall check and prints the Blocked on you table, the Moved this tick table and the next: line.'
 sect() { awk -v h="$1" '$0 ~ "^## " h "$" {on=1; next} /^## / {on=0} on' "$SK"; }   # the text of one "## <heading>" section
 
 [ -r "$SK" ] || { echo "no SKILL.md at $SK" >&2; exit 1; }
@@ -23,14 +24,14 @@ grep -qF "$RULE" <<<"$tick" && pass "§ The tick carries the rule word for word"
 grep -qF "$RULE" <<<"$rep" && pass "§ Reporting carries the rule word for word" || fail "reporting rule" "missing"
 ! grep -qiE 'only a full tick|any other tick turn just re-arms' <<<"$tick$rep" && pass "no sentence says only some ticks print the table" || fail "old wording" "$(grep -niE 'only a full tick|any other tick turn just re-arms' <<<"$tick$rep")"
 scans_ok=1
-for cmd in scripts/discover.sh scripts/classify.sh scripts/programme-rollup.sh scripts/asks.sh; do
+for cmd in scripts/discover.sh scripts/classify.sh scripts/programme-rollup.sh scripts/asks.sh scripts/stall.sh; do
   if grep -qF "$cmd" <<<"$tick" && [ -x "$HERE/../$(basename "$cmd")" ]; then :; else fail "step script" "$cmd not named in the tick or not executable"; scans_ok=0; fi
 done
-[ "$scans_ok" = 1 ] && pass "the four scans the rule names are named in the tick and exist"
+[ "$scans_ok" = 1 ] && pass "the five scripts the rule names (four scans and the drive ladder) are named in the tick and exist"
 
 # the pane-stall scan is a tick step and a reported row, and its script exists and runs
 grep -qF 'scripts/pane-stalls.sh' <<<"$tick" && [ -x "$HERE/../pane-stalls.sh" ] && pass "§ The tick runs scripts/pane-stalls.sh and it is executable" || fail "pane-stalls step" "not named in the tick or not executable"
-grep -qiE 'stall rows?.*pane-stalls\.sh' <<<"$rep" && pass "§ Reporting prints the stall rows under the census problems line" || fail "pane-stalls report" "missing"
+grep -qiE 'stall rows?.*pane-stalls\.sh' <<<"$rep" && pass "§ Reporting says where the pane-stall rows go" || fail "pane-stalls report" "missing"
 
 # a STALL permission prompt is never approved by the concertmaster
 grep -qE 'NEVER approve' <<<"$tick" && pass "§ The tick says a stall prompt is never approved" || fail "never approve" "missing"
@@ -79,6 +80,9 @@ PINS=(
   "The message text is written AFTER a picker returns, not before"
   "A blocking picker also waits until every past-and-unfinished window and the first window ahead is pinned and has its own live deploy worker and a wake is armed"
   "check any time or release it names against \`scripts/clock-check.sh\` in the same turn"
+  "**Drive ladder, every tick.** After discover, classify and the asks scan"
+  "\`scripts/asks.sh --json --peek > \"\$CM_HOME/last-asks.json\"\`"
+  "--since \"\$(cat \"\$CM_HOME/tick-start\")\""
 )
 for ph in "${PINS[@]}"; do
   has "$ph" "$skflat" && pass "carries: ${ph:0:70}" || fail "pinned phrase" "missing: $ph"

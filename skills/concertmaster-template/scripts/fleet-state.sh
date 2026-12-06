@@ -13,8 +13,11 @@
 #
 # write   (the concertmaster only) rewrites the line in its own comment, in the same call as any other comment
 #         change, and keeps every other line. Run it in the same step as a freeze flip or a finished deploy, and
-#         once every tick. A field not given comes from the ledger (freeze.state, freeze.window, the newest done
-#         deployWindows[].tag), else keeps its last value in the comment, else `unknown` (freeze must be given or known).
+#         once every tick. Per field the order is: the flag, then the ledger (freeze.state, freeze.window, the newest done
+#         deployWindows[].tag), then the last value in the comment, else `unknown` (freeze must be given or known). A ledger
+#         freeze that is present but not {state: "on"|"off"} (ON, "on ", true, a bare "on", an object with no state, a list) or
+#         a ledger that cannot be read is never read as off: with no --freeze flag the line is published as freeze=on and
+#         the script says so (exit 0); an explicit --freeze is kept.
 #         The line goes last, so a leading cm:merge-ready stays first. --push (a freeze flipping to on): one
 #         `plugly terminal send` to every lane whose name matches fleet_state.push_match (default `-sweeper`, so
 #         pr-sweeper is included) and that has a Claude terminal. Freeze-off needs
@@ -151,11 +154,30 @@ cmd_write() {
   # precedence per field: the flag, then the ledger (the concertmaster's source of truth), then the last value in the
   # comment, then unknown. A bare every-tick `write` therefore publishes a ledger change at once.
   lf="$(jq -r '.freeze // empty' <<<"${prev:-null}" 2>/dev/null)"; lw="$(jq -r '.window // empty' <<<"${prev:-null}" 2>/dev/null)"; lp="$(jq -r '.prod // empty' <<<"${prev:-null}" 2>/dev/null)"
-  local led v; led="$(cm_ledger_path)"
-  if [ -s "$led" ] && jq -e 'type == "object"' "$led" >/dev/null 2>&1; then
-    v="$(jq -r '.freeze.state // empty' "$led")"; case "$v" in on|off) lf="$v" ;; esac
+  local led v fz fzbad dk; led="$(cm_ledger_path)"
+  fzbad=0
+  if [ -e "$led" ] && ! jq -s -e 'length == 1 and (.[0] | type) == "object"' "$led" >/dev/null 2>&1; then
+    fzbad=1   # a ledger that is there but is empty, holds two documents or cannot be read as ONE object: its freeze cannot be ruled out
+  elif [ -s "$led" ]; then
+    # the ledger freeze is exactly {state: "on"|"off", ...} or absent/null. Anything else ("ON", "on ", true, a bare "on", an object
+    # with no state, a list) is a freeze that cannot be read, and is NEVER read as off: jq `//` read all of those as "not given" and the
+    # line kept its old value (or went out as off) during a freeze (stall.sh refuses the same shapes: ledger .freeze is not an object
+    # with state on or off)
+    # a freeze key written twice: jq keeps only the last, which may be the off one; any repeat at or under freeze, or a scan that fails, is a freeze that cannot be read
+    if ! dk="$(cm_input_dupkeys "$led" 2>/dev/null)"; then fzbad=2
+    elif printf '%s\n' "$dk" | grep -q '^\["freeze"'; then fzbad=1; fi
+    fz="$(jq -r 'if .freeze == null then "absent" elif (.freeze | type) == "object" and (.freeze.state == "on" or .freeze.state == "off") then .freeze.state else "bad" end' "$led")"
+    case "$fz" in on|off) lf="$fz" ;; bad) if [ "$fzbad" = 0 ]; then fzbad=1; fi ;; esac
     v="$(jq -r '.freeze.window // empty' "$led" | tr -d ' ')"; [ -z "$v" ] || lw="$v"
     v="$(jq -r '[(.deployWindows // [])[] | select(.state == "done" and (.tag // "") != "")] | last | .tag // empty' "$led")"; [ -z "$v" ] || lp="$v"
+  fi
+  # FAIL CLOSED: with an unreadable ledger freeze and no --freeze flag the line goes out as freeze=on (a refusal would leave an
+  # older freeze=off line in place, fresh for up to an hour); an explicit --freeze on|off is the operator's word and is kept
+  if [ "${fzbad:-0}" -gt 0 ] && [ -z "$freeze" ]; then
+    freeze=on
+    if [ "$fzbad" = 2 ]; then cm_warn "fleet-state.sh: the repeated-key scan could not read the ledger: publishing freeze=on"
+    else cm_warn "fleet-state.sh: the ledger freeze is present but is not {state: on|off} (or the ledger cannot be read): publishing freeze=on, fix ledger.freeze"
+    fi
   fi
   freeze="${freeze:-$lf}"; window="${window:-${lw:-unknown}}"; prod="${prod:-${lp:-unknown}}"
   case "$freeze" in on|off) ;; *) die "freeze is unknown: pass --freeze on|off" 2 ;; esac

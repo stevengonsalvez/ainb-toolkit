@@ -68,7 +68,7 @@ check "an empty reply FAILS CLOSED too" '[ "$RC" = 1 ] && [ -z "$OUT" ]' "rc=$RC
 
 # mutant: cm_wt_dedupe that passes the reply through
 MUT="$ROOT/lib-mut.sh"; cp "$LIB" "$MUT"
-sed -i 's/^cm_wt_dedupe() {$/cm_wt_dedupe() { cat; return 0/' "$MUT"
+sed -i.bak 's/^cm_wt_dedupe() {$/cm_wt_dedupe() { cat; return 0/' "$MUT"
 if cmp -s "$LIB" "$MUT"; then fail "mutant pass-through" "the edit changed nothing"; else
   dup first; run "$MUT"
   check "mutant (cm_wt_dedupe passes the reply through) is caught: the duplicate is still there" '[ "$(jq -r "[.result.worktrees[] | select(.displayName == \"lane-a\")] | length" <<<"$OUT")" = 2 ]' "$OUT"

@@ -18,7 +18,7 @@ ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "${2:-}"; }
 
 mkdir -p "$ROOT/skill/scripts" "$ROOT/bin" "$ROOT/stub" "$ROOT/cm"
-cp "$HERE/../lib.sh" "$HERE/../lane-record.sh" "$ROOT/skill/scripts/"
+cp "$HERE/../lib.sh" "$HERE/../jdupkeys" "$HERE/../lane-record.sh" "$ROOT/skill/scripts/"
 cp "$HERE/fixtures/gh-issue-comments" "$ROOT/bin/gh"; chmod +x "$ROOT/bin/gh"
 unset CM_ORG CM_REPO CM_LEDGER CM_LEDGER_BAK CM_PROJECT_ID
 export PATH="$ROOT/bin:$PATH" STUB="$ROOT/stub" CM_HOME="$ROOT/cm" TMPDIR="$ROOT"
