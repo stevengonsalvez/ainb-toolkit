@@ -17,6 +17,7 @@ ask (open) ──▶ past timeoutAt? ──▶ every gate below ──▶ verdic
 - the ask is `state: open` with no `verdictRef`, and has `askedAt` (`timeoutAt` defaults to
   `askedAt` + `away.timeout_minutes`);
 - `kind` is in `away.own_scope_kinds` (default `code design test scope product`);
+  `away.own_scope_kinds` may only narrow `code design test scope product`; any other kind is ignored with a warning (a reserved kind such as merge stays with the owner);
 - it has a numeric `issue` (the verdict is recorded there) and a unique `id`;
 - its lane is not an ops lane, an epic lead or the pr-sweeper, and it is not a "plan ready" approval (the issue,
   lane and plan-ready gates are one definition in `scripts/ask-deny.sh`, which `scripts/stall.sh` applies too);
