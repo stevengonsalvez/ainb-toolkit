@@ -112,7 +112,7 @@ DIGEST_WH_SLOW="$_SS_PREFIX|-----BEGIN|$DIGEST_WH_WORDS"
 line_secret_fast() {
   local ln="$1" tt m
   [[ "$ln" =~ $DIGEST_WH_GATE ]] || return 1
-  tt="${l//-/ }"
+  tt="${ln//-/ }"
   if [[ "$ln" =~ $DIGEST_WH_SLOW ]] || [[ "$tt" =~ $_SS_PREFIX ]]; then line_looks_secret "$ln"; return; fi
   while [[ "$tt" =~ [A-Za-z0-9_]{40,} ]]; do
     m="${BASH_REMATCH[0]}"

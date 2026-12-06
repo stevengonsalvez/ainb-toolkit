@@ -186,7 +186,9 @@ jq -n --arg at "$(ago 1)" '{schema: "concertmaster.ledger/v1", prs: {},
 OUT="$(run)"
 has "group digest: Merged kept" "$OUT" "- #5 merged one (al)"
 has "group digest: Deployed kept" "$OUT" "- v9.9.9 at "
-has "group digest: Next kept" "$OUT" "Next: #12 L2 normal (1 waiting)"
+has "group digest: Next is a count" "$OUT" "Next: 1 queued"
+lacks "group digest: Next names no lane" "$OUT" "L2"
+has "--full: Next keeps the item and its lane" "$(run --full)" "Next: #12 L2 normal (1 waiting)"
 lacks "group digest: no Needs section" "$OUT" "Needs Owner"
 has "group digest: Waiting is one count line" "$OUT" "Waiting: 2 item(s) need an answer"
 lacks "group digest: the blocked question stays out" "$OUT" "which way?"
@@ -216,14 +218,15 @@ jq '.queue.items = [
   {id: "q-1", issue: 342, lane: "dev", priority: "normal", state: "queued", addedAt: "2026-10-01T00:00:00Z"},
   {id: "q-2", issue: null, summary: "tidy the roster export", lane: "ops", priority: "urgent", state: "queued", addedAt: "2026-10-02T00:00:00Z"},
   {id: "q-3", lane: "research", priority: "normal", state: "queued", addedAt: "2026-10-03T00:00:00Z"}]' "$L" > "$ROOT/l.json" && mv "$ROOT/l.json" "$L"
-OUT="$(run)"
+has "queue: the group text is a count" "$(run)" "Next: 3 queued"
+OUT="$(run --full)"
 has "queue: item with an issue keeps #<issue>" "$OUT" "#342 dev normal"
 has "queue: issue-less item shows id and summary" "$OUT" "q-2 tidy the roster export ops urgent"
 has "queue: issue-less item without a summary shows its id" "$OUT" "q-3 research normal"
 has "queue: waiting count" "$OUT" "(3 waiting)"
 lacks "queue: no #null in the group text" "$OUT" "#null"
 jq '.queue.items = [{id: "q-9\nINJECTED line", lane: "dev\u001b[31m", summary: "", title: "from the title", state: "queued"}]' "$L" > "$ROOT/l.json" && mv "$ROOT/l.json" "$L"
-OUT="$(run)"
+OUT="$(run --full)"
 check "queue: a control character in id or lane never starts a new line" "$(printf '%s\n' "$OUT" | grep -c '^INJECTED')" "0"
 has "queue: an empty summary falls back to the title" "$OUT" "from the title"
 jq '.queue.items = [{id: "q-1", issue: 342, lane: "dev", priority: "normal", state: "queued", addedAt: "2026-10-01T00:00:00Z"},
@@ -231,7 +234,7 @@ jq '.queue.items = [{id: "q-1", issue: 342, lane: "dev", priority: "normal", sta
   {id: "q-3", lane: "research", priority: "normal", state: "queued", addedAt: "2026-10-03T00:00:00Z"}]' "$L" > "$ROOT/l.json" && mv "$ROOT/l.json" "$L"
 lacks "queue: no #null in the --full text" "$(run --full)" "#null"
 jq '.queue.items = [{id: "q-9", lane: "dev", state: "queued"}]' "$L" > "$ROOT/l.json" && mv "$ROOT/l.json" "$L"
-has "queue: lone issue-less item" "$(run)" "Next: q-9 dev normal (1 waiting)"
+has "queue: lone issue-less item" "$(run --full)" "Next: q-9 dev normal (1 waiting)"
 reset; ledger
 jq '.deployWindows = [{state: "done", tag: "v1.2.3", finishedAt: "'"$(ago 1)"'", prs: [301, null]}]' "$L" > "$ROOT/l.json" && mv "$ROOT/l.json" "$L"
 echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
