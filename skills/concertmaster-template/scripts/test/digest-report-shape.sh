@@ -412,18 +412,21 @@ check "and the same with an answered ask (only open asks show anywhere)" "$(body
 # 5b. the group text names no host, lane, owner, ask text or open PR title: counts and generic wording only; --full has them
 base_ledger 2
 jq --arg a "$(ago 1)" '.asks = [{id: "a-sec", kind: "secrets", state: "open", question: "who may read the Quibble vault contents?", askedAt: $a}]
-  | .priorities = [{id: "p-q", rank: 1, what: "ship the Zorbo roster", owner: "Zed Quibbleton", state: "active"}]' "$L" > "$L.t" && mv "$L.t" "$L"
+  | .priorities = [{id: "p-q", rank: 1, what: "ship the Zorbo roster", owner: "Zed Quibbleton", state: "active"}]
+  | .queue = {items: [{id: "q1", state: "queued", lane: "lane-sentinelq", summary: "sentinel queue summary", priority: "normal", addedAt: $a}]}
+  | .health = {checkedAt: $a, summary: {running: 1, idle: 0, "waiting on you": 0, stuck: 0, stopped: 0, asleep: 0, unknown: 0, "sentinel-key": "x"}}' "$L" > "$L.t" && mv "$L.t" "$L"
 printf '%s' '[{"number":31,"title":"feat(zorbo): Quibble roster sort","isDraft":false,"reviewDecision":"REVIEW_REQUIRED"}]' > "$STUB/open.json"
 GROUP_PRIV="$(run)"
-for leak in "host-a" "lane-blk" "lane-wo" "define the lease of the test tenant" "Quibble vault" "which table holds the backfill" "Quibble roster sort" "Zed Quibbleton" "Zorbo roster"; do
+for leak in "host-a" "lane-blk" "lane-wo" "define the lease of the test tenant" "Quibble vault" "which table holds the backfill" "Quibble roster sort" "Zed Quibbleton" "Zorbo roster" "lane-sentinelq" "sentinel queue summary" "sentinel-key"; do
   lacks "group text leaks nothing private: $leak" "$GROUP_PRIV" "$leak"
 done
 has "group text: Open PRs is a count" "$GROUP_PRIV" "Open PRs: 1"
 has "group text: Lanes is a count with the unread hosts counted" "$GROUP_PRIV" "Lanes: 5 active, 1 host(s) not read"
 has "group text: Waiting is a count of items and PRs to review" "$GROUP_PRIV" "Waiting: 6 item(s) need an answer, 1 open PR(s) need review"
+has "group text: Next is a count" "$GROUP_PRIV" "Next: 1 queued"
 has "group text: Priorities is a count" "$GROUP_PRIV" "Priorities: 1 open"
 FULL_PRIV="$(run --full)"
-for keep in "host-a" "lane-blk" "Quibble vault" "Quibble roster sort" "Zed Quibbleton" "Zorbo roster"; do
+for keep in "host-a" "lane-blk" "Quibble vault" "Quibble roster sort" "Zed Quibbleton" "Zorbo roster" "lane-sentinelq" "sentinel queue summary" "sentinel-key"; do
   has "--full still has: $keep" "$FULL_PRIV" "$keep"
 done
 printf '%s' '[{"number":32,"title":"password: Zq9vXt7LmRw2NbKd","isDraft":false}]' > "$STUB/open.json"

@@ -110,19 +110,19 @@ DIGEST_WH_WORDS='0\.[0-9A-Fa-f]{8}-|[Bb][Ee][Aa][Rr][Ee][Rr]|[Pp][Aa][Ss][Ss][Ww
 DIGEST_WH_GATE="$_SS_PREFIX|[A-Za-z0-9_-]{20,}|$DIGEST_WH_WORDS"
 DIGEST_WH_SLOW="$_SS_PREFIX|-----BEGIN|$DIGEST_WH_WORDS"
 line_secret_fast() {
-  local l="$1" t m
-  [[ "$l" =~ $DIGEST_WH_GATE ]] || return 1
-  t="${l//-/ }"
-  if [[ "$l" =~ $DIGEST_WH_SLOW ]] || [[ "$t" =~ $_SS_PREFIX ]]; then line_looks_secret "$l"; return; fi
-  while [[ "$t" =~ [A-Za-z0-9_]{40,} ]]; do
+  local ln="$1" tt m
+  [[ "$ln" =~ $DIGEST_WH_GATE ]] || return 1
+  tt="${l//-/ }"
+  if [[ "$ln" =~ $DIGEST_WH_SLOW ]] || [[ "$tt" =~ $_SS_PREFIX ]]; then line_looks_secret "$ln"; return; fi
+  while [[ "$tt" =~ [A-Za-z0-9_]{40,} ]]; do
     m="${BASH_REMATCH[0]}"
-    if [ "${#m}" -eq 40 ] && [[ "$m" =~ ^[0-9a-f]+$ ]]; then t="${t/"$m"/ }"; else return 0; fi
+    if [ "${#m}" -eq 40 ] && [[ "$m" =~ ^[0-9a-f]+$ ]]; then tt="${tt/"$m"/ }"; else return 0; fi
   done
-  t="$l"
-  while [[ "$t" =~ [A-Za-z0-9_-]{40,} ]]; do
+  tt="$ln"
+  while [[ "$tt" =~ [A-Za-z0-9_-]{40,} ]]; do
     m="${BASH_REMATCH[0]}"
     [[ "$m" =~ [A-Z] ]] && [[ "$m" =~ [0-9] ]] && return 0
-    t="${t/"$m"/ }"
+    tt="${tt/"$m"/ }"
   done
   return 1
 }
@@ -491,7 +491,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
                     # every counter of the summary line is a number: a text, true or false, a list or an object there would print
                     # as a count (corrupt running) or as zero (false), so the line is not printed at all
                     (.health.summary | if type == "object" then to_entries[] | select(.value != null and (.value | type) != "number")
-                                       | "unreadable (ledger .health.summary.\(.key) is not a number)" else empty end),
+                                       | "unreadable (ledger .health.summary.\(if $full then .key else "<key>" end) is not a number)" else empty end),
                     # lane-health.sh always writes all seven counters: a summary with one missing (or {}) is a damaged record, and
                     # `// 0` would print the gap as "0 stuck": name it and print no line at all
                     (.health.summary | if type == "object" then d_sumkeys[] as $k | select(.[$k] == null) | "unreadable (ledger .health.summary.\($k) is missing: a counter is never read as 0)" else empty end),
@@ -743,6 +743,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
       [ (.queue.items // [])[] | select(.state == "queued") ]
       | sort_by(({"P0": 0, "urgent": 1}[.priority // "normal"] // 2), (.addedAt // ""))
       | if length == 0 then empty
+        elif $full | not then "Next: \(length) queued"
         else "Next: \(.[0:3] | map(def c: tostring | gsub("[[:cntrl:]]+"; " "); ((if (.summary // "") != "" then .summary else (.title // "") end) | c | .[0:40]) as $sum
             | "\(if .issue != null and .issue != "" then (.issue | ref) else "\(.id // "item" | c)\(if $sum != "" then " " + $sum else "" end)" end) \(.lane // "-" | c) \(.priority // "normal" | c)") | join(", ")) (\(length) waiting)" end end )
   ) | d_line
