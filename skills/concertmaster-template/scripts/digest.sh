@@ -745,7 +745,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
       | if length == 0 then empty
         elif $full | not then "Next: \(length) queued"
         else "Next: \(.[0:3] | map(def c: tostring | gsub("[[:cntrl:]]+"; " "); ((if (.summary // "") != "" then .summary else (.title // "") end) | c | .[0:40]) as $sum
-            | "\(if .issue != null and .issue != "" then (.issue | ref) else "\(.id // "item" | c)\(if $sum != "" then " " + $sum else "" end)" end) \(.lane // "-" | c) \(.priority // "normal" | c)") | join(", ")) (\(length) waiting)" end end )
+            | "\(if .issue != null and .issue != "" then (.issue | ref) else "\(.id // "item" | c)\(if $sum != "" then " " + $sum else "" end)" end) \(.lane // "-" | c) \(.priority // "normal" | c)") | join(", ")) (\(length) queued)" end end )
   ) | d_line
 ' "$LEDGER" 2>"$REPORT_ERR")" || REPORT_RC=$?
 if [ "$REPORT_RC" -ne 0 ]; then
