@@ -37,6 +37,7 @@ ledger-rebuild.sh	scan	state,standing	state read as exact gone or repurposed for
 lessons-recon.sh	none		reads lessons, not protective fields
 lib.sh	scan	state,project	CM_JQ_STATE_DEFS and cm_ledger_guard: the shared helpers
 live-agent.sh	none		process scan, reads no ledger field
+orphan-check.sh	none		reads config health.ignore_hosts (cm_cfg_json) only, never the ledger
 programme-rollup.sh	scan	state	liveness of a rollup member through cm_state_dead; display
 queue-audit.sh	scan	state,issue	queue rows, display
 queue.sh	scan	state,issue	queue rows, an issue number is a key, never a protection

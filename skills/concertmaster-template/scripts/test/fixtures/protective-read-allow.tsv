@@ -39,6 +39,7 @@ lane-health.sh	($r.standing or leadlike($rname)	reads the ROWS_JQ row: standing 
 lane-health.sh	isLead: $r.standing	reads the ROWS_JQ row: standing is already boolean
 lane-health.sh	elif $r.standing then "standing"	reads the ROWS_JQ row: standing is already boolean
 lane-health.sh	($p.pane.state // "") == "busy"	a pane state, not a worker state
+lane-health.sh	($p.pane.state // "unread") == "unread"	a pane state, not a worker state
 lane-health.sh	(.state // "" | IN("retired", "done", "teardown"))	reads the normalized row state
 lane-health.sh	select((.value.state // "running") | cm_state_dead | not)	a null, false or garbled state reads as running through the default, and cm_state_dead then says not dead: the row is kept (the protective direction); this read only decides dead or not dead
 lane-health.sh	cm_ledger_write '.workers[$id] |= (. + {state: "asleep", asleepAt: $now, asleepFrom: (if (.state // "running") == "asleep" then (.asleepFrom // "running") else (.state // "running") end)	the sleep write: the row is set to state asleep whatever it was; the previous state is only recorded in asleepFrom, so a garbled previous state cannot lift or add a hold
