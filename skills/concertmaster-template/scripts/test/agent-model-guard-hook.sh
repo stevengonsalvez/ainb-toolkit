@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir)
+# cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # "A && ok || bad": ok never fails
 # agent-model-guard-hook.sh test: feeds Agent tool calls to the hook as Claude Code does and asserts deny
 # (an Opus subagent that is not a review, a repeated Opus review of the same PR head) or allow.
@@ -8,7 +8,8 @@
 set -uo pipefail
 HOOK="$(cd "$(dirname "$0")/../hooks" && pwd)/agent-model-guard-hook.sh"
 fail=0
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"
+trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $TMP" >&2 || rm -rf -- "${TMP:?}"' EXIT
 export CM_CONFIG=/nonexistent CM_PATH_MATCH="/acme-app/" CM_ORG=acme CM_HOME="$TMP/cm"
 unset CM_ALLOW_OPUS_AGENT CM_ALLOW_OPUS_REVIEW_AGAIN CM_OPUS_PINNED_TYPES CM_OPUS_REVIEW_TYPES
 CWD="${CWD:-/home/user/orca/workspaces/acme-app/lane}"
@@ -65,14 +66,44 @@ want deny  "uppercase sha again"                   code-reviewer opus "Review pu
 want allow "base sha before head sha: head wins"   code-reviewer opus "Review PR #94, base 1111aaa, head 2222bbb"
 want allow "other head of PR 94 is a new review"   code-reviewer opus "Review PR #94 head 3333ccc"
 want deny  "head 2222bbb of PR 94 again"           code-reviewer opus "Review PR #94 head 2222bbb"
-# parallel spawn of one fresh review: exactly one wins (atomic lock)
+# PR wordings: each is tracked (second identical review denied)
+n=100
+for w in "acme/app#N" "#N" "PR: #N" "PR-N" "PR #N" "PRs #N" "https://github.com/acme/app/pull/N" "pull request N"; do
+  n=$((n + 1)); p="Review ${w//N/$n}"
+  want allow "wording first: $w"                   code-reviewer opus "$p"
+  want deny  "wording again: $w"                   code-reviewer opus "$p"
+done
+# key repo: the one named next to the PR, else the cwd origin, else "?"
+want allow "acme/app#5 first"                      code-reviewer opus "Review acme/app#5"
+want allow "same number, other repo, allowed"      code-reviewer opus "Review acme/other#5"
+want deny  "acme/app#5 again"                      code-reviewer opus "Review acme/app#5"
+want deny  "acme/other#5 again"                    code-reviewer opus "Review acme/other#5"
+want deny  "acme/other PR #5 is the same key"      code-reviewer opus "Review acme/other PR #5"
+want allow "no repo named: unknown-repo PR #5"     code-reviewer opus "Review PR #5"
+GITDIR="$TMP/acme-app/lane"; mkdir -p "$GITDIR"; git -C "$GITDIR" init -q; git -C "$GITDIR" remote add origin https://github.com/acme/app.git
+want deny  "no repo named: cwd origin acme/app"    code-reviewer opus "Review PR #5" "$GITDIR"
+# several PRs: the one nearest "review"; sha needs a letter
+want allow "follow-up PR 65, review PR 66"         code-reviewer opus "Following up PR #65, now review PR #66"
+want deny  "PR 66 is the one tracked"              code-reviewer opus "Review PR #66"
+want allow "PR 65 was not tracked"                 code-reviewer opus "Review PR #65"
+want allow "digit-only number is not a sha"        code-reviewer opus "Review PR #67 at 1700000001"
+want deny  "so a later review of PR 67 is blocked" code-reviewer opus "Review PR #67 at 1700000002"
+awk -F'\t' '$2 == "?#67" && $3 != "" { bad = 1 } END { exit bad }' "$CM_HOME/opus-reviews.tsv" && echo "ok   no sha recorded for a timestamp" || { echo "FAIL timestamp recorded as sha"; fail=1; }
+want allow "word ending in at is not an intro"     code-reviewer opus "Review PR #62 format abc1234"
+want deny  "fallback hex word is the sha"          code-reviewer opus "Review PR #62 abc1234"
+# stale lock: epoch 60 s old is taken over, a fresh one is not
+mkdir "$CM_HOME/opus-reviews.tsv.lock.d"; printf '%s' "$(( $(date +%s) - 60 )).1" > "$CM_HOME/opus-reviews.tsv.lock.d/epoch"
+want allow "stale lock taken over"                 code-reviewer opus "Review PR #63 head abc1234"
+[ ! -d "$CM_HOME/opus-reviews.tsv.lock.d" ] && echo "ok   lock released" || { echo "FAIL lock left behind"; fail=1; }
+# parallel spawn of one fresh review: exactly one wins (atomic lock; CM_TEST_LOCK_HOLD widens the window)
 rm -f "$CM_HOME/opus-reviews.tsv"
-for i in 1 2 3 4 5; do ( run code-reviewer opus "Review PR #95 head 4444ddd" > "$TMP/par$i" ) & done; wait
+for i in 1 2 3 4 5; do ( CM_TEST=1 CM_TEST_LOCK_HOLD=0.5 run code-reviewer opus "Review PR #95 head 4444ddd" > "$TMP/par$i" ) & done; wait
 denied=0; for i in 1 2 3 4 5; do [ -s "$TMP/par$i" ] && denied=$((denied + 1)); done
 [ "$denied" = 4 ] && echo "ok   parallel: 1 allowed, 4 denied" || { echo "FAIL parallel: $denied denied, wanted 4"; fail=1; }
 [ "$(wc -l < "$CM_HOME/opus-reviews.tsv" | tr -d " ")" = 1 ] && echo "ok   ledger has one row" || { echo "FAIL ledger rows"; fail=1; }
-# escapes and scope
-[ -z "$(CM_ALLOW_OPUS_REVIEW_AGAIN=1 run code-reviewer opus 'Review PR #60 at abc1234')" ] && echo "ok   allow: CM_ALLOW_OPUS_REVIEW_AGAIN=1" || { echo "FAIL review-again escape"; fail=1; }
+# escapes and scope: the override works after a review was recorded
+want allow "review PR 96 recorded"                 code-reviewer opus "Review PR #96 at abc1234"
+want deny  "review PR 96 repeat denied"            code-reviewer opus "Review PR #96 at abc1234"
 [ -z "$(CM_ALLOW_OPUS_AGENT=1 run general-purpose opus 'survey')" ] && echo "ok   allow: CM_ALLOW_OPUS_AGENT=1" || { echo "FAIL opus-agent escape"; fail=1; }
 want allow "outside the project"                   general-purpose opus "survey" /home/user/other-project
 [ -z "$(jq -n --arg w "$CWD" '{tool_name:"Bash",cwd:$w,tool_input:{command:"ls"}}' | "$HOOK")" ] && echo "ok   allow: other tool" || { echo "FAIL other tool"; fail=1; }
