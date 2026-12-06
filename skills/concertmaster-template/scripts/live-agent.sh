@@ -149,21 +149,17 @@ agent_of() {
   for a in $AGENTS; do [ "$b" = "$a" ] && { printf '%s' "$a"; return; }; done
 }
 
-# cm_environ_handle <environ-file>: sets CM_EH_HANDLE from PLUGLY_TERMINAL_HANDLE (non-empty),
-# rejecting conflicting or legacy ORCA_TERMINAL_HANDLE values. A byte for byte
+# cm_environ_handle <environ-file>: sets CM_EH_HANDLE from PLUGLY_TERMINAL_HANDLE (non-empty). A byte for byte
 # copy of lib.sh cm_environ_handle (the rule is documented there): this script is streamed to a remote bash
 # that has no lib.sh. test/live-agent.sh fails when the two copies differ.
 cm_environ_handle() {
-  local kv hp="" ho="" sp=0 so=0
+  local kv hp="" sp=0
   CM_EH_HANDLE=""
   while IFS= read -r -d '' kv || [ -n "$kv" ]; do
     case "$kv" in
       PLUGLY_TERMINAL_HANDLE=*) if [ "$sp" = 0 ]; then sp=1; hp="${kv#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
-      ORCA_TERMINAL_HANDLE=*)   if [ "$so" = 0 ]; then so=1; ho="${kv#ORCA_TERMINAL_HANDLE=}"; fi ;;   # legacy Orca compat (D-orca-compat)
     esac
   done < "$1"
-  if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then return 1; fi   # legacy Orca compat (D-orca-compat)
-  if [ -z "$hp" ] && [ -n "$ho" ]; then return 1; fi   # legacy Orca compat (D-orca-compat)
   CM_EH_HANDLE="$hp"
   return 0
 }
@@ -198,9 +194,8 @@ for d in "$PROC"/[0-9]*; do
     case "$cwd" in "$want"/*) ;; *) continue ;; esac
   fi
   handle=""
-  # an ambiguous handle (cm_environ_handle returns 1) stays empty: lane-handles.sh then reports no-handle and
-  # never writes a terminal the agent may not be in
-  if [ -r "$d/environ" ] && cm_environ_handle "$d/environ"; then handle="$CM_EH_HANDLE"; fi
+  # no readable environ or no PLUGLY_TERMINAL_HANDLE leaves it empty: lane-handles.sh then reports no-handle
+  if [ -r "$d/environ" ]; then cm_environ_handle "$d/environ"; handle="$CM_EH_HANDLE"; fi
   # The handle is written to the ledger and into commands later: a plain token only.
   case "$handle" in -*|*[!A-Za-z0-9._:-]*) handle="" ;; esac   # a leading "-" would read as an option wherever the handle is used
   printf '%s\t%s\t%s\n' "$pid" "$handle" "$agent"

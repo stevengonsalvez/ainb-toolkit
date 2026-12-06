@@ -357,7 +357,6 @@ want allow 'plugly worktree set --worktree active --comment "rm later"'
 want allow 'plugly --environment host-a worktree set --worktree active --comment "rm later"'
 want deny "ssh host-a \"bash -c 'plugly worktree rm --worktree id:abc'\""
 [ -n "$(env -u PLUGLY_CLI_COMMAND bash -c 'jq -n --arg c "rm -rf \$S/x" --arg w "$1" "{tool_name:\"Bash\",cwd:\$w,tool_input:{command:\$c}}" | "$2"' _ "$CWD" "$HOOK")" ] && echo "ok   unset PLUGLY_CLI_COMMAND does not crash the hook" || { echo "FAIL unset PLUGLY_CLI_COMMAND crashes the hook"; fail=1; }
-[ -n "$(env -u PLUGLY_CLI_COMMAND ORCA_CLI_COMMAND=/opt/x/orca-custom bash -c 'jq -n --arg c "orca-custom worktree rm --worktree id:abc" --arg w "$1" "{tool_name:\"Bash\",cwd:\$w,tool_input:{command:\$c}}" | "$2"' _ "$CWD" "$HOOK")" ] && echo "ok   ORCA_CLI_COMMAND basename denied" || { echo "FAIL ORCA_CLI_COMMAND basename"; fail=1; }
 [ -n "$(PLUGLY_CLI_COMMAND=/opt/x/plugly-custom run 'plugly-custom worktree rm --worktree id:abc')" ] && echo "ok   PLUGLY_CLI_COMMAND basename denied" || { echo "FAIL PLUGLY_CLI_COMMAND basename"; fail=1; }
 # allow: teardown.sh itself, other plugly worktree commands, prose
 want allow 'scripts/teardown.sh local /home/user/plugly/workspaces/acme-app/x'
@@ -474,10 +473,4 @@ t0=$(date +%s); o="$(run "$ssh20")"; t1=$(date +%s)
 # the deny output is valid hook JSON with a reason
 out="$(run 'rm -rf $S/x')"
 [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')" = deny ] && echo "ok   deny JSON shape" || { echo "FAIL deny JSON shape"; fail=1; }
-# legacy Orca compat (D-orca-compat)
-want deny 'orca worktree rm --worktree id:abc'   # legacy Orca compat (D-orca-compat)
-want deny 'orca-ide worktree remove --worktree id:abc'   # legacy Orca compat (D-orca-compat)
-want deny 'orca-dev worktree delete --worktree id:abc'   # legacy Orca compat (D-orca-compat)
-want deny 'cm_orca worktree rm --worktree id:abc'   # legacy Orca compat (D-orca-compat)
-want allow 'orca worktree list --json'   # legacy Orca compat (D-orca-compat)
 exit $fail

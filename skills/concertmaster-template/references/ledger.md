@@ -380,7 +380,7 @@ separated: `handle  host  agent  pid  written-at` (UTC, ISO 8601), mode 600, nev
 `scripts/lane-handles.sh` writes it, atomically (temp file in
 the lane directory, then `mv`), from `scripts/live-agent.sh`: the handle is the
 `PLUGLY_TERMINAL_HANDLE` in the live agent process's own environment, not the ledger's `terminal`
-(both set, non-empty and different is ambiguous: no handle, the lane is `no-handle`; `lib.sh` `cm_environ_handle`). Why: a
+(the FIRST `PLUGLY_TERMINAL_HANDLE` counts, even when empty; absent means no handle and the lane is `no-handle`; `lib.sh` `cm_environ_handle`). Why: a
 ledger terminal handle goes stale after a restart or a moved terminal, and a send that trusted one typed
 into the wrong terminal or started a second agent in a live lane.
 
