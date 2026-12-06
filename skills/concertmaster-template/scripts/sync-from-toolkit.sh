@@ -74,7 +74,8 @@ case "$TARGET/" in "$SRC"/*) die "target is inside the source tree" 2 ;; esac
 if [ -f "$TARGET/config.yaml" ]; then
   cfg_cli=""
   if command -v yq >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-    cfg_json="$(yq -o=json -I=0 '.' "$TARGET/config.yaml" 2>/dev/null || printf '{}')"
+    cfg_json="$(yq -o=json -I=0 '.' "$TARGET/config.yaml" 2>/dev/null)" \
+      || die "REFUSED: $TARGET/config.yaml could not be parsed (invalid YAML). fix it (then run scripts/config-check.sh) before syncing."
     cfg_cli="$(printf '%s' "$cfg_json" | jq -r '.cli // empty | tostring' 2>/dev/null || true)"
   else
     cfg_cli="$(awk '/^cli:[[:space:]]*/ { sub(/^cli:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); gsub(/^["'\'']|["'\'']$/, ""); print; exit }' "$TARGET/config.yaml" 2>/dev/null || true)"

@@ -160,6 +160,12 @@ out="$("$SYNC" "$T4" 2>&1)"; rc=$?
 check "no worktrees.plugly_repo refused before sync (exit 1)" "$rc" "1"
 case "$out" in *"set worktrees.plugly_repo"*) echo "ok   the refusal tells the user to set worktrees.plugly_repo" ;; *) echo "FAIL norepo msg: $out"; fail=1 ;; esac
 check "no worktrees.plugly_repo leaves the scripts untouched" "$(cksum < "$T4/scripts/lib.sh")" "$OLD4"
+# a config that does not parse is named as such, not reported as a missing key
+printf 'worktrees: [unclosed\n  plugly_repo: {\n' > "$T4/config.yaml"
+out="$("$SYNC" "$T4" 2>&1)"; rc=$?
+check "an unparsable config.yaml refused (exit 1)" "$rc" "1"
+case "$out" in *"could not be parsed"*) echo "ok   the refusal says the config could not be parsed" ;; *) echo "FAIL parse msg: $out"; fail=1 ;; esac
+check "an unparsable config.yaml leaves the scripts untouched" "$(cksum < "$T4/scripts/lib.sh")" "$OLD4"
 printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  plugly_repo: acme-app\n' > "$T4/config.yaml"
 "$SYNC" "$T4" >/dev/null 2>&1; check "with worktrees.plugly_repo the sync runs (exit 0)" "$?" "0"
 
