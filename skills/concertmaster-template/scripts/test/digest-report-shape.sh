@@ -439,6 +439,10 @@ jq --arg a "$(ago 1)" '.asks = [{id: "a-design-ok", kind: "design", state: "open
 lacks "own-scope kinds default: a clean design ask is the concertmaster's, not in Blocked on you" "$(run --full)" "a-design-ok"
 has "own-scope kinds code only: the same design ask stays with the owner" "$(CM_OWN_SCOPE_KINDS=code run --full)" "ask a-design-ok"
 
+# a configured own-scope list may only narrow: a reserved kind (merge) in it stays owner-only and stays under Blocked on you
+jq --arg a "$(ago 1)" '.asks = [{id: "a-merge-n", kind: "merge", state: "open", lane: "lane-x", issue: 6, question: "reword the intro paragraph?", files: ["docs/intro.md"], askedAt: $a}]' "$L" > "$L.t" && mv "$L.t" "$L"
+has "own-scope kinds naming merge: a neutral merge ask is still listed for the owner" "$(CM_OWN_SCOPE_KINDS="code merge" run --full)" "ask a-merge-n"
+
 # 6. SKILL.md names the shape: two tables, the five-row cap, and stall.sh in the tick ----------------
 sect() { awk -v h="$1" '$0 ~ "^## " h "$" {on=1; next} /^## / {on=0} on' "$SK"; }
 # line breaks and runs of spaces folded: a phrase may wrap in the Markdown

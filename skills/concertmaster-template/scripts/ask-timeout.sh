@@ -98,7 +98,7 @@ CLAIM_MIN="${CM_VERDICT_CLAIM_MIN:-30}"
 for v in "$MIN" "$CLAIM_MIN"; do
   case "$v" in ''|*[!0-9]*) cm_warn "CM_AWAY_TIMEOUT_MIN and CM_VERDICT_CLAIM_MIN must be whole minutes"; exit 2 ;; esac
 done
-KINDS="${CM_OWN_SCOPE_KINDS:-$(cm_cfg .away.own_scope_kinds 'code design test scope product')}"
+KINDS="$CM_ASK_OWN_KINDS"   # ask-deny.sh: the configured list, narrowed to the built-in own-scope kinds
 VERDICT_BY="${CM_VERDICT_BY:-$(cm_cfg .away.verdict_by verdict-agent)}"
 # How messages name the human: the configured owner name, else "the owner".
 OWNER="$CM_OWNER_NAME"

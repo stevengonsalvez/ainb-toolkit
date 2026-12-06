@@ -106,7 +106,13 @@ else
   CM_ASK_DELEGATED_ASK='a^'
 fi
 # The own-scope kinds: the same list ask-timeout.sh reads (CM_OWN_SCOPE_KINDS, else config away.own_scope_kinds).
-CM_ASK_OWN_KINDS="${CM_OWN_SCOPE_KINDS:-$(cm_cfg .away.own_scope_kinds 'code design test scope product')}"
+# Configuration may only NARROW the built-in set: a reserved kind (merge, secrets, credentials, release, deploy, ...) in the list is dropped.
+_ask_own=""
+for _k in ${CM_OWN_SCOPE_KINDS:-$(cm_cfg .away.own_scope_kinds 'code design test scope product')}; do
+  case "$_k" in code|design|test|scope|product) _ask_own="$_ask_own $_k" ;; *) cm_warn "ask-deny: away.own_scope_kinds: '$_k' is not an own-scope kind (code design test scope product): ignored, the owner keeps it" ;; esac
+done
+CM_ASK_OWN_KINDS="${_ask_own# }"
+unset _ask_own _k
 CM_ASK_OWNER_LABEL="${CM_OWNER_NAME:-}"
 if [ -z "$CM_ASK_OWNER_LABEL" ] || [ "$CM_ASK_OWNER_LABEL" = owner ]; then CM_ASK_OWNER_LABEL="the owner"; fi
 export CM_ASK_OWNER_LABEL CM_ASK_OWN_KINDS
