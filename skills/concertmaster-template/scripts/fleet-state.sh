@@ -164,16 +164,20 @@ cmd_write() {
     # line kept its old value (or went out as off) during a freeze (stall.sh refuses the same shapes: ledger .freeze is not an object
     # with state on or off)
     # a freeze key written twice: jq keeps only the last, which may be the off one; any repeat at or under freeze, or a scan that fails, is a freeze that cannot be read
-    if ! dk="$(cm_input_dupkeys "$led" 2>/dev/null)" || printf '%s\n' "$dk" | grep -q '^\["freeze"'; then fzbad=1; fi
+    if ! dk="$(cm_input_dupkeys "$led" 2>/dev/null)"; then fzbad=2
+    elif printf '%s\n' "$dk" | grep -q '^\["freeze"'; then fzbad=1; fi
     fz="$(jq -r 'if .freeze == null then "absent" elif (.freeze | type) == "object" and (.freeze.state == "on" or .freeze.state == "off") then .freeze.state else "bad" end' "$led")"
-    case "$fz" in on|off) lf="$fz" ;; bad) fzbad=1 ;; esac
+    case "$fz" in on|off) lf="$fz" ;; bad) if [ "$fzbad" = 0 ]; then fzbad=1; fi ;; esac
     v="$(jq -r '.freeze.window // empty' "$led" | tr -d ' ')"; [ -z "$v" ] || lw="$v"
     v="$(jq -r '[(.deployWindows // [])[] | select(.state == "done" and (.tag // "") != "")] | last | .tag // empty' "$led")"; [ -z "$v" ] || lp="$v"
   fi
   # FAIL CLOSED: with an unreadable ledger freeze and no --freeze flag the line goes out as freeze=on (a refusal would leave an
   # older freeze=off line in place, fresh for up to an hour); an explicit --freeze on|off is the operator's word and is kept
-  if [ "${fzbad:-0}" = 1 ] && [ -z "$freeze" ]; then
-    freeze=on; cm_warn "fleet-state.sh: the ledger freeze is present but is not {state: on|off} (or the ledger cannot be read): publishing freeze=on, fix ledger.freeze"
+  if [ "${fzbad:-0}" -gt 0 ] && [ -z "$freeze" ]; then
+    freeze=on
+    if [ "$fzbad" = 2 ]; then cm_warn "fleet-state.sh: the repeated-key scan could not read the ledger: publishing freeze=on"
+    else cm_warn "fleet-state.sh: the ledger freeze is present but is not {state: on|off} (or the ledger cannot be read): publishing freeze=on, fix ledger.freeze"
+    fi
   fi
   freeze="${freeze:-$lf}"; window="${window:-${lw:-unknown}}"; prod="${prod:-${lp:-unknown}}"
   case "$freeze" in on|off) ;; *) die "freeze is unknown: pass --freeze on|off" 2 ;; esac

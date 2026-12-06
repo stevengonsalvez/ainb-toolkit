@@ -145,6 +145,11 @@ for body in '{"workers":{},"freeze":{"state":"on"},"freeze":{"state":"off"}}' '{
   OUT="$("$F" write 2>&1)"; RC=$?
   [ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && ! grep -q 'freeze=off' "$CMF" && pass "repeated freeze key: freeze=on, not the last value" || fail "repeated freeze key" "rc=$RC $(cat "$CMF") / $OUT"
 done
+# a ledger the repeated-key scan cannot read (a UTF-8 BOM): freeze=on, with the scan named in the warning
+setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+printf '\357\273\277{"workers":{},"freeze":{"state":"off"}}\n' > "$CM_HOME/ledger.json"
+OUT="$("$F" write 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && grep -q 'repeated-key scan could not read' <<<"$OUT" && ! grep -q 'freeze is present but' <<<"$OUT" && pass "scan failure: freeze=on and the scan is named" || fail "scan failure" "rc=$RC $(cat "$CMF") / $OUT"
 setcm "$(st on 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
 aled '{"workers":{},"freeze":{"state":"ON"}}'
 "$F" write --freeze off >/dev/null 2>&1; RC=$?
