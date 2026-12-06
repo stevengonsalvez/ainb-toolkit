@@ -750,6 +750,14 @@ OUT="$(lhj --all --act)"
 check "a host whose comments could not be read may hold a cm:child claim: a parentless worker is not resumed" \
   '[ "$(creates)" = 0 ] && meaning "$OUT" w-task-1 | grep -q "comments of host-b were not read"' "$OUT"
 reset_world
+ledger "{\"w-task-1\":$(row "$T1" '{"standing":"true","health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}'),\"w-lead-b\":$(row "$T3" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
+transcript "$T1" "$SID_1" $((NOW - 1800))
+mkproc "$PR" 601 1000 "$T3" "PLUGLY_TERMINAL_HANDLE=term_lb" claude --resume "$SID_A"; printf '  esc to interrupt\n' > "$STUB/pane-term_lb.txt"
+printf '{"ok":false,"error":{"message":"timed out"}}\n' > "$STUB/wl-host-b.json"
+OUT="$(lhj --all --act)"
+check "a standing value that is not true or false (\"true\") on a stopped parentless worker is never resumed automatically, whatever the host reads say" \
+  '[ "$(creates)" = 0 ] && meaning "$OUT" w-task-1 | grep -q "standing value in the ledger is not true or false"' "$OUT"
+reset_world
 ledger "{\"w-done-9\":$(row "$W/done-9" '{"state":"gone"}')}"
 mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
 transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"

@@ -684,7 +684,7 @@ ROWS_JQ="$CM_JQ_STATE_DEFS $CM_JQ_NORMP"'
     | { id: $id, host: (($w.host // "local") | tostring),
         path: (($w.path // $w.worktree // $w.worktreePath // "") | tostring | normp),
         lane: ($w.lane // null), parent: (if ($w.parent | type) == "string" then $w.parent else null end),
-        standing: ($w.standing | cm_standing_any), state: (if ($w.state | cm_state_unknown) then "unknown" else (($w.state | cm_state_eff) | tostring) end),
+        standing: ($w.standing | cm_standing_any), standingBad: ($w.standing | cm_standing_bad), state: (if ($w.state | cm_state_unknown) then "unknown" else (($w.state | cm_state_eff) | tostring) end),
         agent: ($w.agent // null), model: ($w.model // null), effort: ($w.effort // null),
         lastComment: ($w.lastComment // null), blockedQuestion: ($w.blockedQuestion // null), task: ($w.current // $w.task // null),
         live: ($w.live // {}), health: ($w.health // {}), resumeAttempts: ($w.resumeAttempts // 0),
@@ -989,6 +989,7 @@ $ST[0].names as $standingNames | $ST[0].sids as $standingSids
      elif ($epi.fromHealthy | not) then "it was not healthy before it stopped, so it is not resumed: have a look"
      elif $att >= 1 then "retry 1 already used\(if ($ph.lastResumeAt | ep) != null then " at " + ($ph.lastResumeAt | ep | hhmm) else "" end), it did not stay up: needs a hand"
      elif (owned($r) | not) then "its lead \($r.parent // claimant($r)) resumes it"
+     elif $r.standingBad then "its standing value in the ledger is not true or false, so it is not resumed automatically: fix the ledger row"
      elif claimsunread($r) then "the worktree comments of \($unread | join(", ")) were not read (a lead there may own it): not resumed this pass"
      elif $sid == null then "no session id recorded: resume it by hand"
      elif ($live.agent // null) == null then "agent unknown in the ledger: resume it by hand"
