@@ -156,14 +156,14 @@ done
 { jq -c . "$ROOT/ledger.at-b"; printf '{"workers":{}}\n'; } > "$CM_HOME/ledger.json"; run
 check "two JSON documents: CHECK INCOMPLETE, the ledger holds more than one JSON document, one count" 'grep -q "CHECK INCOMPLETE" <<<"$OUT" && grep -q "more than one JSON document" <<<"$OUT" && ! grep -qF "0; 0" <<<"$OUT" && ! grep -qE "\(ledger\)[[:space:]]+0" <<<"$OUT"' "$OUT"
 mkdir -p "$ROOT/mut-2d/scripts" && cp -R "$SKILL"/scripts/. "$ROOT/mut-2d/scripts/"
-sed -i '/^  case "\$sbad" in/d' "$ROOT/mut-2d/scripts/unlinked-worktrees.sh"
+sed -i.bak '/^  case "\$sbad" in/d' "$ROOT/mut-2d/scripts/unlinked-worktrees.sh"
 if ! cmp -s "$SKILL/scripts/unlinked-worktrees.sh" "$ROOT/mut-2d/scripts/unlinked-worktrees.sh"; then
   run "$ROOT/mut-2d/scripts/unlinked-worktrees.sh"
   if grep -qE '0[;[:space:]]+0 ledger worker row' <<<"$OUT" || grep -qE '\(ledger\)[[:space:]]+0' <<<"$OUT"; then pass "mutant: without the count normalisation a two-document ledger prints two counts again, the case is caught"; else fail "mutant two documents" "$OUT"; fi
 else fail "mutant two documents" "the sed no longer matches unlinked-worktrees.sh"; fi
 # mutant: a copy that does not count the unreadable rows stays silent, so the cases above are caught
 mkdir -p "$ROOT/mut-tb/scripts" && cp "$SKILL"/scripts/lib.sh "$SKILL"/scripts/unlinked-worktrees.sh "$SKILL"/scripts/jdupkeys "$ROOT/mut-tb/scripts/"
-sed -i 's/^  \[ "\$sbad" = 0 \] || printf /  [ 1 = 1 ] || printf /' "$ROOT/mut-tb/scripts/unlinked-worktrees.sh"
+sed -i.bak 's/^  \[ "\$sbad" = 0 \] || printf /  [ 1 = 1 ] || printf /' "$ROOT/mut-tb/scripts/unlinked-worktrees.sh"
 if ! cmp -s "$SKILL/scripts/unlinked-worktrees.sh" "$ROOT/mut-tb/scripts/unlinked-worktrees.sh"; then
   jq '.workers["w-junk"] = false' "$ROOT/ledger.at-b" > "$CM_HOME/ledger.json"; run "$ROOT/mut-tb/scripts/unlinked-worktrees.sh"
   if grep -q "cannot be read" <<<"$OUT"; then fail "mutant typed boundary" "the mutated script still said it"; else pass "mutant: with the unreadable-row report off the script is silent, the typed-boundary case is caught"; fi
@@ -177,7 +177,7 @@ for c in 'workers false|{"workers":false}' 'workers []|{"workers":[]}' 'workers 
   check "ledger gate (${c%%|*}): the report says CHECK INCOMPLETE and the ledger cannot be read" 'grep -q "CHECK INCOMPLETE" <<<"$OUT" && grep -q "cannot be read" <<<"$OUT"' "$OUT"
 done
 mkdir -p "$ROOT/mut-lg/scripts" && cp "$SKILL"/scripts/lib.sh "$SKILL"/scripts/unlinked-worktrees.sh "$SKILL"/scripts/jdupkeys "$ROOT/mut-lg/scripts/"
-sed -i 's/^  if ! gwhy="\$(cm_workers_gate "\$LEDGER")"; then /  if false; then /' "$ROOT/mut-lg/scripts/unlinked-worktrees.sh"
+sed -i.bak 's/^  if ! gwhy="\$(cm_workers_gate "\$LEDGER")"; then /  if false; then /' "$ROOT/mut-lg/scripts/unlinked-worktrees.sh"
 if ! cmp -s "$SKILL/scripts/unlinked-worktrees.sh" "$ROOT/mut-lg/scripts/unlinked-worktrees.sh"; then
   printf '%s\n' '{"workers":false}' > "$CM_HOME/ledger.json"; run "$ROOT/mut-lg/scripts/unlinked-worktrees.sh"
   if grep -q "cannot be read" <<<"$OUT"; then fail "mutant ledger gate" "the mutated script still said it"; else pass "mutant: with the ledger gate off workers false is silent again, the case is caught"; fi

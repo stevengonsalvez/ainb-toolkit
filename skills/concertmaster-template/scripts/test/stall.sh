@@ -1747,7 +1747,7 @@ for ast in answered in-progress decided closed; do
 done
 # mutant: the narrow list again (open answered decided) must fail the cases above
 mkdir -p "$ROOT/mut-ask" && cp "$HERE"/../*.sh "$HERE"/../*.jq "$ROOT/mut-ask/" 2>/dev/null
-sed -i 's/^CM_ASK_STATES="open answered in-progress decided closed"$/CM_ASK_STATES="open answered decided"/' "$ROOT/mut-ask/lib.sh"
+sed -i.bak 's/^CM_ASK_STATES="open answered in-progress decided closed"$/CM_ASK_STATES="open answered decided"/' "$ROOT/mut-ask/lib.sh"
 if ! cmp -s "$HERE/../lib.sh" "$ROOT/mut-ask/lib.sh"; then
   SAVE_SCRIPT="$SCRIPT"; SCRIPT="$ROOT/mut-ask/stall.sh"
   f22base; LED="$(jq -nc --arg f "$(ago 95)" '{workers: {}, asks: [{id: "a1", kind: "merge", state: "open", lane: "la", question: "merge it?", askedAt: $f}, {id: "a2", kind: "merge", state: "closed", lane: "lz", question: "old one", askedAt: $f}]}')"
@@ -1776,7 +1776,7 @@ f22chk "B3 ask kind written twice" "ledger: .asks.0.kind writes the same key twi
 # mutant: a copy of the scripts (cp -R, so scripts/jdupkeys comes along) with the new reasons switched off. The lane is laddered again, the harm the cases above pin
 mutcp() { mkdir -p "$1" && cp -R "$HERE"/../. "$1"/; }
 mutcp "$ROOT/mut-b3"
-sed -i 's/select((\.\[0\] | tostring) | IN("workers", "asks", "freeze", "queue", "lanes"))/select(false)/' "$ROOT/mut-b3/stall.sh"
+sed -i.bak 's/select((\.\[0\] | tostring) | IN("workers", "asks", "freeze", "queue", "lanes"))/select(false)/' "$ROOT/mut-b3/stall.sh"
 if ! cmp -s "$HERE/../stall.sh" "$ROOT/mut-b3/stall.sh"; then
   SAVE_SCRIPT="$SCRIPT"; SCRIPT="$ROOT/mut-b3/stall.sh"
   f22base; LED='{"workers":{"w1":{"path":"/w/wt/la","host":"local","state":"parked","state":"running"}}}'; gen "$W"; runj "$W"

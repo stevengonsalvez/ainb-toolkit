@@ -210,7 +210,7 @@ OUT="$("$SCRIPT" --no-wait 2>"$ROOT/err")"
 check "typed boundary control: with no wrong-typed row a non-standing worker is still not-standing" "$(res nonstanding)" "not-standing"
 # mutant: a copy that reads a wrong-typed standing row the old way (the wild-row and bad-row reports off) must fail the cases above
 MUT="$ROOT/mut-bs"; rm -rf -- "${MUT:?}"; mkdir -p "$MUT"; cp -R "$(dirname "$SCRIPT")/." "$MUT/"
-sed -i 's/\[ "\$STANDING_WILD" != 0 \]/[ 0 != 0 ]/; s/\[ -n "\$STANDING_BAD" \] \&\& grep/[ -n "" ] \&\& grep/' "$MUT/boot-sweep.sh"
+sed -i.bak 's/\[ "\$STANDING_WILD" != 0 \]/[ 0 != 0 ]/; s/\[ -n "\$STANDING_BAD" \] \&\& grep/[ -n "" ] \&\& grep/' "$MUT/boot-sweep.sh"
 if ! cmp -s "$SCRIPT" "$MUT/boot-sweep.sh"; then
   jq '.workers["w-stale"].host = false' "$ROOT/ledger.keep" > "$CM_HOME/ledger.json"; mkp "$(wt stale)" -3600; rm -f "${CM_HOME:?}/cache/boot-sweep-"*.tsv
   MOUT="$("$MUT/boot-sweep.sh" --no-wait 2>/dev/null)"; mres="$(printf '%s\n' "$MOUT" | awk -F'\t' '$1=="stale"{print $3}')"
@@ -237,7 +237,7 @@ done
 bs_ledger control "$(cat "$ROOT/ledger.keep")"
 check "ledger gate control: the intact ledger nudges the standing lead" "$(res stale)$(sent_to t_stale)" "nudged1"
 MUTG="$ROOT/mut-bs-gate"; rm -rf -- "${MUTG:?}"; mkdir -p "$MUTG"; cp -R "$(dirname "$SCRIPT")/." "$MUTG/"
-sed -i 's/^LEDGER_HOLD=""$/LEDGER_HOLD=""; cm_workers_gate() { return 0; }/' "$MUTG/boot-sweep.sh"
+sed -i.bak 's/^LEDGER_HOLD=""$/LEDGER_HOLD=""; cm_workers_gate() { return 0; }/' "$MUTG/boot-sweep.sh"
 if ! cmp -s "$SCRIPT" "$MUTG/boot-sweep.sh"; then
   BS="$MUTG/boot-sweep.sh" bs_ledger m-dup "$DUPKEEP"
   check "mutant: with the ledger gate off the repeated-key standing lead is nudged again (caught)" "$([ "$(res stale)$(sent_to t_stale)" = "report0" ] && echo missed || echo caught)" "caught"

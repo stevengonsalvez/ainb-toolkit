@@ -171,7 +171,7 @@ else FAIL=$((FAIL + 1)); echo "FAIL ledger gate mutant: the perl edit no longer 
 cp "$ROOT/ledger.keep" "$ROOT/ledger.json"
 # mutant: a copy of classify.jq without the wrong-typed-row hold reads the row as one for another path, and the case is caught
 MUT="$ROOT/mut-cls"; mkdir -p "$MUT/skill"; cp -R "$HERE/.." "$MUT/skill/scripts"
-sed -i 's/ or \$wildRows or / or /' "$MUT/skill/scripts/classify.jq"
+sed -i.bak 's/ or \$wildRows or / or /' "$MUT/skill/scripts/classify.jq"
 if ! cmp -s "$HERE/../classify.jq" "$MUT/skill/scripts/classify.jq"; then
   jq '.workers["w-wild"] = {host: "local", path: false, standing: true}' "$ROOT/ledger.keep" > "$ROOT/ledger.json"
   MOUT="$("$MUT/skill/scripts/classify.sh" < "$ROOT/discover.json")"

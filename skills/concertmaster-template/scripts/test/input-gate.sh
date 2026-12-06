@@ -556,7 +556,7 @@ for st in closed in-progress; do
   jq -e --arg s "$st" 'index($s) != null' <<<"$LIBA" >/dev/null && ok "ask state $st is a known state of the readers" || no "ask state $st is missing from CM_ASK_STATES"
 done
 # mutant: a narrowed CM_ASK_STATES breaks the equality
-mkdir -p "$ROOT/mut-asks" && cp "$HERE"/../lib.sh "$HERE"/../*.jq "$ROOT/mut-asks/" && sed -i 's/^CM_ASK_STATES="open answered in-progress decided closed"$/CM_ASK_STATES="open answered decided"/' "$ROOT/mut-asks/lib.sh"
+mkdir -p "$ROOT/mut-asks" && cp "$HERE"/../lib.sh "$HERE"/../*.jq "$ROOT/mut-asks/" && sed -i.bak 's/^CM_ASK_STATES="open answered in-progress decided closed"$/CM_ASK_STATES="open answered decided"/' "$ROOT/mut-asks/lib.sh"
 LIBN="$(bash -c '. "$1/lib.sh"; jq -nc "$CM_JQ_STATE_DEFS"" cm_ask_states"' _ "$ROOT/mut-asks")"
 [ "$LIBN" != "$IVA" ] && ok "ask states: a narrowed reader list differs from the view (the equality check would fail)" || no "ask states mutant not caught"
 DT_FILL=

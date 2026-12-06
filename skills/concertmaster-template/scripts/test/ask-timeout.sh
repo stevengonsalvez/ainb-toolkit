@@ -409,7 +409,7 @@ check "TB blank or missing ids: the due count holds only the ask that has an id"
 check "TB control: the ask with an id is verdict-due" "$(awk '$1 == "ctl-id5" { print $2 }' <<<"$G5")" "verdict-due"
 # mutant: a copy without the id check reads the four asks as due
 MUT5="$ROOT/mut5"; rm -rf -- "${MUT5:?}"; mkdir -p "$MUT5/skill" && cp -R "$HERE/.." "$MUT5/skill/scripts"
-sed -i '/no usable id (missing or blank)/d' "$MUT5/skill/scripts/ask-timeout.sh"
+sed -i.bak '/no usable id (missing or blank)/d' "$MUT5/skill/scripts/ask-timeout.sh"
 if ! cmp -s "$SCRIPT" "$MUT5/skill/scripts/ask-timeout.sh"; then
   GM="$("$MUT5/skill/scripts/ask-timeout.sh" --ledger "$L5" --all 2>&1)"
   check "TB mutant: without the id check the blank-id asks are not all never, so the case above is caught" "$([ "$(grep -c 'no usable id' <<<"$GM")" = 0 ] && echo caught || echo missed)" "caught"

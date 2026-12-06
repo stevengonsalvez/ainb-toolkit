@@ -160,7 +160,7 @@ jq '.workers["w-led"].standing = false | .workers["w-junk"] = {host: "local", pa
 check "typed boundary control: a gone record with a path of the wrong type holds nothing, the worker is listed" 'grep -qF "  CANDIDATE local t-ledger " <<<"$OUT"' "$OUT"
 # mutant: a copy that does not count the unreadable rows lists the lane again, so the cases above are caught
 mkdir -p "$ROOT/mut-tb/scripts" && cp "$SKILL"/scripts/lib.sh "$SKILL"/scripts/capacity-check.sh "$SKILL"/scripts/jdupkeys "$ROOT/mut-tb/scripts/"
-sed -i 's/^\[ -n "\$STAND_BAD" \] || STAND_BAD=1$/STAND_BAD=0/' "$ROOT/mut-tb/scripts/capacity-check.sh"
+sed -i.bak 's/^\[ -n "\$STAND_BAD" \] || STAND_BAD=1$/STAND_BAD=0/' "$ROOT/mut-tb/scripts/capacity-check.sh"
 if ! cmp -s "$SKILL/scripts/capacity-check.sh" "$ROOT/mut-tb/scripts/capacity-check.sh"; then
   jq '.workers["w-led"].standing = false | .workers["w-junk"] = false' "$ROOT/ledger.at-b" > "$CM_HOME/ledger.json"; run "$ROOT/mut-tb/scripts/capacity-check.sh" --classified "$CLS"
   if grep -qF '  CANDIDATE local t-ledger ' <<<"$OUT"; then pass "mutant: with the unreadable-row count off the worker is listed again, the typed-boundary case is caught"; else fail "mutant typed boundary" "the mutated script still listed no candidate: $OUT"; fi
@@ -185,7 +185,7 @@ TWODOC="$(jq -c . "$ROOT/ledger.at-b")"$'\n''{"workers":{}}'
 badledger "two JSON documents" "$TWODOC"
 check "two documents: the report says the ledger holds more than one JSON document, with one count" 'grep -q "ledger holds more than one JSON document" <<<"$OUT" && grep -q "1 ledger worker row(s) cannot be read" <<<"$OUT" && ! grep -qF "(ledger): 0; 0" <<<"$OUT"' "$OUT"
 mkdir -p "$ROOT/mut-2d/scripts" && cp -R "$SKILL"/scripts/. "$ROOT/mut-2d/scripts/"
-sed -i '/^case "\$STAND_BAD" in/d' "$ROOT/mut-2d/scripts/capacity-check.sh"
+sed -i.bak '/^case "\$STAND_BAD" in/d' "$ROOT/mut-2d/scripts/capacity-check.sh"
 if ! cmp -s "$SKILL/scripts/capacity-check.sh" "$ROOT/mut-2d/scripts/capacity-check.sh"; then
   printf '%s\n' "$TWODOC" > "$CM_HOME/ledger.json"; run "$ROOT/mut-2d/scripts/capacity-check.sh" --classified "$CLS"
   if grep -qF '(ledger): 0; 0' <<<"$OUT"; then pass "mutant: without the count normalisation a two-document ledger prints '0; 0' again, the case is caught"; else fail "mutant two documents" "the mutated script still printed one count: $OUT"; fi
@@ -194,7 +194,7 @@ printf '{"workers": null}\n' > "$CM_HOME/ledger.json"; run "$S" --classified "$C
 check "control: workers null is a ledger with no rows, candidates are listed" 'grep -q "^  CANDIDATE " <<<"$OUT"' "$OUT"
 # mutant: without the ledger gate every one of them lists again
 mkdir -p "$ROOT/mut-ur/scripts" && cp "$SKILL"/scripts/lib.sh "$SKILL"/scripts/capacity-check.sh "$SKILL"/scripts/jdupkeys "$ROOT/mut-ur/scripts/"
-sed -i 's/^\[ -z "\$LEDGER_BAD" \] || \[ "\$STAND_BAD" != 0 \] || STAND_BAD=1$/:/' "$ROOT/mut-ur/scripts/capacity-check.sh"
+sed -i.bak 's/^\[ -z "\$LEDGER_BAD" \] || \[ "\$STAND_BAD" != 0 \] || STAND_BAD=1$/:/' "$ROOT/mut-ur/scripts/capacity-check.sh"
 if ! cmp -s "$SKILL/scripts/capacity-check.sh" "$ROOT/mut-ur/scripts/capacity-check.sh"; then
   for bad in '{"workers": false}' '{"workers": []}' '[]' 'null' '"x"' '{"workers": {"w-led": {"standing": true, "path": "/x'; do
     printf '%s\n' "$bad" > "$CM_HOME/ledger.json"; run "$ROOT/mut-ur/scripts/capacity-check.sh" --classified "$CLS"
