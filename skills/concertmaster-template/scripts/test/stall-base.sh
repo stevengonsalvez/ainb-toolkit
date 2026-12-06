@@ -28,7 +28,7 @@ mkbase() { # mkbase <dir> <freeze json>
   local d="$1"; mkdir -p "$d/cm"
   jq -n --arg g "$T0" '
     def item($n; $h; $c; $os; $o; $pr; $wid): {host: $h, class: $c, path: ("/w/acme/" + $n), repo: "acme-app", branch: ("b-" + $n),
-      worktreeId: $wid, inOrca: true, idleMinutes: 95, pr: $pr, flags: [], reason: "r", suggest: "s", name: $n,
+      worktreeId: $wid, inPlugly: true, idleMinutes: 95, pr: $pr, flags: [], reason: "r", suggest: "s", name: $n,
       owner: $o, ownerSource: $os};
     def open($n): {number: $n, state: "OPEN"};
     {schema: "concertmaster.classify/v1", generatedAt: $g,

@@ -194,10 +194,9 @@ lh_probe() {
     esac
     for a in $agents; do [ "$b" = "$a" ] && { printf '%s' "$a"; return; }; done
   }
-  _lhkv() {   # one NAME=value of a process environment: the first PLUGLY_TERMINAL_HANDLE and the first ORCA_TERMINAL_HANDLE
+  _lhkv() {   # one NAME=value of a process environment: the first PLUGLY_TERMINAL_HANDLE
     case "$1" in
       PLUGLY_TERMINAL_HANDLE=*) if [ "$sph" = 0 ]; then sph=1; hp="${1#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
-      ORCA_TERMINAL_HANDLE=*) if [ "$sho" = 0 ]; then sho=1; ho="${1#ORCA_TERMINAL_HANDLE=}"; fi ;;   # legacy Orca compat (D-orca-compat): conflict check only
     esac
   }
   # ---- the no-/proc scan (macOS; bash 3.2, so pid-indexed arrays and no associative ones) ----
@@ -243,7 +242,7 @@ lh_probe() {
     printf '%s' "${full#"$plain"}" | tr ' ' '\000'
   }
   local now got boot up lastx pk pm sp u t e d pid stat rest state ppid tty argv arg comm agent cwd sid src model eff byp
-  local headless i n kv hp ho sph sho h rt anc depth acomm acmd a1 a1d st2 r2 top br dirty ref merged onmain head s tdir tm p stt pst hz
+  local headless i n kv hp sph h rt anc depth acomm acmd a1 a1d st2 r2 top br dirty ref merged onmain head s tdir tm p stt pst hz
   local scan et a psnow cmd2 nsf cut okh xh
   local -a items lps_pids lps_ppid lps_comm lps_args lps_stat lps_tty lps_et lps_adup
   now="$(date +%s)"
@@ -423,8 +422,8 @@ lh_probe() {
       et="$(_lhetime "${lps_et[$pid]:-}")"
       if isnum_lh "$et" && isnum_lh "${psnow:-}"; then pst=$((psnow - et)); fi
     fi
-    # handle: PLUGLY_TERMINAL_HANDLE; a legacy ORCA_TERMINAL_HANDLE that differs from it is a conflict: no handle, no pane
-    hp=""; ho=""; sph=0; sho=0; h=""
+    # handle: PLUGLY_TERMINAL_HANDLE
+    hp=""; sph=0; h=""
     if [ "$scan" = proc ]; then
       if [ -r "$d/environ" ]; then
         while IFS= read -r -d '' kv || [ -n "$kv" ]; do _lhkv "$kv"; done < "$d/environ"
@@ -433,7 +432,7 @@ lh_probe() {
       # best effort: ps -E splits the environment on spaces too, so a value with a space is cut at it
       while IFS= read -r -d '' kv || [ -n "$kv" ]; do _lhkv "$kv"; done < <(_lhpsenv "$pid")
     fi
-    if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then h=""; else h="$hp"; fi
+    h="$hp"
     case "$h" in -*|*[!A-Za-z0-9._:-]*) h="" ;; esac
     # runtime: the first ancestor whose process name, argv[0] basename, or the script an interpreter (node, bun) runs
     # is a plugly program. Never a substring of a whole command line: a shell whose arguments name an

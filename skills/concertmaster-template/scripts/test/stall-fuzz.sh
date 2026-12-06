@@ -21,7 +21,7 @@
 # criteria, so a hole is never hidden by another member. CM_FUZZ_GROUP=1 runs every mutation alone. The DEFAULT is a slice: every
 # concrete path of the inventory is mutated ONCE, with a wrong value picked from the path (so every kind of wrong value is used and
 # every field of every row is hit at least once); CM_FUZZ_FULL=1 runs every wrong value at every path (about five times as many
-# mutations). The count of mutations, of runs and the runtime print at the end. gh, orca, plugly and ssh are stubs that fail loudly;
+# mutations). The count of mutations, of runs and the runtime print at the end. gh, plugly and ssh are stubs that fail loudly;
 # stall.sh reads files only. Synthetic names only.
 # CM_STALL_SCRIPT=<path> runs another copy of stall.sh (the revert check: a copy with one guard removed must fail here);
 # CM_FUZZ_ONLY=<regex> keeps only the mutations whose "<base> <doc> <path> <value>" line matches.
@@ -34,14 +34,14 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-stall-fuzz.XXXXXX")" || { echo "cannot cre
 if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then echo "temp dir missing" >&2; exit 1; fi
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
-unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_PROJECT_ID CM_EXTRA_REPOS CM_EXTRA_ORCA_REPOS CM_NEVER_TOUCH CM_TZ CM_TZ_LABEL
+unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_PROJECT_ID CM_EXTRA_REPOS CM_NEVER_TOUCH CM_TZ CM_TZ_LABEL
 
 mkdir -p "$ROOT/bin" "$ROOT/home" "$ROOT/jobs"
 CALLS="$ROOT/cli-calls.log"; : > "$CALLS"
-for t in orca plugly gh ssh; do
+for t in plugly gh ssh; do
   printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 99\n' "$t" "$CALLS" > "$ROOT/bin/$t"; chmod +x "$ROOT/bin/$t"
 done
-export HOME="$ROOT/home" PATH="$ROOT/bin:$PATH" ORCA_CLI_COMMAND="$ROOT/bin/orca" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
+export HOME="$ROOT/home" PATH="$ROOT/bin:$PATH" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
 sed -e 's/^  timezone_label: UTC$/&\n  tick_delays_s: { busy: 600, running: 1200, quiet: 1800 }\n  stall_rungs_min: [30, 60, 90]/' \
     -e 's/^  self_name: concertmaster$/&\n  never_touch: [nt-lane]/' \
     "$HERE/fixtures/config.test.yaml" > "$ROOT/config.yaml"
@@ -226,7 +226,7 @@ if [ -z "${CM_FUZZ_ONLY:-}" ]; then
   check "fuzz: every inventory field was mutated at least once" "${UNHIT:-none}" "none"
   [ "$FULL" = 1 ] && check "fuzz: the full job list covers every input (over 2000 mutations)" "$([ "$NMUT" -gt 2000 ] && echo yes || echo "no: $NMUT")" "yes"
 fi
-check "fuzz: orca, plugly, gh and ssh were never called" "$(wc -l < "$CALLS" | tr -d ' ')" "0"
+check "fuzz: plugly, gh and ssh were never called" "$(wc -l < "$CALLS" | tr -d ' ')" "0"
 
 printf 'stall-fuzz: %s mutations in %s runs, %s run alone after a group did not pass whole, %ss (%s parallel)\n' "$NMUT" "$NRUNS" "$(grep -c '^RERUN ' "$ROOT/fuzz.out" | tr -d ' ')" "$((T1S - T0S))" "${CM_FUZZ_JOBS:-8}"
 printf 'stall-fuzz: %s passed, %s failed\n' "$PASS" "$FAIL"

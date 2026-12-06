@@ -789,12 +789,12 @@ bnd_case() { # <label> <extra row fields as JSON members, or ->: prints "<w-bnd 
     printf '{"workers":{"w-bnd":{%s}}}\n' "$row" > "$CM_HOME/ledger.json"
     cp "$CM_HOME/ledger.json" "$r/ledger.before"
     printf '{"result":{"terminals":[{"handle":"t_bnd","worktreePath":"%s","agentIdentity":"claude"}]}}\n' "$(wt bndsrc)" > "$LIST"
-    cat > "$r/orca" <<'STUB'
+    cat > "$r/plugly" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/calls.log"
 case "$1 $2" in "terminal list") cat "$LIST" ;; "terminal read") printf '{"ok":true,"result":{"terminal":{"tail":["❯ ","  ? for shortcuts"]}}}\n' ;; "terminal send") touch "$BND_T/s.jsonl"; echo '{"ok":true}' ;; esac
 STUB
-    chmod +x "$r/orca"; export ORCA_CLI_COMMAND="$r/orca" PLUGLY_CLI_COMMAND="$r/orca"
+    chmod +x "$r/plugly"; export PLUGLY_CLI_COMMAND="$r/plugly"
     : > "$STUB_DIR/calls.log"
     lo="$("${SC:-$SCRIPT}" 2>&1)"
     printf '%s|%s|%s|%s\n' "$(printf '%s\n' "$lo" | awk -F'\t' '$1 == "w-bnd" { print $4 }' | head -n 1)" "$(grep -c '^terminal send' "$STUB_DIR/calls.log" || true)" \
@@ -838,12 +838,12 @@ lg_case() {
     printf '%s\n' "$txt" > "$CM_HOME/ledger.json"
     cp "$CM_HOME/ledger.json" "$r/ledger.before"
     printf '{"result":{"terminals":[{"handle":"t_bnd","worktreePath":"%s","agentIdentity":"claude"}]}}\n' "$(wt lgsrc)" > "$LIST"
-    cat > "$r/orca" <<'STUB'
+    cat > "$r/plugly" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/calls.log"
 case "$1 $2" in "terminal list") cat "$LIST" ;; "terminal read") printf '{"ok":true,"result":{"terminal":{"tail":["❯ ","  ? for shortcuts"]}}}\n' ;; "terminal send") touch "$BND_T/s.jsonl"; echo '{"ok":true}' ;; esac
 STUB
-    chmod +x "$r/orca"; export ORCA_CLI_COMMAND="$r/orca" PLUGLY_CLI_COMMAND="$r/orca"
+    chmod +x "$r/plugly"; export PLUGLY_CLI_COMMAND="$r/plugly"
     : > "$STUB_DIR/calls.log"
     lo="$("${SC:-$SCRIPT}" 2>&1)"; rc=$?
     printf '%s|%s|%s|%s|%s\n' "$rc" "$(grep -c '^terminal send' "$STUB_DIR/calls.log" || true)" "$(cmp -s "$r/ledger.before" "$CM_HOME/ledger.json" && echo yes || echo no)" \

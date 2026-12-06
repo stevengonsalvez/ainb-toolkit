@@ -590,14 +590,6 @@ mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume
 transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"
 OUT="$(lhj --all --act)"
 check "a comment that cannot be marked cm:asleep: the worker is not slept (fail closed)" '! grep -q "^kill" "$STUB/calls.log" && meaning "$OUT" done-9 | grep -q "could not be marked"' "$OUT"
-# conflicting handles (PLUGLY and a different legacy ORCA one) leave no pane to read: not slept, though merged and clean
-reset_world
-ledger '{}'
-mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"; printf 'ORCA_TERMINAL_HANDLE=term_zz\0' >> "$P/201/environ"
-transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"
-OUT="$(lhj --all --act)"
-check "conflicting PLUGLY/ORCA handles: the pane is unverified, the worker is not slept and nothing is killed" \
-  '! grep -q "^kill" "$STUB/calls.log" && meaning "$OUT" done-9 | grep -q "pane could not be verified"' "$OUT"
 
 echo "--- sleep and wake a lead, the resume path and teardown"
 reset_world
@@ -629,7 +621,7 @@ check "wake --apply resumes the same session id, sets the state back and drops t
 : > "$STUB/calls.log"
 for bad in '"Asleep"' '"asleep "' false 7 '{}'; do
   reset_world
-  ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","asleepAt":"2026-11-10T09:00:00Z","lastStopCause":"sleep","live":{"sessionId":"'"$SID_A"'","runtime":"orca"}}' | jq -c --argjson v "$bad" '.state = $v')}"
+  ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","asleepAt":"2026-11-10T09:00:00Z","lastStopCause":"sleep","live":{"sessionId":"'"$SID_A"'","runtime":"plugly"}}' | jq -c --argjson v "$bad" '.state = $v')}"
   wlrow "$LEAD_A" 'cm:running plan\ncm:child task-1' > "$STUB/wl-local.json"
   transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
   OUT="$(lhj --all --act)"

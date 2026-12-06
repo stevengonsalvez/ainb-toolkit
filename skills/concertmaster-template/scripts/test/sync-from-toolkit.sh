@@ -135,19 +135,19 @@ case "$out" in *"create  references/project-local.md"*) echo "ok   fresh dry run
 check "fresh dry run: no stub written" "$([ -e "$T2/references/project-local.md" ] && echo yes || echo no)" "no"
 
 # --- refusals ------------------------------------------------------------------------------------
-# legacy cli: orca refused BEFORE replacing any scripts (D-orca-compat)
+# an unsupported cli is refused BEFORE replacing any scripts
 T3="$ROOT/project-legacy-cli/.agents/skills/concertmaster"
 mkdir -p "$T3/scripts"
-printf 'schema: concertmaster.config/v1\ncli: orca\nproject:\n  name: Acme\n' > "$T3/config.yaml"   # legacy Orca compat (D-orca-compat)
+printf 'schema: concertmaster.config/v1\ncli: bogus\nproject:\n  name: Acme\n' > "$T3/config.yaml"
 printf '# old script\n' > "$T3/scripts/lib.sh"
 OLD_LIB_HASH="$(cksum < "$T3/scripts/lib.sh")"
 out="$("$SYNC" "$T3" 2>&1)"; rc=$?
-check "legacy cli: orca refused before sync (exit 1)" "$rc" "1"
-case "$out" in *cli:\ orca*[Mm]igrate*) echo "ok   legacy cli: orca flags migration requirement loudly" ;; *) echo "FAIL legacy cli msg: $out"; fail=1 ;; esac   # legacy Orca compat (D-orca-compat)
-check "legacy cli: orca leaves existing scripts untouched" "$(cksum < "$T3/scripts/lib.sh")" "$OLD_LIB_HASH"
+check "unsupported cli: bogus refused before sync (exit 1)" "$rc" "1"
+case "$out" in *cli:\ bogus*[Mm]igrate*) echo "ok   unsupported cli: bogus flags migration requirement loudly" ;; *) echo "FAIL legacy cli msg: $out"; fail=1 ;; esac
+check "unsupported cli: bogus leaves existing scripts untouched" "$(cksum < "$T3/scripts/lib.sh")" "$OLD_LIB_HASH"
 out="$("$SYNC" --dry-run "$T3" 2>&1)"; rc=$?
-check "legacy cli: orca dry-run also refused loudly (exit 1)" "$rc" "1"
-case "$out" in *cli:\ orca*[Mm]igrate*) echo "ok   legacy cli: orca dry-run flags migration requirement" ;; *) echo "FAIL legacy cli dry-run msg: $out"; fail=1 ;; esac   # legacy Orca compat (D-orca-compat)
+check "unsupported cli: bogus dry-run also refused loudly (exit 1)" "$rc" "1"
+case "$out" in *cli:\ bogus*[Mm]igrate*) echo "ok   unsupported cli: bogus dry-run flags migration requirement" ;; *) echo "FAIL legacy cli dry-run msg: $out"; fail=1 ;; esac
 
 "$SYNC" "$ROOT/nope" >/dev/null 2>&1; check "missing target refused (exit 2)" "$?" "2"
 "$SYNC" "$SRC" >/dev/null 2>&1; check "source as target refused (exit 2)" "$?" "2"

@@ -55,9 +55,6 @@ else
 fi
 
 PLUGLY_REPO="$(cm_plugly_repo)"
-if [ -n "${CM_CONFIG_FILE:-}" ] && [ -z "${CM_PLUGLY_REPO:-}" ] && [ -z "$(cm_cfg .worktrees.plugly_repo)" ] && [ -n "$PLUGLY_REPO" ]; then
-  printf 'classify.sh: WARNING: worktrees.plugly_repo missing, using legacy repo key fallback from config; rename to worktrees.plugly_repo\n' >&2
-fi
 
 FORBIDDEN="$(jq -nc --arg s "$CM_FORBIDDEN_AGENTS" '$s | split(" ") | map(select(length > 0))')"
 OWN=null

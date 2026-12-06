@@ -34,11 +34,11 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-field-cov.XXXXXX")" || { echo "cannot crea
 if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then echo "temp dir missing" >&2; exit 1; fi
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
-unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_PROJECT_ID CM_EXTRA_REPOS CM_EXTRA_ORCA_REPOS CM_NEVER_TOUCH CM_TZ CM_TZ_LABEL CM_ORCA_REPO CM_PATH_MATCH CM_SELF_WORKTREE
+unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_PROJECT_ID CM_EXTRA_REPOS CM_NEVER_TOUCH CM_TZ CM_TZ_LABEL CM_PATH_MATCH CM_SELF_WORKTREE
 
 mkdir -p "$ROOT/bin" "$ROOT/home"
-for t in orca plugly gh ssh; do printf '#!/bin/sh\nexit 99\n' > "$ROOT/bin/$t"; chmod +x "$ROOT/bin/$t"; done
-export HOME="$ROOT/home" PATH="$ROOT/bin:$PATH" ORCA_CLI_COMMAND="$ROOT/bin/orca" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
+for t in plugly gh ssh; do printf '#!/bin/sh\nexit 99\n' > "$ROOT/bin/$t"; chmod +x "$ROOT/bin/$t"; done
+export HOME="$ROOT/home" PATH="$ROOT/bin:$PATH" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
 sed -e 's/^  main_repo: acme-app$/&\n  extra_repos: [acme-learning]/' \
     -e 's/^  timezone_label: UTC$/&\n  tick_delays_s: { busy: 600, running: 1200, quiet: 1800 }\n  stall_rungs_min: [30, 60, 90]/' \
     -e 's/^  self_name: concertmaster$/&\n  never_touch: [nt-lane]/' \
