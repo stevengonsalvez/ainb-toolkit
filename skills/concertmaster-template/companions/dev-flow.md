@@ -49,7 +49,7 @@ research ─▶ plan ─▶ implement ─▶ validate ─▶ ship
 | complex or unclear, a question | `/codex:rescue` | `/codex:rescue` |
 | needs human input | `/interview` | `/codex:rescue` or `/agy:rescue` |
 
-A second agent family advises and reviews. Before `cm:merge-ready` the in-session review applies (`/codex:review` where it works on the host, else `/review`, `references/lanes.md` § In-session review).
+A second agent family advises and reviews. Before `cm:merge-ready` the in-session review applies (`/codex:review` where it works on the host, else `/review`, `references/lanes.md` § In-session review). A `/review` line counts only when the project overlay's merge gate allows it (plugly: a `Codex review unavailable @<sha12>: <reason>` comment at that head, grammar in `scripts/review-verdict.sh`).
 
 `--autonomous`: nobody answers, so never open a question menu. Product, credential
 and spend decisions are for a human: set `cm:blocked <one question>` for those, and
