@@ -29,11 +29,14 @@
 # touched and nothing is sent without --act. --no-write writes nothing at all (scripts/cm-status.sh uses it).
 #
 # --act (references/lane-health.md):
-#   stopped, healthy before   resumed ONCE in its owner runtime: `<agent> [--dangerously-skip-permissions] --resume <full id>
-#                             [--model m] [--effort e]` in the same worktree (the bypass flag only when the process it
-#                             replaces ran with it: live.bypass; a resume never widens permissions, and a session whose
-#                             mode was never recorded is not resumed), then verified (exactly one process on that id, an
-#                             idle or busy agent pane, with the bypass footer when bypassed, the same transcript
+#   stopped, healthy before   resumed ONCE in its owner runtime, in the same worktree: `<agent>
+#                             --dangerously-skip-permissions --resume <full id> [--model m] [--effort e]` when the process
+#                             it replaces ran with the bypass (live.bypass), else `<agent> --resume <full id>
+#                             --permission-mode default [--model m] [--effort e]` (the explicit mode beats a settings
+#                             defaultMode of bypassPermissions); a resume never widens permissions, and a session whose
+#                             mode was never recorded is not resumed. Then verified (exactly one process on that id, an
+#                             idle or busy agent pane, with the bypass footer when bypassed and never with it when not:
+#                             a narrowed resume that shows it is stopped and closed, not resumed; the same transcript
 #                             written); a second stop inside
 #                             health.resume_reset_hours of healthy running is never retried. --all resumes leads and
 #                             unowned sessions; a lead's own children are its own (`--lead`), so two checkers never race.
@@ -132,6 +135,13 @@ NOW="${CM_NOW:-$(date +%s)}"; isint "$NOW" || { cm_warn "lane-health.sh: CM_NOW 
 NEVER_TOUCH="$(cm_cfg_json .worktrees.never_touch '[]')"
 LANE_NAMES="$(cm_lane_names | jq -R . | jq -sc . 2>/dev/null || echo '[]')"
 SELF="$CM_SELF_WORKTREE"
+# This concertmaster's own worktree (worktrees.self_path, on worktrees.self_host): never an unknown session in its own report.
+SELF_PATH="$(cm_cfg .worktrees.self_path)"; SELF_HOST="$(cm_cfg .worktrees.self_host local)"
+# ownership.adopted ("<host>/<name>" or "<name>" -> lane): a session the owner put under a lane. It counts as a claim, so an
+# unknown session it names is never slept or stopped here (names compared lower case, spaces and underscores as hyphens).
+ADOPTED="$(printf '%s' "$CM_CFG_JSON" | jq -c '[(.ownership.adopted // {}) | to_entries[] | (.key | tostring | split("/")) as $k
+  | {host: (if ($k | length) > 1 then $k[0] else null end), name: ($k | last | ascii_downcase | gsub("[ _]"; "-")), by: (.value | tostring)}]' 2>/dev/null || true)"
+[ -n "$ADOPTED" ] || ADOPTED='[]'
 LEDGER="$(cm_ledger_path)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-lane-health.XXXXXX")" || { cm_warn "lane-health.sh: cannot create a temp dir"; exit 1; }
 LOCK=""; HAVE_LOCK=0   # set once the record is known: one lock per record (--all, or one lead)
@@ -175,6 +185,7 @@ lh_probe() {
     done
     if [ "$LH_CNT" = 1 ]; then LH_ONE="$LH_NSID"; fi
   }
+  _lhrtval() { case "$1" in -r|--require|--import|--loader|--experimental-loader|-C|--conditions) return 0 ;; esac; return 1; }   # a runtime option that takes a value
   _lhagent() {   # <comm> <argv...>: the configured agent name the command is (live-agent.sh agent_of)
     local b a c="$1"
     shift
@@ -186,8 +197,7 @@ lh_probe() {
         while [ $# -gt 0 ]; do
           case "$1" in
             -e|--eval|-p|--print) break ;;
-            -r|--require|--import|--loader|--experimental-loader|-C|--conditions) shift; [ $# -gt 0 ] && shift ;;
-            -*) shift ;;
+            -*) if _lhrtval "$1"; then shift; [ $# -gt 0 ] && shift; else shift; fi ;;
             *) b="${1##*/}"; break ;;
           esac
         done ;;
@@ -336,7 +346,8 @@ lh_probe() {
       # ps shows argv joined by spaces: an argument that holds a space is split at it (an id or a flag never does)
       read -r -a argv <<< "${lps_args[$pid]:-}"
       comm="${lps_comm[$pid]:-}"
-      if [ "${#argv[@]}" -eq 0 ]; then
+      # ps prints (comm), the executable name in parentheses, when it cannot read the arguments: the same as no argv
+      if [ "${#argv[@]}" -eq 0 ] || { [ "${#argv[@]}" -eq 1 ] && case "${argv[0]}" in "("*")") true ;; *) false ;; esac; }; then
         # no argv for a live process of this user, on a terminal or not (its name may not say agent: a native install
         # can show a version number, and a headless agent is a copy): the scan is incomplete, never "no agent here"; a
         # process gone between the two ps calls is simply gone
@@ -369,19 +380,32 @@ lh_probe() {
     # split argv (no /proc): flags are read only up to the first positional word (the prompt); a --resume, --model or
     # --effort after it may be prompt text. An unknown flag's value also ends the flags, which only reads fewer of them
     cut="$n"
-    if [ "$scan" = ps ]; then
+    # a runtime (node --require <file> <agent> ...): its own options are skipped as _lhagent does, and the agent's
+    # flags are read from its own argv only (the runtime's -r is not a session flag)
+    st=0
+    case "${argv[0]##*/}" in node|nodejs|bun|deno)
       i=1
-      case "${argv[0]##*/}" in node|nodejs|bun|deno) while [ "$i" -lt "$n" ] && [ "${argv[$i]#-}" != "${argv[$i]}" ]; do i=$((i + 1)); done; i=$((i + 1)) ;; esac
       while [ "$i" -lt "$n" ]; do
         case "${argv[$i]}" in
-          --resume|-r|--session-id|--model|--effort|--permission-mode|--fallback-model|--add-dir|--settings|--mcp-config) i=$((i + 2)) ;;
+          -e|--eval|-p|--print) i="$n"; break ;;
+          -*) if _lhrtval "${argv[$i]}"; then i=$((i + 2)); else i=$((i + 1)); fi ;;
+          *) i=$((i + 1)); break ;;
+        esac
+      done
+      st="$i" ;;
+    esac
+    if [ "$scan" = ps ]; then
+      i="$st"; [ "$i" -gt 0 ] || i=1
+      while [ "$i" -lt "$n" ]; do
+        case "${argv[$i]}" in
+          --resume|-r|--session-id|--model|--effort|--permission-mode|--fallback-model|--add-dir|--settings|--mcp-config|--plugin-dir) i=$((i + 2)) ;;
           --) cut="$i"; break ;;   # the end of the options: everything after it is an argument
           -*) i=$((i + 1)) ;;
           *) cut="$i"; break ;;
         esac
       done
-      i=0
     fi
+    i="$st"
     while [ "$i" -lt "$n" ]; do
       [ "$i" -lt "$cut" ] || case "${argv[$i]}" in --resume*|-r|--session-id*|--model*|--effort*) i=$((i + 1)); continue ;; esac
       case "${argv[$i]}" in
@@ -627,6 +651,12 @@ fi
 case "$MODE" in
   all|sleep|wake) [ "$HAVE_LEDGER" = 1 ] || { cm_warn "lane-health.sh: no readable ledger at $LEDGER: --all, sleep and wake run on the concertmaster host only (a lead uses --lead)"; exit 1; } ;;
 esac
+# A lead is named by its ledger worker id (w-dev-sweeper); the bare lane or worktree name (dev-sweeper) is accepted too, so
+# a brief that says the lane name cannot print a false green 0/0 for a lead whose children hang under w-<name>.
+if [ "$MODE" = lead ] && [ "$HAVE_LEDGER" = 1 ] && [ "${LEAD#w-}" = "$LEAD" ] \
+  && jq -e --arg l "$LEAD" '(.workers[$l] // null) == null and (.workers["w-" + $l] // null) != null' "$LEDGER" >/dev/null 2>&1; then
+  LEAD="w-$LEAD"
+fi
 if [ "$MODE" = lead ]; then STORE="$CM_HOME/cache/lane-health-lead-$(printf '%s' "$LEAD" | tr -c 'A-Za-z0-9._-' '_').json"; else STORE="$LEDGER"; fi
 
 # take_mkdir_lock <dir> <args-regex>: a mkdir lock holding our pid (written by temp file and mv). Held by another
@@ -859,6 +889,7 @@ def healthyw: IN("running", "idle", "waiting on you");
 def markof: {"running": "●", "idle": "○", "waiting on you": "?", "stuck": "⚠", "stopped": "✗", "asleep": "z", "unknown": "·"}[.] // "·";
 def shouldrun: IN("asleep", "retired", "done", "teardown", "queued", "parked", "spawning", "unknown") | not;   # the states with no session to resume (lib.sh CM_STATES_NORESUME) plus spawning
 def leadlike($n): ($n | ascii_downcase) as $l | (($laneNames | index($l)) != null) or ($l | test($laneRe)) or ($l == ($self | ascii_downcase));
+def adoptedby($n; $h): ($n | ascii_downcase | gsub("[ _]"; "-")) as $l | [ $adopted[] | select(.name == $l and (.host == null or .host == $h)) | .by ] | first;
 $ST[0].names as $standingNames | $ST[0].sids as $standingSids
 | $S[0] as $store | $RW[0] as $rows | $HS[0] as $hosts | $PN[0] as $panes | $CO[0] as $comments | $MK[0] as $marks
 | ($store.health.alerted // {}) as $alerted
@@ -896,6 +927,7 @@ $ST[0].names as $standingNames | $ST[0].sids as $standingSids
 | $CL[0].claims as $claims | $CL[0].unread as $unread | ($CL[0].dnames // {}) as $dnames
 | def claimant($r): ($r.path | split("/") | last // "" | ascii_downcase) as $n | ($dnames["\($r.host)|\($r.path)"] // $n) as $dn
     | [ $claims[] | select((.name == $n or .name == $dn) and .host == $r.host and (.by | ascii_downcase) != $n) | .by ] | first;
+  def adoptedany($n; $h; $path): adoptedby($n; $h) // (($dnames["\($h)|\($path)"] // null) as $d | if $d == null then null else adoptedby($d; $h) end);
   def owned($r): $mode == "lead" or (($r.parent == null or ($byId[$r.parent] == null)) and claimant($r) == null);
   # a parentless worker (never a lead) may be a cm:child of some lead on a host whose comments were not read
   def claimsunread($r): $mode == "all" and ($r.standing | not) and ($r.parent == null) and ($unread | length) > 0;
@@ -1025,6 +1057,7 @@ $ST[0].names as $standingNames | $ST[0].sids as $standingSids
 | (if $mode != "all" or $pathRe == "" then [] else
     [ $P[] | select(.row == null) | select(.cwd | test($pathRe)) | . + {wt: (.top // .cwd)} ]
     | map(select((.wt | base) as $b | ($neverTouch | index($b)) == null))
+    | map(select(if $selfPath != "" then (.wt != $selfPath or .host != $selfHost) else (((.wt | base) | ascii_downcase) != ($self | ascii_downcase) or .host != $selfHost) end))
     | group_by("\(.host)|\(.wt)")
     | map(. as $g | $g[0] as $p | ($p.wt | base) as $name | ($g | length) as $n
         | (leadlike($name) or ($standingNames | index($name | ascii_downcase)) != null
@@ -1032,6 +1065,7 @@ $ST[0].names as $standingNames | $ST[0].sids as $standingSids
         | (if $p.tmtime == null then null else ($now - $p.tmtime) end) as $idle
         | (if $n >= 2 then "two copies are running here: pick the one that keeps going"
            elif $ll then "looks like a lead (\($name)): never slept; ask the owner whether it belongs in the ledger"
+           elif adoptedany($name; $p.host; $p.wt) != null then "adopted by \(adoptedany($name; $p.host; $p.wt)) (ownership.adopted): never slept or stopped here"
            elif $p.sid != null and (($sidDup[$p.sid] // []) | length) > 1 then "its session \($p.sid | .[0:8]) also runs elsewhere (\($sidDup[$p.sid] | join(", "))): two copies, nothing touched"
            elif ([ $claims[] | select(.name == ($name | ascii_downcase) and .host == $p.host) ] | length) > 0 then "a lead claims it (cm:child in \([ $claims[] | select(.name == ($name | ascii_downcase) and .host == $p.host) | .by ] | first)): left to that lead"
            elif ($unread | length) > 0 then "the worktree comments of \($unread | join(", ")) were not read (a lead there may own it)"
@@ -1072,6 +1106,7 @@ $ST[0].names as $standingNames | $ST[0].sids as $standingSids
            or ($p.sid != null and ($standingSids | index($p.sid)) != null)) as $ll
           | (if $ll then "looks like a lead: never slept; ask the owner"
              elif ($neverTouch | index($nm)) != null then "in worktrees.never_touch: never touched"
+             elif adoptedany($nm; $sh; .path) != null then "adopted by \(adoptedany($nm; $sh; .path)) (ownership.adopted): never slept or stopped here"
              elif ($nm | ascii_downcase) as $sn | ([ $claims[] | select(.name == $sn and .host == $sh) ] | length) > 0 then "a lead claims it: left to that lead"
              elif ($unread | length) > 0 then "the worktree comments of \($unread | join(", ")) were not read (a lead there may own it)"
              elif .dup then "two copies: nothing touched"
@@ -1112,7 +1147,7 @@ jq -n --slurpfile S "$TMP/store.json" --slurpfile RW "$TMP/rows.json" --slurpfil
   --argjson now "$NOW" --argjson settle "$SETTLE_MIN" --argjson stuckMin "$STUCK_MIN" --argjson runningS "$RUNNING_S" \
   --argjson resetH "$RESET_H" --argjson unknownIdleMin "$UNKNOWN_IDLE_MIN" --arg mode "$MODE" --arg lead "$LEAD" \
   --arg pathRe "$PATHRE" --argjson neverTouch "$NEVER_TOUCH" --argjson laneNames "$LANE_NAMES" --arg laneRe "$CM_LANE_SHAPE_RE" \
-  --arg self "$SELF" --slurpfile ST "$TMP/standing.json" --slurpfile CL "$TMP/claims.json" --argjson allKeys "$(jq -c '(.workers // {}) | keys' "$TMP/store.json" 2>/dev/null || echo '[]')" "$CLASSIFY_JQ" > "$TMP/doc.json" 2>"$TMP/classify.err" \
+  --arg self "$SELF" --arg selfPath "$SELF_PATH" --arg selfHost "$SELF_HOST" --argjson adopted "$ADOPTED" --slurpfile ST "$TMP/standing.json" --slurpfile CL "$TMP/claims.json" --argjson allKeys "$(jq -c '(.workers // {}) | keys' "$TMP/store.json" 2>/dev/null || echo '[]')" "$CLASSIFY_JQ" > "$TMP/doc.json" 2>"$TMP/classify.err" \
   || { cm_warn "lane-health.sh: classify failed: $(head -c 300 "$TMP/classify.err")"; exit 1; }
 
 # ---- actions --------------------------------------------------------------------------------------
@@ -1135,13 +1170,43 @@ mark_attempt() { # <session key>: written BEFORE the create is checked, so a kil
   f="$MARKS/$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"
   printf '%s\n%s\n' "$1" "$NOW" > "$f" 2>/dev/null || true
 }
+# lane_model <worker key>: lanes[].model of the lane that worker belongs to: its own ledger lane, else its parent's lane, else
+# the parent or the key itself without the "w-" prefix (a lane lead is keyed w-<lane>). Empty when no lane names one.
+lane_model() {
+  local k="$1" l p="" c m=""
+  local -a cands=()
+  if [ "$HAVE_LEDGER" = 1 ]; then
+    l="$(jq -r --arg k "$k" '(.workers[$k].lane // "") | tostring' "$LEDGER" 2>/dev/null || true)"
+    p="$(jq -r --arg k "$k" '(.workers[$k].parent // "") | tostring' "$LEDGER" 2>/dev/null || true)"
+    [ -n "$l" ] && cands+=("$l")
+    if [ -n "$p" ]; then
+      l="$(jq -r --arg k "$p" '(.workers[$k].lane // "") | tostring' "$LEDGER" 2>/dev/null || true)"
+      [ -n "$l" ] && cands+=("$l")
+      cands+=("${p#w-}")
+    fi
+  fi
+  cands+=("${k#w-}")
+  for c in "${cands[@]}"; do
+    m="$(printf '%s' "$CM_CFG_JSON" | jq -r --arg n "$c" '[(.lanes // [])[] | select(.name == $n) | .model // empty][0] // empty' 2>/dev/null || true)"
+    [ -n "$m" ] && { printf '%s' "$m"; return; }
+  done
+}
 # resume_session <key> <host> <path> <sid> <runtime> <model> <effort> <bypass true|false>: sets RS_OK (1 verified) and
-# RS_WHY. --dangerously-skip-permissions is added only when the process it replaces ran with it (bypass true): a resume
+# RS_WHY. Model and effort come from the old command line (or the ledger) the caller passes; when it holds no model,
+# lanes[<lane>].model, then spawn.expected_effort for a missing effort. A resume never starts on the host's default model: with no
+# model known it is refused (spawn.expected_model is a display form and is never passed to the CLI).
+# --dangerously-skip-permissions is added only when the process it replaces ran with it (bypass true): a resume
 # never widens a session's permissions (the callers never pass true for a mode that was not recorded).
 resume_session() {
-  local key="$1" host="$2" path="$3" sid="$4" rt="$5" model="$6" eff="$7" byp="${8:-false}" bin cmd cli out h waited n bottom tsid why footwhat pstate footok
+  local key="$1" host="$2" path="$3" sid="$4" rt="$5" model="$6" eff="$7" byp="${8:-false}" bin cmd cli out h waited n bottom tsid why footwhat pstate footok wpid
   local -a hs
   RS_OK=0; RS_WHY=""; RS_HANDLE=""
+  # spawn.expected_model is a display form for spawn-verify (sonnet-5.5), not a CLI model id: never used here.
+  # ponytail: effort falls back to spawn.expected_effort even for a model from the old command line; every lane is
+  # started with --effort, so this only bites a hand-started session. Per-lane effort in lanes[] if that changes.
+  [ -n "$model" ] || model="$(lane_model "$key")"
+  [ -n "$eff" ] || eff="${CM_HEALTH_EXPECTED_EFFORT:-$(cm_cfg .spawn.expected_effort)}"
+  if [ -z "$model" ] || [ -z "$eff" ]; then RS_WHY="no model or effort known for $key (old command line, ledger, lanes[].model, spawn.expected_effort): not resumed on the host default"; return; fi
   if why="$(others_acting)"; then RS_WHY="$why: not resumed this pass"; return; fi
   case "$sid" in ''|-*|*[!A-Za-z0-9._-]*) RS_WHY="session id \"$sid\" is not a plain id"; return ;; esac
   PROBE_BOUND="$ACT_PROBE_S" probe_host "$host" "$TMP/re-$$" "$path"
@@ -1153,7 +1218,8 @@ resume_session() {
   if [ "$byp" = true ]; then
     cmd="$bin --dangerously-skip-permissions --resume $sid"; footwhat='bypass footer'
   else
-    cmd="$bin --resume $sid"; footwhat='agent footer'
+    # name the mode: a user settings defaultMode of bypassPermissions would otherwise win and widen the session
+    cmd="$bin --resume $sid --permission-mode default"; footwhat='agent footer'
   fi
   case "$model" in [A-Za-z]*) case "$model" in *[!A-Za-z0-9._-]*) ;; *) cmd="$cmd --model $model" ;; esac ;; esac
   case "$eff" in [a-z]*) case "$eff" in *[!a-z]*) ;; *) cmd="$cmd --effort $eff" ;; esac ;; esac
@@ -1177,6 +1243,26 @@ resume_session() {
     pstate=unread; [ -z "$bottom" ] || pstate="$(pane_state "$bottom" | cut -f1)"; footok=0
     case "$pstate" in idle|busy) footok=1 ;; esac
     if [ "$footok" = 1 ] && [ "$byp" = true ] && ! has_bypass_footer "$bottom"; then footok=0; fi
+    # a resume that was to stay narrowed but shows the bypass footer widened anyway (on any pane: idle, busy, an error, a
+    # limit or a menu): never reported as resumed, and handled at once, not at the deadline
+    if [ "$byp" != true ] && has_bypass_footer "$bottom"; then
+      footok=0
+      # the process is stopped only when the scan is complete and exactly one process (headless ones included) runs
+      # this session and it is the one in the terminal this call created: a copy of the session, or a scan that cannot
+      # tell, is never touched (SKILL.md hard rule 4). The terminal this call created is always closed.
+      wpid="$(jq -r --arg s "$sid" --arg h "$h" 'if .ok and ((.incomplete // false) | not) then ([(.procs[], (.headless // [])[]) | select(.sid == $s)]) as $m | if ($m | length) == 1 and ($m[0].handle // "") == $h then ($m[0].pid // empty) else empty end else empty end' "$TMP/rv-$$.json" 2>/dev/null)"
+      why="the pane shows the bypass footer on a resume that was not to bypass"
+      if [ -n "$wpid" ]; then
+        stop_session "$host" "$wpid" "$path" "$h" "$rt"
+        if [ "$SS_OK" = 1 ]; then RS_WHY="$why; process stopped, terminal $h closed${SS_WHY:+ ($SS_WHY)}"; return; fi
+        why="$why; it could not be stopped (${SS_WHY:-no reason})"
+      else
+        why="$why; nothing was stopped (a scan that is incomplete, or not exactly one process of this terminal on the session id)"
+      fi
+      if close_term "$host" "$h" "$rt"; then RS_WHY="$why; terminal $h closed"; else RS_WHY="$why; terminal $h did not close, close it by hand"; fi
+      cm_warn "resume of $key: $RS_WHY"
+      return
+    fi
     if [ "$n" = 1 ] && [ "$tsid" = "$sid" ] && [ "$footok" = 1 ]; then RS_OK=1; RS_WHY="verified after ${waited}s: one process on $sid, $footwhat, same transcript"; return; fi
     waited=$((SECONDS - t0))
     if [ "$waited" -ge "$VERIFY_S" ]; then
@@ -1252,6 +1338,14 @@ if [ -n "$k" ]; then sh -c "$k \"\$1\"" _ "$p" || true; else kill -TERM "$p" || 
 i=0; while alive && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done
 alive && exit 6
 exit 0'
+# close_term <host> <handle> <runtime>: closes a terminal; status 0 when it answered ok
+close_term() {
+  local host="$1" h="$2" rt="$3" cli out
+  local -a hs
+  cli="$(cli_for "$rt")" && cm_cli_host_into hs "$host" \
+    && out="$(cm_timeout 30 "$cli" terminal close --terminal "$h" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null)" \
+    && [ "$(printf '%s' "$out" | jq -r '.ok // false' 2>/dev/null)" = true ]
+}
 # stop_session <host> <pid> <path> <handle> <runtime>: stops the process by exact pid (its cwd checked first), closes the
 # terminal; sets SS_OK (1 stopped) and SS_WHY
 stop_session() {
@@ -1296,10 +1390,7 @@ stop_session() {
     esac
   fi
   if [ -n "$h" ]; then
-    cli="$(cli_for "$rt")" && cm_cli_host_into hs "$host" \
-      && out="$(cm_timeout 30 "$cli" terminal close --terminal "$h" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null)" \
-      && [ "$(printf '%s' "$out" | jq -r '.ok // false' 2>/dev/null)" = true ] \
-      || SS_WHY="process stopped; terminal $h did not close, close it by hand"
+    close_term "$host" "$h" "$rt" || SS_WHY="process stopped; terminal $h did not close, close it by hand"
   fi
 }
 
@@ -1436,7 +1527,7 @@ if [ "$MODE" = sleep ] || [ "$MODE" = wake ]; then
   resume_session "$TARGET" "$host" "$path" "$sid" "$(jq -r '.live.runtime // ""' <<<"$s")" "$(jq -r '.live.model // ""' <<<"$s")" "$(jq -r '.live.effort // ""' <<<"$s")" "$WB"
   [ "$RS_OK" = 1 ] || { echo "wake $TARGET: $RS_WHY (state stays asleep)"; exit 3; }
   # shellcheck disable=SC2016
-  cm_ledger_write '.workers[$id] |= (. + {state: (.asleepFrom // "running"), asleepAt: null, updatedAt: $now}) | .updatedAt = $now' --arg id "$TARGET" --arg now "$NOWI" || exit 1
+  cm_ledger_write '.workers[$id] |= (. + {state: (.asleepFrom // "running"), asleepAt: null, updatedAt: $now, live: ((.live // {}) + {bypass: ($wb == "true")})}) | .updatedAt = $now' --arg id "$TARGET" --arg now "$NOWI" --arg wb "$WB" || exit 1
   mark_comment "$host" "$path" off "$TARGET" || echo "wake $TARGET: note: the cm:asleep line could not be taken off its comment; remove it by hand"
   echo "wake $TARGET: resumed ($RS_WHY)"; exit 0
 fi
@@ -1482,7 +1573,7 @@ def healthyw: IN("running", "idle", "waiting on you");
     + [ $doc.sessions[] | select(.word == "stuck" and (.store.health.paneSince | ep) != null and ($now - (.store.health.paneSince | ep)) >= $stuckMin * 60)
       | {key: "stuck:\(.key):\(.store.health.paneSince)", kind: "stuck",
          text: "\($project): \(.name) on \(.host) is stuck for \(($now - (.store.health.paneSince | ep)) / 60 | floor) min: \(.meaning)."} ]
-    + [ $doc.sessions[] | select(.dup) | {key: "dup:\(.host):\(.path):\(.pids | sort | map(tostring) | join(","))", kind: "duplicate",
+    + [ $doc.sessions[] | select(.dup) | {key: "dup:\(.host):\(.path)", kind: "duplicate",
          text: "\($project): two copies of \(.name) on \(.host) (pids \(.pids | map(tostring) | join(", "))). Nothing was touched; say which one keeps going."} ]
     + [ $doc.hostEvents[] | select(.watched and (.kind | IN("reboot", "preemption")) and (($now - (.at | ep)) < 86400)) | . as $e
         | select(($H[$e.host].settled // false))
@@ -1555,7 +1646,12 @@ def ep: if . == null then null elif type == "number" then . else (tostring | sub
 | .hostEvents = ((.hostEvents // []) + $f.newEvents | .[-200:])
 | reduce ($f.hosts[] | select(.ok and .bootAt != null)) as $h (.; .hosts[$h.host] = ((.hosts[$h.host] // {}) + {bootAt: $h.bootAt, healthCheckedAt: ($now | todate)}))
 | .health = ((.health // {}) + {checkedAt: ($now | todate), mode: $f.mode, summary: $f.summary, attention: ($f.attention | .[0:30]),
-             alerted: (((.health.alerted // {}) + $al) | with_entries(select((.value.at | ep // 0) > $now - 604800)))})
+             alerted: (((.health.alerted // {}) + $al) | with_entries(select((.value.at | ep // 0) > $now - 604800))
+                       # a dup key clears once its host answered and shows no duplicate there, so a later copy alerts again
+                       | ([$f.sessions[] | select(.dup) | "dup:\(.host):\(.path)"]) as $dupNow | ([$f.hosts[] | select(.ok and ((.incomplete // false) | not)) | .host]) as $okH
+                       | with_entries(select((.key | startswith("dup:") | not) or $f.mode != "all"
+                                             or (.key as $k | $dupNow | index($k)) != null
+                                             or ((.key | split(":")[1]) as $h | $okH | index($h)) == null)))})
 | .updatedAt = ($now | todate)'
 if [ "$NOWRITE" = 0 ]; then
   if [ "$MODE" = all ]; then
