@@ -10,7 +10,9 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export CM_CONFIG="$HERE/fixtures/config.test.yaml"
-unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER
+# The fixture declares no github.only_repos: only a test run (CM_TEST=1) may match repos without one.
+export CM_TEST=1
+unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 tar --version 2>/dev/null | grep -q GNU || { echo "SKIP: salv3.sh needs GNU tar"; exit 0; }
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-salv3.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }

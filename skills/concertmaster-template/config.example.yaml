@@ -29,6 +29,9 @@ github:
   org: AcmeOrg                     # [script] hygiene covers every repo in this org
   main_repo: acme-app              # [script] lanes and the merge gate run here
   record_repo: null                # [script] repo of the lane issues (lanes[].issue) that hold each lane's cm:state record; null = main_repo
+  only_repos:                      # [script] REQUIRED allowlist: only these org repos are ever in scope
+    - acme-app                     # (config-check fails without it; lib.sh fails closed on the project config)
+    - acme-web
   exclude_repo_patterns:           # [script] shell globs, never in scope at all
     - "mirror-*"
   repos_on_request:                # other org repos: only when the owner hands work
@@ -241,7 +244,9 @@ merge:
   # GitHub logins whose `in-session review:` comment satisfies the review gate (the fleet's own account).
   in_session_review_authors: [acme-fleet-bot]
   # The pr-sweeper is the only merger. {pr} {org} {repo} are filled at run time.
-  command: "gh pr merge {pr} -R {org}/{repo} --merge"
+  # {head} is the one head sha read before the gates; config-check requires it here and in
+  # gates.evidence and gates.review_verdict, so a push between the gates and the merge fails the merge.
+  command: "gh pr merge {pr} -R {org}/{repo} --merge --match-head-commit {head}"
   env_prefix: ""                   # e.g. a hook bypass variable, if your merge hook needs one
   strategy: merge                  # merge | squash | rebase
   # A PR that touches deploy.migrations_dir runs scripts/deploy-migration-check.sh at the merge gate (references/lanes.md,
@@ -249,9 +254,9 @@ merge:
   migration_check:
     bases: [main]
   gates:
-    evidence: "node scripts/ci/evidence.mjs --pr {pr} --json"   # must report ready_value
+    evidence: "node scripts/ci/evidence.mjs --pr {pr} --head {head} --json"   # must report ready_value
     ready_value: MERGE_READY
-    review_verdict: ".agents/skills/pr-sweep/scripts/verdict-at-head.sh {pr}"
+    review_verdict: ".agents/skills/pr-sweep/scripts/verdict-at-head.sh {pr} {head}"
     ci_gate: "gh pr checks {pr} --required"
     verify_merged: ".agents/skills/pr-sweep/scripts/verify-merge.sh {pr}"
   review_round_cap: 3

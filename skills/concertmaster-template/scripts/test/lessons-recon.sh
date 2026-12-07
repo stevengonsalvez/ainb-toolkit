@@ -291,6 +291,11 @@ printf '2030-01-01T00:00:00Z\n' > "$STAMPF"; "$R" --due >/dev/null 2>&1; RC=$?
 rm -f "$STAMPF"; "$R" --due >/dev/null 2>&1; RC=$?
 [ "$RC" = 0 ] && pass "--due with no stamp: due" || fail "due none" "rc=$RC"
 
+rm -f "$STAMPF"; CM_CLI_KIND=bogus "$R" --due >/dev/null 2>&1; RC=$?
+[ "$RC" = 0 ] && pass "--due needs no fleet CLI (an unknown cli kind does not fail the gate)" || fail "due without cli" "rc=$RC"
+CM_CLI_KIND=bogus "$R" --dry-run >/dev/null 2>&1; RC=$?
+[ "$RC" = 2 ] && pass "a real run with an unknown cli kind is still refused (exit 2)" || fail "run without cli" "rc=$RC"
+
 # ---- usage ----
 "$R" --since yesterday >/dev/null 2>&1; RC=$?
 [ "$RC" = 2 ] && pass "a bad --since is a usage error (exit 2)" || fail "bad since" "rc=$RC"

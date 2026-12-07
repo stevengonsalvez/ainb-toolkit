@@ -18,7 +18,7 @@ bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 check() { if (eval "$2"); then ok "$1"; else bad "$1: ${3:-}"; fi; }
 
 export CM_HOME="$ROOT/cm"; mkdir -p "$CM_HOME"
-unset CM_LEDGER CM_TZ
+unset CM_LEDGER CM_TZ CM_ONLY_REPOS
 printf 'schedule:\n  timezone: UTC\n  deploy_windows: ["11:00", "16:00"]\n' > "$ROOT/utc.yaml"
 printf 'schedule:\n  timezone: Europe/London\n  deploy_windows: ["11:00", "16:00"]\n' > "$ROOT/london.yaml"
 printf 'schedule:\n  timezone: UTC\n' > "$ROOT/nokey.yaml"
@@ -28,6 +28,10 @@ printf 'schedule: [::bad\n' > "$ROOT/bad.yaml"
 printf 'schedule:\n  timezone: UTC\n  deploy_windows: ["9:00", "nonsense"]\n' > "$ROOT/pad.yaml"
 printf 'schedule:\n  timezone: UTC\n  deploy_windows: ["nonsense", "25"]\n' > "$ROOT/badall.yaml"
 CC="$SCRIPTS/clock-check.sh"
+# A copy of the script with no config.yaml next to it: lib.sh falls through from a missing CM_CONFIG to ../config.yaml, which in a
+# project copy is the project config (plugly), so the missing-config cases run from here to stay hermetic.
+mkdir -p "$ROOT/noproj/scripts"; cp "$SCRIPTS/lib.sh" "$SCRIPTS/clock-check.sh" "$ROOT/noproj/scripts/"
+CC_NOCFG="$ROOT/noproj/scripts/clock-check.sh"
 run() { # <config> <CM_NOW>: sets OUT, RC
   OUT="$(CM_TEST=1 CM_CONFIG="$ROOT/$1" CM_NOW="$2" bash "$CC" 2>&1)"; RC=$?
 }
@@ -156,7 +160,7 @@ check "a stopped window is finished: the 16:00 is the window shown, upcoming, no
 
 echo "--- a config that was not read is unknown, never allowed"
 ledger '{"workers":{},"deployWindows":[]}'
-OUT="$(CM_TEST=1 CM_CONFIG="$ROOT/nonexist.yaml" CM_NOW=2000-01-01T10:00:00Z bash "$CC" 2>&1)"; RC=$?
+OUT="$(CM_TEST=1 CM_CONFIG="$ROOT/nonexist.yaml" CM_NOW=2000-01-01T10:00:00Z bash "$CC_NOCFG" 2>&1)"; RC=$?
 check "a config file that does not exist: unknown and WAITING row only, 60 minutes before a window" '[ "$RC" = 0 ] && [ "$(val state)" = unknown ] && [ "$(val picker)" = WAITING-row-only ]' "$OUT"
 run bad.yaml 2000-01-01T10:00:00Z
 check "a config that does not parse: unknown and WAITING row only" '[ "$(val state)" = unknown ] && [ "$(val picker)" = WAITING-row-only ]' "$OUT"
@@ -239,7 +243,7 @@ check "next-window names the window ahead even when an older missed one leads th
 ledger "$(jq -cn '{workers: {}, deployWindows: [{id: "adhoc-1", at: "2000-01-01T11:00:00Z", state: "done"}]}')"
 run utc.yaml 2000-01-01T17:00:00Z
 check "a finished row under another id at the instant of the configured 11:00 takes its place: the 11:00 is not reported missed" '! printf "%s\n" "$OUT" | grep -q "2000-01-01T11:00 missed" && [ "$(val next-window)" = "2000-01-02T11:00 at 2000-01-02T11:00:00Z, 1080 minutes" ]' "$OUT"
-run "nonexist.yaml" 2000-01-01T10:00:00Z
+OUT="$(CM_TEST=1 CM_CONFIG="$ROOT/nonexist.yaml" CM_NOW=2000-01-01T10:00:00Z bash "$CC_NOCFG" 2>&1)"; RC=$?
 check "an unknown answer also prints next-window: unknown" '[ "$(val next-window)" = unknown ] && [ "$(val picker)" = WAITING-row-only ]' "$OUT"
 
 echo "--- fail-open edge cases: finished rows, rows at one instant, unreadable ledger, rows that cannot be placed"

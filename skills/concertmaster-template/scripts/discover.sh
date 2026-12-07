@@ -276,7 +276,9 @@ while IFS="$(printf '\t')" read -r kind name; do
   set -- "$PLUGLY" worktree ps ${hsel[@]+"${hsel[@]}"} --limit 500 --json
   ps="$TMP/ps-$i.json"
   rc=0
-  cm_timeout "$HOST_TIMEOUT" "$@" > "$ps" 2>"$TMP/ps-$i.err" || rc=$?
+  cm_timeout "$HOST_TIMEOUT" "$@" > "$ps.raw" 2>"$TMP/ps-$i.err" || rc=$?
+  # lone UTF-16 surrogates (a split emoji in a pane preview) make jq reject the whole host
+  "$HERE/jsanitize" < "$ps.raw" > "$ps" 2>/dev/null || cp -- "$ps.raw" "$ps"
   if [ "$rc" -eq 0 ] && jq -e '.ok == true and (.result.worktrees | type == "array")' "$ps" >/dev/null 2>&1; then
     reachable=true
     msg=""
@@ -458,8 +460,12 @@ sort -u -k1,1 "$TMP/common.txt" | while IFS="$(printf '\t')" read -r _common p; 
     END          { flush() }'
 done > "$TMP/gitlist.tsv"
 
+SCRATCH_SKIPPED=0
 while IFS="$(printf '\t')" read -r repo wt head br kind; do
   grep -qxF "$wt" "$TMP/local-paths.txt" && continue   # already a Plugly row
+  # Agent session scratchpads (Local CI and review scratch trees) are session-private, not fleet
+  # worktrees; a cold `git status` on each cost 20-120 s and pushed discover past its timeout.
+  case "$wt" in /tmp/claude-*/*/scratchpad/*) SCRATCH_SKIPPED=$((SCRATCH_SKIPPED + 1)); continue ;; esac
   git_state "$wt" >> "$TMP/git.ndjson"
   jq -cn --arg repo "$repo" --arg path "$wt" --arg head "$head" --arg br "$br" --arg kind "$kind" '
     {host:"local", source:"git", inPlugly:false, worktreeId:null, repoId:null, repo:$repo,
@@ -469,6 +475,7 @@ while IFS="$(printf '\t')" read -r repo wt head br kind; do
      childWorktreeIds:[], linkedPR:null, lastOutputAt:null, lastActivityAt:null, createdAt:null,
      agents:[], git:null, pr:null}' >> "$TMP/gitonly.ndjson"
 done < "$TMP/gitlist.tsv"
+if [ "$SCRATCH_SKIPPED" -gt 0 ]; then err "git worktree list" "skipped $SCRATCH_SKIPPED agent scratchpad worktree(s) under /tmp/claude-*"; fi
 
 # ---- PRs ---------------------------------------------------------------------
 MAIN_SLUG="$CM_ORG/$(jq -r --arg r "$CM_REPO" '[.[] | select(ascii_downcase == ($r | ascii_downcase))][0] // $r' "$TMP/org.json")"

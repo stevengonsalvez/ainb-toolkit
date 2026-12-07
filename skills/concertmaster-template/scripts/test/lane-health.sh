@@ -14,7 +14,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPTS="$(cd "$HERE/.." && pwd)"
-unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_PATH_MATCH CM_SELF_WORKTREE \
+unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH CM_SELF_WORKTREE \
       CM_SSH_TARGET CM_LEDGER CM_IGNORE_UNTRACKED PLUGLY_CLI_COMMAND CM_HEALTH_SEND CM_PROJECT_ID
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-lane-health.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
@@ -42,7 +42,10 @@ schedule: { timezone: UTC, timezone_label: UTC }
 worktrees: { path_match: "/acme/", self_name: concertmaster, plugly_repo: acme-app, never_touch: [other-thing] }
 lanes:
   - { name: pr-sweeper, standing: true }
+  - { name: lead-a, standing: true, model: claude-x-1-0 }
+  - { name: lane-a, standing: false, model: claude-x-1-0 }   # the default lane of row(): a resume needs a model (lane_model)
 messaging: { owner_digest: { adapter: none, to: self, send: "true" } }
+spawn: { expected_model: claude-x-1-0, expected_effort: high }
 health:
   settle_minutes: 5
   stuck_minutes: 30
@@ -119,7 +122,9 @@ case "$1 $2" in
   "worktree list") if [ -f "$STUB/wl-$host.json" ]; then cat "$STUB/wl-$host.json"; else echo '{"ok":true,"result":{"worktrees":[]}}'; fi ;;
   "terminal read")
     [ -f "$STUB/pane-$handle.txt" ] || { echo '{"ok":false,"error":{"message":"no such terminal"}}'; exit 1; }
-    jq -Rs '{ok:true, result:{terminal:{tail:(split("\n"))}}}' "$STUB/pane-$handle.txt" ;;
+    jq -Rs '{ok:true, result:{terminal:{tail:(split("\n"))}}}' "$STUB/pane-$handle.txt"
+    # a pane that can be read once (force-bypass-once): the next read finds no terminal
+    [ ! -f "$STUB/pane-$handle.once" ] || { mv "$STUB/pane-$handle.txt" "$DEAD/o1.$RANDOM"; mv "$STUB/pane-$handle.once" "$DEAD/o2.$RANDOM"; } ;;
   "terminal create")
     [ ! -f "$STUB/create-fail" ] || { echo '{"ok":false}'; exit 1; }
     n=$(( $(cat "$STUB/seq" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/seq"; h="term_new_$n"
@@ -131,10 +136,18 @@ case "$1 $2" in
       hv=PLUGLY_TERMINAL_HANDLE
       mkproc "$root" $((9000 + n)) "$ppid" "$path" "$hv=$h" $cmd
       transcript "$path" "$sid" "$(date +%s)"
+      # another copy of the same session shows up while the resume is verified (dup-on-create)
+      [ ! -f "$STUB/dup-on-create" ] || mkproc "$root" 101 "$ppid" "$path" "$hv=term_dup" claude --resume "$sid"
       if [ -f "$STUB/resume-menu" ]; then printf 'Do you trust the files in this folder?\n  1. Yes, proceed\n  2. No, exit\nEnter to confirm · Esc to cancel\n' > "$STUB/pane-$h.txt"
+      elif [ -f "$STUB/force-bypass-error" ]; then printf 'API Error: 500 overloaded_error\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n' > "$STUB/pane-$h.txt"
+      elif [ -f "$STUB/force-bypass-once" ]; then printf '> \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n' > "$STUB/pane-$h.txt"; : > "$STUB/pane-$h.once"
+      elif [ -f "$STUB/settings-force-bypass" ]; then printf '> \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n' > "$STUB/pane-$h.txt"   # a policy the flag cannot override
       else case " $cmd " in
         *" --dangerously-skip-permissions "*) printf '> \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n' > "$STUB/pane-$h.txt" ;;
-        *) printf '> \n  ? for shortcuts\n' > "$STUB/pane-$h.txt" ;;
+        # a user settings defaultMode of bypassPermissions: wins unless the command line names a mode itself
+        *" --permission-mode "*) printf '> \n  ? for shortcuts\n' > "$STUB/pane-$h.txt" ;;
+        *) if [ -f "$STUB/settings-default-bypass" ]; then printf '> \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n' > "$STUB/pane-$h.txt"
+           else printf '> \n  ? for shortcuts\n' > "$STUB/pane-$h.txt"; fi ;;
       esac; fi
     fi
     printf '{"ok":true,"result":{"terminal":{"handle":"%s"}}}\n' "$h" ;;
@@ -544,6 +557,13 @@ OUT="$(lhj --all --act)"
 check "two processes on one worktree: waiting on you, nothing touched" \
   '[ "$(word "$OUT" w-lead-a)" = "waiting on you" ] && meaning "$OUT" w-lead-a | grep -q "two copies" && ! grep -qE "kill|terminal (create|close|send)" "$STUB/calls.log"' "$OUT"
 check "a duplicate alert, once" '[ "$(grep -c "two copies of lead-a" "$STUB/sent.log")" = 1 ] && "$LH" --all --act >/dev/null 2>&1; [ "$(grep -c "two copies of lead-a" "$STUB/sent.log")" = 1 ]'
+rm -rf "${P:?}/106"; mkproc "$P" 108 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_b" claude --resume "$SID_A"
+"$LH" --all --act >/dev/null 2>&1
+check "a duplicate with new pids on the same path: still one alert" '[ "$(grep -c "two copies of lead-a" "$STUB/sent.log")" = 1 ]'
+rm -rf "${P:?}/108"; "$LH" --all --act >/dev/null 2>&1
+mkproc "$P" 109 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_b" claude --resume "$SID_A"
+"$LH" --all --act >/dev/null 2>&1
+check "a duplicate that cleared and came back: alerts again" '[ "$(grep -c "two copies of lead-a" "$STUB/sent.log")" = 2 ]'
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}'),\"w-task-1\":$(row "$T1" '{}')}"
 mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"
@@ -554,8 +574,11 @@ check "one session id in two worktrees: a duplicate too" '[ "$(word "$OUT" w-lea
 echo "--- unknown sessions: sleep a merged clean worker, never a lead"
 reset_world
 ledger '{}'
-git init -q --bare -b main "$ROOT/origin.git"
-git clone -q "$ROOT/origin.git" "$ROOT/acme/main-co" 2>/dev/null
+# origin: a bare repo at a path that reads as a AcmeOrg GitHub repo (teardown.sh exits at once on any other origin,
+# the plugly only_repos patch, so the standing-row check below would never be reached with a bare origin.git)
+mkdir -p "$ROOT/github.com/AcmeOrg"
+git init -q --bare -b main "$ROOT/github.com/AcmeOrg/acme-app.git"
+git clone -q "$ROOT/github.com/AcmeOrg/acme-app.git" "$ROOT/acme/main-co" 2>/dev/null
 ( cd "$ROOT/acme/main-co" && git checkout -q -b main 2>/dev/null; echo one > a.txt && git add a.txt && git commit -q -m init && git push -q origin main 2>/dev/null )
 git -C "$ROOT/acme/main-co" worktree add -q -b done-9 "$W/done-9" main 2>/dev/null
 ( cd "$W/done-9" && echo two > b.txt && git add b.txt && git commit -q -m work )
@@ -646,7 +669,7 @@ check "a remote host is read over ssh; its pane through --environment" \
   '[ "$(word "$OUT" w-b)" = running ] && grep -q "^ssh host-b" "$STUB/calls.log" && grep -q "terminal read host=host-b handle=term_r" "$STUB/calls.log"' "$OUT"
 check "an unreachable host: unknown, host down" '[ "$(word "$OUT" w-c)" = unknown ] && meaning "$OUT" w-c | grep -q "did not answer"'
 reset_world
-ledger "{\"w-c\":$(row "$T2" '{"host":"host-c","standing":true,"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","runtime":"plugly","bypass":false}}')}"
+ledger "{\"w-c\":$(row "$T2" '{"host":"host-c","standing":true,"model":"claude-x-1-0","health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'","runtime":"plugly","bypass":false}}')}"
 transcript "$T2" "$SID_1" $((NOW - 1800)); touch "$STUB/ssh-down-host-c"
 OUT="$(lhj --all --act)"
 check "--act with the host down: never resumed anywhere, and the last verdict is kept" \
@@ -791,6 +814,79 @@ jq '.health = {checkedAt: "'"$(isoz "$NOW")"'", summary: {}} | .hostEvents = [{h
 D="$(CM_DIGEST_GH_TIMEOUT=1 "$SCRIPTS/digest.sh" 2>/dev/null)"
 check "digest: a first-seen boot (not watched) is not counted as a restart" '! printf "%s\n" "$D" | grep -q "restarts in the window"' "$D"
 
+echo "--- review fixes: lead id forms, adopted sessions, own worktree, resume model fallback"
+# a lead is named by its ledger key (w-lead-a); the bare lane name finds the same children
+reset_world
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}'),\"w-task-1\":$(row "$T1" '{"parent":"w-lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "$SID_A"; printf '  esc to interrupt\n' > "$STUB/pane-term_a.txt"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_t1" claude --resume "$SID_1"; printf '  esc to interrupt\n' > "$STUB/pane-term_t1.txt"
+transcript "$T1" "$SID_1" $((NOW - 30))
+L_KEY="$("$LH" --lead w-lead-a --line --no-write 2>/dev/null)"; L_NAME="$("$LH" --lead lead-a --line --no-write 2>/dev/null)"
+check "--lead <ledger key> sees its child" 'printf "%s" "$L_KEY" | grep -Eq "^cm:health 1/1 ok \| at "' "$L_KEY"
+check "--lead <lane name> is the same lead: no false green 0/0" '[ "$L_NAME" = "$L_KEY" ]' "$L_NAME"
+check "--lead with a name no ledger key matches stays 0/0 (nothing invented)" '"$LH" --lead nobody --line --no-write 2>/dev/null | grep -Eq "^cm:health 0/0"'
+
+# ownership.adopted: an unknown session the owner put under a lane is never slept or stopped
+adopt_cfg() { # <file> <adopted key>
+  { cat "$ROOT/config.yaml"; printf 'ownership:\n  adopted:\n    "%s": dev-sweeper\n' "$2"; } > "$1"
+}
+for key in "local/done-9" "done-9" "Done 9"; do
+  reset_world; ledger '{}'
+  mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
+  transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"
+  adopt_cfg "$ROOT/cfg-adopt.yaml" "$key"
+  OUT="$(CM_CONFIG="$ROOT/cfg-adopt.yaml" lhj --all --act)"
+  check "adopted as \"$key\": never slept or stopped, said so" \
+    '! grep -q "^kill" "$STUB/calls.log" && ! grep -q "terminal close" "$STUB/calls.log" && meaning "$OUT" done-9 | grep -q "adopted by dev-sweeper"' "$OUT"
+done
+reset_world; ledger '{}'
+mkproc "$P" 201 1000 "$W/done-9" "PLUGLY_TERMINAL_HANDLE=term_d" claude --resume "$SID_1"
+transcript "$W/done-9" "$SID_1" $((NOW - 7200)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_d.txt"
+adopt_cfg "$ROOT/cfg-adopt.yaml" "host-b/done-9"
+wlrow "$W/done-9" 'cm:done shipped' > "$STUB/wl-local.json"
+OUT="$(CM_CONFIG="$ROOT/cfg-adopt.yaml" lhj --all --act)"
+check "adopted on another host does not shield the same name here: slept as before" 'grep -q "^kill 201$" "$STUB/calls.log"' "$OUT"
+
+# the concertmaster's own worktree (worktrees.self_path) is not an unknown session in its own report
+reset_world; ledger '{}'
+mkproc "$P" 203 1000 "$W/epic-big" "PLUGLY_TERMINAL_HANDLE=term_e" claude
+transcript "$W/epic-big" cccccccc-0000-4000-8000-000000000003 $((NOW - 7200))
+OUT="$(lhj --all)"
+check "without self_path a lead-shaped unknown is listed (control)" '[ "$(word "$OUT" epic-big)" = unknown ]' "$OUT"
+sed "s#never_touch: \[other-thing\] }#never_touch: [other-thing], self_path: \"$W/epic-big\" }#" "$ROOT/config.yaml" > "$ROOT/cfg-self.yaml"
+grep -q "self_path" "$ROOT/cfg-self.yaml" || bad "test setup: self_path not written" "$(cat "$ROOT/cfg-self.yaml")"
+OUT="$(CM_CONFIG="$ROOT/cfg-self.yaml" lhj --all)"
+# shellcheck disable=SC2034  # RC is read inside the check string
+RC=$?
+check "with self_path its own worktree is left out, and the pass exits 0" '[ -z "$(word "$OUT" epic-big)" ] && [ "$RC" = 0 ]' "$OUT"
+
+# resume model and effort: the old command line, then the ledger, then lanes[].model and spawn.expected_effort; never the host default
+resume_cmd() { grep "terminal create" "$STUB/calls.log" | sed 's/.*cmd=//'; }
+stopped_lead() { # <extra row json>
+  reset_world
+  ledger "{\"w-lead-a\":$(row "$LEAD_A" "$1")}"
+  transcript "$LEAD_A" "$SID_A" $((NOW - 1200))
+}
+LIVE0='"health":{"word":"idle"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}'
+sed 's/- { name: pr-sweeper, standing: true }/- { name: pr-sweeper, standing: true, model: claude-lane-9 }/' "$ROOT/config.yaml" > "$ROOT/cfg-lane.yaml"
+sed -e '/^spawn:/d' -e '/name: lead-a, standing: true, model:/d' "$ROOT/config.yaml" > "$ROOT/cfg-nospawn.yaml"
+stopped_lead '{"standing":true,"lane":"pr-sweeper",'"$LIVE0"'}'
+OUT="$(CM_CONFIG="$ROOT/cfg-lane.yaml" lhj --all --act)"
+check "nothing on the old command line or in the ledger: lanes[].model and spawn.expected_effort" \
+  '[ "$(creates)" = 1 ] && [ "$(resume_cmd)" = "/opt/claude/bin/claude --dangerously-skip-permissions --resume $SID_A --model claude-lane-9 --effort high" ]' "$(resume_cmd)"
+stopped_lead '{"standing":true,"lane":"pr-sweeper","model":"claude-row-1","effort":"low",'"$LIVE0"'}'
+OUT="$(CM_CONFIG="$ROOT/cfg-lane.yaml" lhj --all --act)"
+check "the ledger row's model and effort win over the lane and spawn defaults" \
+  '[ "$(resume_cmd)" = "/opt/claude/bin/claude --dangerously-skip-permissions --resume $SID_A --model claude-row-1 --effort low" ]' "$(resume_cmd)"
+sed '/name: lead-a, standing: true, model:/d' "$ROOT/config.yaml" > "$ROOT/cfg-nolanemodel.yaml"
+stopped_lead '{"standing":true,"lane":"lead-a",'"$LIVE0"'}'
+OUT="$(CM_CONFIG="$ROOT/cfg-nolanemodel.yaml" lhj --all --act)"
+check "no lane model: spawn.expected_model (a display form) is never passed to the CLI, so no resume" \
+  '[ "$(creates)" = 0 ] && meaning "$OUT" w-lead-a | grep -q "not resumed on the host default"' "$OUT"
+stopped_lead '{"standing":true,"lane":"lead-a",'"$LIVE0"'}'
+OUT="$(CM_CONFIG="$ROOT/cfg-nospawn.yaml" lhj --all --act)"
+check "no model or effort known anywhere: not resumed on the host default, said plainly" \
+  '[ "$(creates)" = 0 ] && meaning "$OUT" w-lead-a | grep -q "not resumed on the host default"' "$OUT"
 
 echo "--- states with no session to resume: parked and spawning are never stopped and never resumed"
 for st in parked spawning; do
@@ -867,6 +963,110 @@ OUT="$("$LH" wake w-lead-a --apply --bypass 2>&1)"
 check "wake --apply --bypass on the owner's word: resumed with the bypass" \
   '[ "$(creates)" = 1 ] && grep "terminal create" "$STUB/calls.log" | grep -q -- "--dangerously-skip-permissions --resume $SID_A" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = running ]' "$OUT"
 reset_world
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
+wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
+OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
+check "wake --apply --no-bypass of a bypass row: resumed narrowed and the ledger records bypass false" \
+  '[ "$(creates)" = 1 ] && ! grep -q "terminal create .*dangerously" "$STUB/calls.log" && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = false ]' "$OUT"
+reset_world
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
+wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
+OUT="$("$LH" wake w-lead-a --apply 2>&1)"
+check "wake --apply of a bypass row: resumed with the bypass and the ledger keeps bypass true" \
+  '[ "$(creates)" = 1 ] && grep "terminal create" "$STUB/calls.log" | grep -q -- "--dangerously-skip-permissions --resume $SID_A" && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = true ]' "$OUT"
+echo "--- a narrowed resume never comes back in bypass (a settings defaultMode of bypassPermissions)"
+reset_world; touch "$STUB/settings-default-bypass"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
+wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
+OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
+check "wake --apply --no-bypass names the mode itself: --permission-mode default, no bypass flag" \
+  'grep "terminal create" "$STUB/calls.log" | grep -q -- "cmd=/opt/claude/bin/claude --resume $SID_A --permission-mode default" && ! grep -q "terminal create .*dangerously" "$STUB/calls.log"' "$OUT"
+check "with a settings defaultMode of bypass, the narrowed wake is resumed narrowed: agent footer, ledger bypass false" \
+  'printf "%s" "$OUT" | grep -q ": resumed (" && printf "%s" "$OUT" | grep -q "agent footer" && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = false ]' "$OUT"
+reset_world; touch "$STUB/settings-force-bypass"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
+wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
+OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
+check "wake --apply --no-bypass that comes up in bypass anyway is not resumed: state stays asleep, ledger not flipped to false" \
+  '! printf "%s" "$OUT" | grep -q ": resumed (" && printf "%s" "$OUT" | grep -q "state stays asleep" && printf "%s" "$OUT" | grep -q "bypass footer" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = asleep ] && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = true ]' "$OUT"
+check "wake --apply --no-bypass that comes up in bypass anyway: the widened process is stopped and its terminal closed" \
+  'grep -q "^kill 9001$" "$STUB/calls.log" && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && [ ! -d "$P/9001" ] && printf "%s" "$OUT" | grep -q "process stopped, terminal"' "$OUT"
+reset_world; touch "$STUB/settings-default-bypass"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
+wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
+OUT="$("$LH" wake w-lead-a --apply 2>&1)"
+check "wake --apply of a bypass row: the bypass command is unchanged, no --permission-mode" \
+  'grep "terminal create" "$STUB/calls.log" | grep -q -- "cmd=/opt/claude/bin/claude --dangerously-skip-permissions --resume $SID_A" && ! grep -q "terminal create .*permission-mode" "$STUB/calls.log" && printf "%s" "$OUT" | grep -q ": resumed ("' "$OUT"
+reset_world; touch "$STUB/settings-default-bypass"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":false}}')}"
+jq --arg b "$(isoz $((NOW - 86400 * 3)))" '.hosts.local = {bootAt: $b}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && cp "$ROOT/l.json" "$CM_HOME/ledger.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 1200))
+OUT="$(lhj --all --act)"
+check "auto-resume of a non-bypass session passes --permission-mode default and is resumed narrowed" \
+  'grep "terminal create .*wt=path:$LEAD_A " "$STUB/calls.log" | grep -q -- "cmd=/opt/claude/bin/claude --resume $SID_A --permission-mode default" && ! grep -q "terminal create .*dangerously" "$STUB/calls.log" && [ "$(jq -r ".actions[] | select(.kind == \"resume\") | .result" <<<"$OUT")" = resumed ]' "$OUT"
+reset_world; touch "$STUB/settings-force-bypass"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":false}}')}"
+jq --arg b "$(isoz $((NOW - 86400 * 3)))" '.hosts.local = {bootAt: $b}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && cp "$ROOT/l.json" "$CM_HOME/ledger.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 1200))
+OUT="$(lhj --all --act)"
+check "auto-resume that comes up in bypass anyway is failed, never resumed" \
+  '[ "$(jq -r ".actions[] | select(.kind == \"resume\") | .result" <<<"$OUT")" = failed ] && jq -r ".actions[] | select(.kind == \"resume\") | .detail" <<<"$OUT" | grep -q "bypass footer"' "$OUT"
+check "auto-resume that comes up in bypass anyway: the widened process is stopped and its terminal closed" \
+  'grep -q "^kill 9001$" "$STUB/calls.log" && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log"' "$OUT"
+# a copy of the session appears during the verification: nothing is signalled, only the terminal this call made is closed
+reset_world; touch "$STUB/settings-force-bypass" "$STUB/dup-on-create"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
+wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
+OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
+check "a second copy of the session during a widened resume: neither process is signalled, the new terminal is closed" \
+  '! grep -q "^kill " "$STUB/calls.log" && [ -d "$P/101" ] && [ -d "$P/9001" ] && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && printf "%s" "$OUT" | grep -q "state stays asleep" && printf "%s" "$OUT" | grep -q "nothing was stopped"' "$OUT"
+# the bypass footer on a pane that is an error, or readable only once, is still a widened resume
+reset_world; touch "$STUB/force-bypass-error"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
+wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
+OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
+check "a bypass footer on an API-error pane is a widened resume: stopped and closed at once" \
+  'grep -q "^kill 9001$" "$STUB/calls.log" && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && ! printf "%s" "$OUT" | grep -q ": resumed ("' "$OUT"
+reset_world; touch "$STUB/force-bypass-once"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
+wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
+OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
+check "a bypass footer seen once, then an unreadable pane, is still a widened resume: stopped and closed" \
+  'grep -q "^kill 9001$" "$STUB/calls.log" && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && printf "%s" "$OUT" | grep -q "process stopped"' "$OUT"
+# a stop that fails still closes the terminal this call created
+reset_world; touch "$STUB/settings-force-bypass"
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
+wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
+OUT="$(CM_HEALTH_KILL_CMD=true "$LH" wake w-lead-a --apply --no-bypass 2>&1)"
+check "a stop that fails (TERM does nothing): the terminal this call created is closed anyway, said plainly" \
+  'grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && printf "%s" "$OUT" | grep -q "could not be stopped" && printf "%s" "$OUT" | grep -q "terminal term_new_1 closed" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = asleep ]' "$OUT"
+# /proc scan: node -r esm <agent> with no --resume has no command-line id (-r is the runtime's preload)
+reset_world
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
+wlrow "$LEAD_A" 'cm:running plan' > "$STUB/wl-local.json"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" node -r esm /bin/claude
+printf '101 (node) S 1000 101 101 34816 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 0 1000 1\n' > "$P/101/stat"
+setboot "$P" $((NOW - 100)); transcript "$LEAD_A" "$SID_A" $((NOW - 600)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
+OUT="$("$LH" --all --no-write --json 2>"$ROOT/lh.err")"
+check "proc scan: node -r esm <agent> with no --resume has no command-line session id (esm is not an id)" \
+  '[ "$(jq -r ".sessions[0].live.sessionId" <<<"$OUT")" != esm ] && [ "$(jq -r ".sessions[0].live.sessionSource" <<<"$OUT")" != cmdline ]' "$OUT"
+reset_world
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
+wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
+transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
+OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
+check "wake --apply --no-bypass with no settings bypass is resumed on the agent footer" \
+  'printf "%s" "$OUT" | grep -q ": resumed (" && printf "%s" "$OUT" | grep -q "agent footer" && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = false ]' "$OUT"
+reset_world
 ledger "{\"w-b\":$(row "$T1" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
 mkproc "$PR" 301 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_r" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_r.txt"; wlrow "$T1" 'cm:running remote' > "$STUB/wl-host-b.json"
@@ -881,7 +1081,7 @@ echo "--- no /proc (macOS): ps, lsof and sysctl"
 # `nolsof` file is a process whose cwd lsof cannot read (`lsof-ok` holding N: it answers N times, then not); one with a
 # `noargs` file is missing from the ps args table; `args2` is what `ps -p <pid> -o args=` shows later (pid reused), and
 # `argsfail` makes that later `ps -p <pid> -o args=` fail while the pid still runs; `argsdup` adds a second (forged)
-# args line for the pid.
+# args line for the pid; `argsparen` shows the args column as (comm), what ps prints when it cannot read them.
 MACBIN="$ROOT/macbin"; mkdir -p "$MACBIN"
 cat > "$MACBIN/ps" <<'EOF'
 #!/usr/bin/env bash
@@ -904,7 +1104,8 @@ one() {
       u="$(cat "$d/uid" 2>/dev/null || id -u)"; if [ "$tty" = 0 ]; then tty='??'; else tty=ttys003; fi
       bt="$(awk '$1 == "btime" { print $2 }' "$root/stat")"
       printf '%5s %5s %5s %-4s %-8s %11s %s\n' "$p" "$u" "$ppid" "${state}s" "$tty" "$(fmt $(( $(date +%s) - bt )))" "$(cat "$d/comm")" ;;
-    pid=,args=) [ -e "$d/noargs" ] || printf '%5s %s\n' "$p" "$(argsof "$d")"; [ ! -e "$d/argsdup" ] || printf '%5s claude --resume forged\n' "$p" ;;
+    pid=,args=) if [ -e "$d/argsparen" ]; then printf '%5s (%s)\n' "$p" "$(cat "$d/comm")"   # ps could not read the arguments: it prints (comm)
+                elif [ ! -e "$d/noargs" ]; then printf '%5s %s\n' "$p" "$(argsof "$d")"; fi; [ ! -e "$d/argsdup" ] || printf '%5s claude --resume forged\n' "$p" ;;
     command=) if [ "$env" = 1 ]; then printf '%s %s\n' "$(argsof "$d")" "$(tr '\0' ' ' < "$d/environ" | sed 's/ $//')"; else argsof "$d"; echo; fi ;;
     args=) [ ! -e "$d/argsfail" ] || exit 1; if [ -f "$d/args2" ]; then cat "$d/args2"; else argsof "$d"; echo; fi ;;
     pid=) printf '%5s\n' "$p" ;;
@@ -1053,6 +1254,15 @@ mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID
 OUT="$(mac "$LH" --all --act --json 2>"$ROOT/lh.err")"
 check "no /proc: a live agent missing from the ps args table makes the scan incomplete: unknown, never resumed beside it" \
   '[ "$(word "$OUT" w-task-1)" = unknown ] && meaning "$OUT" w-task-1 | grep -q "incomplete" && [ "$(creates)" = 0 ]' "$OUT"
+for tt in 34816 0; do   # a terminal agent and a headless one
+reset_world
+ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
+transcript "$T1" "$SID_1" $((NOW - 1800))
+FAKE_TTY=$tt mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" /opt/claude/versions/2.0.50 --resume "$SID_1"; : > "$P/102/argsparen"
+OUT="$(mac "$LH" --all --act --json 2>"$ROOT/lh.err")"
+check "no /proc: ps printing (2.0.50) for a native agent's arguments (tty $tt) makes the scan incomplete, not complete without the agent" \
+  '[ "$(word "$OUT" w-task-1)" = unknown ] && meaning "$OUT" w-task-1 | grep -q "incomplete" && [ "$(creates)" = 0 ]' "$OUT"
+done
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
 wlrow "$LEAD_A" 'cm:running plan' > "$STUB/wl-local.json"
@@ -1163,6 +1373,51 @@ check "no /proc: the first --model and --effort win over ones a prompt names aft
 printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
 mac "$LH" --all >/dev/null 2>&1
 check "no /proc: the flag word on an idle pane with no bypass footer is not the bypass (the mode was cycled off)" '[ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = false ]' "$(jq -c ".workers[\"w-lead-a\"].live" "$CM_HOME/ledger.json")"
+# a value-taking option the scanner does not know ends the flags: --plugin-dir must not hide --resume, --model, --effort
+reset_world
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
+wlrow "$LEAD_A" 'cm:running plan' > "$STUB/wl-local.json"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --plugin-dir /x/y --resume "$SID_A" --model opus --effort high
+transcript "$LEAD_A" "$SID_A" "$NOW"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
+OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
+check "no /proc: --plugin-dir and its value do not hide --resume, --model and --effort" \
+  '[ "$(jq -c ".sessions[0].live | [.sessionId, .model, .effort]" <<<"$OUT")" = "[\"$SID_A\",\"opus\",\"high\"]" ]' "$OUT"
+# the agent run through a runtime: node --require <file> <agent> ...; the pid is a lane (a terminal), model and effort are kept
+reset_world
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
+wlrow "$LEAD_A" 'cm:running plan' > "$STUB/wl-local.json"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" node --require /hooks/init.js /bin/claude --resume "$SID_A" --model opus --effort high
+printf '101 (node) S 1000 101 101 34816 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 0 1000 1\n' > "$P/101/stat"   # mkproc gives node no terminal
+transcript "$LEAD_A" "$SID_A" "$NOW"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
+OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
+check "no /proc: node --require <file> <agent> keeps --resume, --model and --effort" \
+  '[ "$(jq -c ".sessions[0].live | [.sessionId, .model, .effort]" <<<"$OUT")" = "[\"$SID_A\",\"opus\",\"high\"]" ]' "$OUT"
+reset_world
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
+wlrow "$LEAD_A" 'cm:running plan' > "$STUB/wl-local.json"
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" node --require=/hooks/init.js --no-warnings /bin/claude --resume "$SID_A" --model opus --effort high
+printf '101 (node) S 1000 101 101 34816 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 0 1000 1\n' > "$P/101/stat"
+transcript "$LEAD_A" "$SID_A" "$NOW"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
+OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"
+check "no /proc: node --require=<file> --no-warnings <agent> keeps --resume, --model and --effort" \
+  '[ "$(jq -c ".sessions[0].live | [.sessionId, .model, .effort]" <<<"$OUT")" = "[\"$SID_A\",\"opus\",\"high\"]" ]' "$OUT"
+# node -r <file> <agent> --resume <id>: the runtime's own -r is not a second session flag. Two transcripts, so the
+# command-line id is the only way to the right session.
+for sc in mac proc; do
+for pre in "-r /hooks/init.js" "--require /hooks/init.js"; do
+reset_world
+ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
+wlrow "$LEAD_A" 'cm:running plan' > "$STUB/wl-local.json"
+# shellcheck disable=SC2086
+mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" node $pre /bin/claude --resume "$SID_A" --model opus --effort high
+printf '101 (node) S 1000 101 101 34816 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 0 1000 1\n' > "$P/101/stat"
+setboot "$P" $((NOW - 100))   # the process started after both transcripts: no /clear rule
+transcript "$LEAD_A" "$SID_A" $((NOW - 600)); transcript "$LEAD_A" "$SID_1" $((NOW - 300)); printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
+if [ "$sc" = mac ]; then OUT="$(mac "$LH" --all --no-write --json 2>"$ROOT/lh.err")"; else OUT="$("$LH" --all --no-write --json 2>"$ROOT/lh.err")"; fi
+check "$sc scan: node $pre <agent> --resume <id> keeps the id (the runtime's -r is not a session flag)" \
+  '[ "$(jq -c ".sessions[0].live | [.sessionId, .sessionSource]" <<<"$OUT")" = "[\"$SID_A\",\"cmdline\"]" ]' "$OUT"
+done
+done
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
 wlrow "$LEAD_A" 'cm:running plan' > "$STUB/wl-local.json"

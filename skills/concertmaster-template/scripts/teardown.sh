@@ -576,7 +576,9 @@ if [ "$GITOK" -eq 1 ]; then
   SLUG="$(cm_org_slug "$URL" || true)"
   if [ -z "$SLUG" ]; then
     check repo "NOT a $CM_ORG org repo ($URL)"
-    refuse "origin is not a $CM_ORG repo: never touched"
+    # A repo outside the org or the only_repos allowlist is never read further, and no flag unlocks it.
+    gate "origin is not a $CM_ORG repo: never touched"
+    printf 'REFUSED:\n%s' "$REFUSALS"; exit 3
   else
     check repo "$SLUG"
     # Lead mode proves ownership from a listing cut to ONE repo: the target must be a worktree of that repo too,

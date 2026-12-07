@@ -1,0 +1,45 @@
+# Hermetic config with an only_repos allowlist and gate settings (merge-gate.sh).
+schema: concertmaster.config/v1
+project:
+  name: Acme
+  owner: { name: Owner, id: owner }
+github:
+  org: AcmeOrg
+  main_repo: acme-app
+  only_repos: ["acme-app", "acme-tools", "acme-docs", "acme-nopolicy", "acme-strict", "acme-req", "acme-pl", "acme-exp", "acme-badre", "acme-tpstr", "acme-e3"]
+deploy:
+  rails:
+    - name: signing
+      paths: ["config/electron-builder*", "mobile/**/ios/**"]
+    - name: native-mobile
+      paths: ["mobile/ios/**"]
+    - name: fleet-gate
+      paths: [".github/workflows/pr.yml", ".github/workflows/railed-reuse.yml"]
+merge:
+  in_session_review_authors: [acme-fleet-bot]
+  per_repo:
+    acme-app: { guard_check: "detect changes and check repository guards", local_gates: true, wait_for_checks: true,
+                billing_fallback: { expires_at: "2099-12-31", never_start_labels: ["blacksmith-x"], never_start_workflows: [".github/workflows/pr.yml"] } }
+    acme-exp: { guard_check: "detect changes and check repository guards", local_gates: true, wait_for_checks: true,
+                billing_fallback: { expires_at: "2000-01-01", never_start_labels: ["blacksmith-x"], never_start_workflows: [".github/workflows/pr.yml"] } }
+    acme-e3: { guard_check: "detect changes and check repository guards", local_gates: true, wait_for_checks: true,
+                billing_fallback: { expires_at: "2026-99-99", never_start_labels: ["blacksmith-x"], never_start_workflows: [".github/workflows/pr.yml"] } }
+    acme-badre: { guard_check: null, local_gates: true, wait_for_checks: true, test_paths: { docs_only_regex: "([unclosed" } }
+    acme-tpstr: { guard_check: null, local_gates: true, wait_for_checks: true, test_paths: "oops" }
+    acme-pl:
+      guard_check: guard
+      local_gates: true
+      wait_for_checks: true
+      required_checks_must_pass: true
+      billing_fallback: { expires_at: "2099-12-31", never_start_labels: ["blacksmith-x"], never_start_workflows: [".github/workflows/pr.yml"] }
+      required_checks:
+        - { name: guard, workflow: .github/workflows/pr.yml }
+        - { name: unit, workflow: .github/workflows/pr.yml, when: tests }
+        - { name: relay, workflow: .github/workflows/pr.yml, when: relay }
+      test_paths: { docs_only_files: ["README.md"], docs_only_prefixes: ["docs/"], desktop_irrelevant_prefixes: ["mobile/"] }
+    acme-tools: { guard_check: null, local_gates: true, wait_for_checks: false }
+    acme-req: { guard_check: null, local_gates: true, wait_for_checks: true, required_checks: [{ name: unit, workflow: .github/workflows/pr.yml }] }
+    acme-strict: { guard_check: null, local_gates: true, wait_for_checks: true }
+    acme-docs: { base: develop, guard_check: null, local_gates: false, wait_for_checks: false }
+  gates:
+    ignored_checks: ["verify", "slow job"]

@@ -23,7 +23,9 @@ last, after the footers.
 
 ## Placeholder map
 
-Config-backed placeholders (fill from `config.yaml`):
+Config-backed placeholders (fill from `config.yaml`). In the four gate commands (merge, evidence,
+ci_gate, review_verdict) `{repo}` and `{head}` are never filled at spawn time, and never with
+`github.main_repo`: the lead fills them per PR, with that PR's repo and the one head it read.
 
 | placeholder | config key |
 |---|---|
@@ -33,11 +35,11 @@ Config-backed placeholders (fill from `config.yaml`):
 | `{{owner_id}}` | `project.owner.id` |
 | `{{project}}` | `project.name` |
 | `{{terminology_lines}}` | `terminology.rules`, one line each: `User-facing copy says "<use>", never "<never>".` (empty list: drop the line) |
-| `{{merge_command}}` | `merge.env_prefix` + `merge.command` with `{org}` `{repo}` filled, `{pr}` left as `<n>` |
-| `{{evidence_cmd}}`, `{{ready_value}}` | `merge.gates.evidence` (`{pr}` as `<n>`), `merge.gates.ready_value` |
-| `{{review_verdict_cmd}}` | `merge.gates.review_verdict` (unused while no automated review pipeline runs; the gate is then the in-session review comment, § In-session review) |
+| `{{merge_command}}` | `merge.env_prefix` + `merge.command` with `{org}` filled, `{pr}` left as `<n>`, `{repo}` as `<repo>`, `{head}` as `<full head sha>` |
+| `{{evidence_cmd}}`, `{{ready_value}}` | `merge.gates.evidence` (`{pr}` as `<n>`, `{repo}` as `<repo>`, `{head}` as `<full head sha>`), `merge.gates.ready_value` |
+| `{{review_verdict_cmd}}` | `merge.gates.review_verdict` (`{pr}`, `{repo}`, `{head}` left as `<n>`, `<repo>`, `<full head sha>`; unused while no automated review pipeline runs; the gate is then the in-session review comment, § In-session review) |
 | `{{evidence_publish_cmd}}` | `evidence.publish_cmd` (a command that takes the PR number and the image paths and prints markdown links; may be empty: § Evidence standard) |
-| `{{ci_gate_cmd}}` | `merge.gates.ci_gate` |
+| `{{ci_gate_cmd}}` | `merge.gates.ci_gate` (`{pr}`, `{repo}`, `{head}` left as `<n>`, `<repo>`, `<full head sha>`) |
 | `{{migrations_dir}}` | `deploy.migrations_dir` (default `supabase/migrations`) |
 | `{{migration_bases}}` | `merge.migration_check.bases`, backticked and comma separated (default `main`) |
 | `{{verify_merged_cmd}}` | `merge.gates.verify_merged` |
@@ -94,19 +96,19 @@ read a path there, and never put one in a brief, a nudge or a comment.
   The research-sweeper brief is the one template that names `{{state_dir}}`: that lane is
   standing on the concertmaster's host and is never sent to another host.
 
-| state | use when | concertmaster does |
-|---|---|---|
-| `cm:running <what now>` | normal progress | nothing |
-| `cm:blocked <one question>` | needs a decision it may not make | relays to the owner or answers |
-| `cm:merge-ready #<pr> <sha12>` | PR verified at the merge gate at head | pr-sweeper takes it |
-| `cm:merged #<pr> <sha12>` | pr-sweeper merged and proved it landed | records for the deploy window |
-| `cm:idle <n> open beads` | standing lead with nothing assigned, or waiting on beads only the owner can decide | records the count, hands new work; never retires or tears it down |
-| `cm:done <deliverable>` | single-task worker finished, nothing left, every bead in its epic closed | checks beads, verifies, retires the worker; teardown once its PR merges or closes |
-| `cm:failed <reason>` | cannot finish from this repo | escalates or respawns |
-| `cm:retire <why>` | set by the concertmaster or the owner on a worktree whose work is finished; also by a lead on a child's comment | classify treats every agent as done: retire, then teardown once clean and merged or closed. A lead's `cm:retire` is the FALLBACK only: a lead that cannot reach the child's host posts it on the CHILD's comment when the child's PR is merged or closed, and the concertmaster tears it down from its host. The normal path is the lead running `scripts/teardown.sh <host> <path> --owner <lead-worktree>` itself. For a child that NEVER had a PR it is also the request that unlocks `--owner ... --allow-no-pr`: it must be the first line of the child's own comment, with a reason |
-| `cm:keep <why, until when>` | set by the concertmaster or the owner to hold a finished worktree on purpose | classify holds it as standing-idle: never retired or torn down; chase the owner once the until-when has passed |
+| state                          | use when                                                                                                        | concertmaster does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cm:running <what now>`        | normal progress                                                                                                 | nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `cm:blocked <one question>`    | needs a decision it may not make                                                                                | relays to the owner or answers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `cm:merge-ready #<pr> <sha12>` | PR verified at the merge gate at head                                                                           | pr-sweeper takes it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `cm:merged #<pr> <sha12>`      | pr-sweeper merged and proved it landed                                                                          | records for the deploy window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `cm:idle <n> open beads`       | standing lead with nothing assigned, or waiting on beads only the owner can decide                              | records the count, hands new work; never retires or tears it down                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `cm:done <deliverable>`        | single-task worker finished, nothing left, every bead in its epic closed                                        | checks beads, verifies, retires the worker; teardown once its PR merges or closes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `cm:failed <reason>`           | cannot finish from this repo                                                                                    | escalates or respawns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `cm:retire <why>`              | set by the concertmaster or the owner on a worktree whose work is finished; also by a lead on a child's comment | classify treats every agent as done: retire, then teardown once clean and merged or closed. A lead's `cm:retire` is the FALLBACK only: a lead that cannot reach the child's host posts it on the CHILD's comment when the child's PR is merged or closed, and the concertmaster tears it down from its host. The normal path is the lead running `scripts/teardown.sh <host> <path> --owner <lead-worktree>` itself. For a child that NEVER had a PR it is also the request that unlocks `--owner ... --allow-no-pr`: it must be the first line of the child's own comment, with a reason |
+| `cm:keep <why, until when>`    | set by the concertmaster or the owner to hold a finished worktree on purpose                                    | classify holds it as standing-idle: never retired or torn down; chase the owner once the until-when has passed                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
-A `cm:merge-ready` marker is genuine only at the start of the comment or right after ` | `, as the
+A `cm:merge-ready` marker is genuine only at the start of the comment or right after `' | '`, as the
 whole token, followed by `#<pr> <sha>` (the first pair may follow some prose, but only before the
 next `cm:` token; further pairs only across whitespace, `|`, commas or parenthesised notes). The
 sha names the exact head to gate: a different live head makes the marker stale, and a merged PR's
@@ -247,6 +249,7 @@ host. A lead may run on any agent and may move hosts; the protocol must not chan
   the goal comment, and `cm:ack` alone does not count as the goal set.
 
 ### Model
+
 - Run on `claude-sonnet-5-5` at effort high (`cfg.lanes[].model`). Spawn your workers the same
   way unless the concertmaster says otherwise in writing. A stronger model only for an
   independent review pass.
@@ -299,14 +302,14 @@ under another project.
    are already closed, the tree is clean and pushed, it is zero commits ahead of a freshly fetched
    `origin/<default>`, and nothing else refuses (open beads, follow-ups, a standing name). Close its
    terminals and post the `cm:retire` line first; then plan, then `--apply`.
-5a. Children and retirements: post `cm:child <worktree-name>` in your comment for EVERY worker you
+   5a. Children and retirements: post `cm:child <worktree-name>` in your comment for EVERY worker you
    spawn (`cm:child <worktree-name>@<host>` for one on another host than yours; a bare name there is
    refused as "not listed" by lead-mode teardown; the concertmaster tick adopts each one into the ledger as a non-standing worker, so it
    can be torn down), and `cm:retire` on each one whose PR is merged or closed. Never ask the
    concertmaster for anything in prose (a terminal message, a chat line): ask only through
    `cm:blocked <one question>` or `cm:ask <one question>` lines in your own comment, which
    `scripts/asks.sh` reads every tick on every host.
-5b. Lessons: when something went wrong and you fixed the cause, post one line in your comment
+   5b. Lessons: when something went wrong and you fixed the cause, post one line in your comment
    `cm:lesson <lane> | <what happened and fix> | root cause: <gap>` and append the same text to
    the lane journal (`scripts/lane-journal.sh append <lane> "<line>"`), `cm:lesson` prefix included.
    `<gap>` is the instruction it failed to give: the file and section (`references/lanes.md Lead
@@ -319,7 +322,7 @@ under another project.
    per day count, a gap needs `lessons.min_lessons` lessons or one marked `[failure]`, and an id listed
    in the project's lessons blocklist (`lessons.rejected_file`) is dropped. The concertmaster turns the
    clusters into one skill PR and nudges you once ("re-read <section>"): re-read that section then.
-5c. Review relay: check every child PR each pass and relay a CHANGES REQUESTED or BLOCK to the
+   5c. Review relay: check every child PR each pass and relay a CHANGES REQUESTED or BLOCK to the
    worker (§ Relaying review verdicts).
 6. Never writes prod data, never merges, never deploys, never flips a flag on prod.
 7. Decisions: the owner first if present in the session; otherwise `cm:blocked <question>` with
@@ -330,8 +333,9 @@ under another project.
    for hours (`references/prompt-stalls.md`).
 
 ### What the lead's ticker does (each self-paced tick)
+
 1. Re-read its issue, plan and lane journal (`scripts/lane-journal.sh tail <lane>`).
-1a. Read the fleet state: `scripts/fleet-state.sh check --worktree <your worktree> --apply` (exit 0 = may
+   1a. Read the fleet state: `scripts/fleet-state.sh check --worktree <your worktree> --apply` (exit 0 = may
    go on, exit 1 = must not). The state is ONE `cm:state freeze=<on|off> window=<UTC time>
    prod=<version> at=<UTC ts>` line in the concertmaster's own worktree comment, found on any host
    (`worktrees.self_name`). No merge ask and no deploy while `freeze=on`. A missing, malformed, stale
@@ -347,7 +351,7 @@ under another project.
    concertmaster pushes `[cm-freeze-...]` into your terminal, it is the same state, only sooner.
 2. `plugly host list --json`, then per host `plugly worktree list --json` (timeout 30s; an
    unreachable host is skipped, never treated as gone). Find every worktree it owns.
-2a. Lane health of your own children: `scripts/lane-health.sh --lead <your worker id> --act --line` (call
+   2a. Lane health of your own children: `scripts/lane-health.sh --lead <your worker id> --act --line` (call
    timeout 600000 ms). It reads each child's process, session id, pane and last transcript write on its host,
    gives it one word (running, idle, waiting on you, stuck, stopped, asleep, unknown) with a meaning line, and
    resumes a child that stopped after running fine ONCE on its own session id, verified; it never answers a
@@ -567,6 +571,7 @@ Merge gate, ALL at the current head sha:
   shows in no worktree comment.
 - {{approved_only_classes}} class: APPROVED only. Any of {{rails_list}}: set
   cm:blocked, do not merge.
+<!-- project-local: merge-gate -->
 Merge one at a time, one unchained command:
   {{merge_command}}
 then prove it landed ({{verify_merged_cmd}}). Strategy {{strategy}} only.
@@ -715,9 +720,9 @@ docs-only included). pr-sweeper merges nothing whose current head has no such co
 3. Post ONE PR comment per head, exactly this one line, with `gh pr comment <N> --body-file
    <file in your own scratchpad>`:
 
-```text
-in-session review: <tool> <verdict> at <sha>
-```
+   ```text
+   in-session review: <tool> <verdict> at <sha>
+   ```
 
    `<tool>` is `/codex:review` or `/review`. `<verdict>` is `APPROVED` (no finding left open)
    or `CHANGES_REQUESTED`. `<sha>` is the FULL 40-character PR head at the time of the review
@@ -726,6 +731,7 @@ in-session review: <tool> <verdict> at <sha>
    built to share them; a `CHANGES_REQUESTED` may use 7 to 40 characters. Put the
    findings and how each Medium-or-worse was fixed in the PR body or in a separate earlier
    comment, never in this line.
+
 4. Re-run and re-post on EVERY new head, including a merge of main into the branch. Only
    `APPROVED` at the current head counts for the gate. The comment must come from a login in
    `merge.in_session_review_authors`.
@@ -827,6 +833,7 @@ parser; that direction is harmless.
 
   Record the relay in the ledger, not in your worktree comment (it is overwritten every pass):
   `workers.<your id>.relayedReviews` is an array of comment ids already relayed (ledger.md).
+
 - A worker that shows `cm:merge-ready` while the newest verdict at that head is CHANGES
   REQUESTED is NOT merge-ready. Treat it as `cm:running` and tell it to set that state and drop
   `cm:merge-ready` until the review is answered (the relay message says so).

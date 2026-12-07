@@ -70,15 +70,20 @@ cm_config_file() {
 
 CM_CONFIG_FILE="$(cm_config_file || true)"
 CM_CFG_JSON='{}'
+CM_CFG_BROKEN=0
 if [ -n "$CM_CONFIG_FILE" ]; then
   if command -v yq >/dev/null 2>&1; then
-    CM_CFG_JSON="$(yq -o=json -I=0 '.' "$CM_CONFIG_FILE" 2>/dev/null || printf '{}')"
+    if ! CM_CFG_JSON="$(yq -o=json -I=0 '.' "$CM_CONFIG_FILE" 2>/dev/null)"; then
+      cm_warn "yq failed on config $CM_CONFIG_FILE; using defaults"
+      CM_CFG_JSON='{}'; CM_CFG_BROKEN=1
+    fi
     printf '%s' "$CM_CFG_JSON" | jq -e 'type == "object"' >/dev/null 2>&1 || {
       cm_warn "config $CM_CONFIG_FILE did not parse as a YAML map; using defaults"
-      CM_CFG_JSON='{}'
+      CM_CFG_JSON='{}'; CM_CFG_BROKEN=1
     }
   else
     cm_warn "yq not found: config $CM_CONFIG_FILE ignored, using env and defaults"
+    CM_CFG_BROKEN=1
   fi
 fi
 
@@ -142,6 +147,40 @@ CM_TZ="${CM_TZ:-$(cm_cfg .schedule.timezone UTC)}"
 CM_TZ_LABEL="${CM_TZ_LABEL:-$(cm_cfg .schedule.timezone_label "$CM_TZ")}"
 # Space-separated shell globs of org repo names that are never in scope.
 CM_EXCLUDE_REPOS="${CM_EXCLUDE_REPOS-$(cm_cfg .github.exclude_repo_patterns)}"
+# Space-separated shell globs. When set, ONLY matching repos are in scope
+# (needed when the owner is a personal account that holds unrelated repos).
+# An env CM_ONLY_REPOS only narrows the config list (the intersection); it never adds a repo. With no
+# config list (a test run, CM_TEST=1) the env list is used as it is.
+_cm_cfg_only="$(cm_cfg .github.only_repos)"
+if [ -n "${CM_ONLY_REPOS:-}" ] && [ -n "$_cm_cfg_only" ]; then
+  _cm_env_only="$CM_ONLY_REPOS"; CM_ONLY_REPOS=""
+  set -f
+  for _r in $_cm_env_only; do
+    for _c in $_cm_cfg_only; do
+      if [ "$(printf %s "$_r" | tr "[:upper:]" "[:lower:]")" = "$(printf %s "$_c" | tr "[:upper:]" "[:lower:]")" ]; then CM_ONLY_REPOS="${CM_ONLY_REPOS:+$CM_ONLY_REPOS }$_c"; break; fi
+    done
+  done
+  set +f
+  # an env list that shares nothing with the config matches nothing (never the whole config list)
+  [ -n "$CM_ONLY_REPOS" ] || CM_ONLY_REPOS="/no-repo/"
+  unset _r _c _cm_env_only
+else
+  CM_ONLY_REPOS="${CM_ONLY_REPOS:-$_cm_cfg_only}"
+fi
+# Fail closed: a config must name its allowlist; without one every repo under the account would be in
+# scope. Only a test run (CM_TEST=1) may use a config without it. Checked (and warned about, once) when
+# a repo is matched, so scripts that never match a repo stay quiet.
+CM_SCOPE_UNSET=0
+# No config file at all is no allowlist either (an env CM_ONLY_REPOS alone does not count).
+if [ "${CM_TEST:-}" != 1 ] && { [ -z "$CM_CONFIG_FILE" ] || [ -z "$(cm_cfg .github.only_repos)" ]; }; then CM_SCOPE_UNSET=1; fi
+# cm_scope_ok: false (with one warning) when the config cannot say which repos are in scope.
+cm_scope_ok() {
+  [ "$CM_CFG_BROKEN" -eq 0 ] || return 1
+  if [ "$CM_SCOPE_UNSET" -eq 1 ]; then
+    [ -n "${_cm_scope_warned:-}" ] || { cm_warn "config ${CM_CONFIG_FILE:-(none found)} sets no github.only_repos: nothing is in scope"; _cm_scope_warned=1; }
+    return 1
+  fi
+}
 # Extended regex matched against worktree paths (abrupt.sh, waiting.sh).
 CM_PATH_MATCH="${CM_PATH_MATCH:-$(cm_cfg .worktrees.path_match)}"
 # Space-separated, lowercase agent types that must not run on this project's work
@@ -371,11 +410,21 @@ cm_lane_reason() {
 cm_lane_shaped() { cm_lane_reason "$1" >/dev/null; }
 
 
-# cm_repo_excluded <name>: true when the repo name matches an exclude glob.
+# cm_repo_excluded <name>: true when the repo name matches an exclude glob,
+# or misses the only_repos allowlist when one is set.
 cm_repo_excluded() {
   local name pat
+  cm_scope_ok || return 0
   name="$(cm_lower "$1")"
   set -f
+  if [ -n "$CM_ONLY_REPOS" ]; then
+    # Exact names only: an allowlist entry is never a glob (an env CM_ONLY_REPOS='*' widens nothing).
+    for pat in $CM_ONLY_REPOS; do
+      [ "$name" = "$(cm_lower "$pat")" ] && break
+      pat=""
+    done
+    [ -n "$pat" ] || { set +f; return 0; }
+  fi
   for pat in $CM_EXCLUDE_REPOS; do
     # shellcheck disable=SC2254
     case "$name" in $(cm_lower "$pat")) set +f; return 0 ;; esac
@@ -386,10 +435,12 @@ cm_repo_excluded() {
 
 # cm_org_slug <remote-url>: prints "owner/name" when the remote is a repo of
 # the configured org ($CM_ORG) that no exclude glob matches, else prints
-# nothing, returns 1. An empty $CM_ORG matches nothing (fail closed).
+# nothing, returns 1. An empty $CM_ORG matches nothing, and neither does a
+# config that exists but could not be read (fail closed: its allowlist is unknown).
 cm_org_slug() {
   local url slug owner name
   [ -n "$CM_ORG" ] || return 1
+  cm_scope_ok || return 1
   url="$(cm_lower "$1")"
   case "$url" in
     *github.com[:/]*) ;;
@@ -414,6 +465,9 @@ cm_file_fresh() {
 }
 
 cm_now_ms() { printf '%s000\n' "$(date +%s)"; }
+# cm_date_roundtrip <YYYY-MM-DD>: prints the date back only when it is a real calendar date
+# (2026-02-30 prints 2026-03-02, garbage prints nothing). jq, not `date -d`, so it also runs on macOS.
+cm_date_roundtrip() { jq -nr --arg d "$1" '$d | strptime("%Y-%m-%d") | mktime | strftime("%Y-%m-%d")' 2>/dev/null; }
 
 # cm_status_dirt: stdin is `git status --porcelain --untracked-files=all`; prints "<real> <ignored>".
 # A tracked change or an untracked source file is real dirt. An untracked path matching
@@ -476,12 +530,15 @@ CM_MENU_RE='enter to select|enter to confirm|esc to cancel|arrow keys|tab/arrow'
 CM_CLAUDE_RE='claude code|\? for shortcuts|esc to interrupt|shift\+tab|bypass permissions|accept edits|auto-accept'
 
 # The nudge that tells a restarted lane to re-arm the /loop its old terminal took with it. ONE definition:
-# boot-sweep.sh (host restart, and its tick mode for a Plugly runtime restart) sends these words;
-# CM_BOOT_NUDGE and CM_TICK_NUDGE still override them in boot-sweep.sh.
-# shellcheck disable=SC2034  # read by boot-sweep.sh
-CM_NUDGE_BOOT='The VM restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under ~/.concertmaster/briefs lists it if you lost it), and carry on.'
+# boot-sweep.sh (host restart, and its tick mode for a Plugly runtime restart) and cutover-host.sh (a lane moved
+# to a new terminal) send these words; CM_BOOT_NUDGE and CM_TICK_NUDGE still override them in boot-sweep.sh.
+# The briefs dir named in the text is this project's own state dir (CM_HOME, shown with ~ for the home dir: the lane may read it on another host).
+_cm_briefs_dir="$CM_HOME/briefs"
+case "$CM_HOME" in "$HOME"/*) _cm_briefs_dir="~${CM_HOME#"$HOME"}/briefs" ;; esac
+# shellcheck disable=SC2034  # read by boot-sweep.sh and cutover-host.sh
+CM_NUDGE_BOOT='The VM restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under '"$_cm_briefs_dir"' lists it if you lost it), and carry on.'
 # shellcheck disable=SC2034
-CM_NUDGE_TICK='Plugly restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under ~/.concertmaster/briefs lists it if you lost it), and carry on.'
+CM_NUDGE_TICK='Plugly restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under '"$_cm_briefs_dir"' lists it if you lost it), and carry on.'
 
 # ---- ledger project guard ---------------------------------------------------------------------
 # Two projects can share a host, each with its own state dir (~/.concertmaster, ~/.concertmaster-<other>).

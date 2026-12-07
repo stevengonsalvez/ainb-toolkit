@@ -18,7 +18,7 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-ledger-write.XXXXXX")" || { echo "cannot c
 if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then echo "temp dir missing" >&2; exit 1; fi
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
-unset CM_LEDGER CM_LEDGER_BAK CM_LEDGER_BAK_KEEP CM_ORG CM_REPO CM_PROJECT CM_EXCLUDE_REPOS CM_PATH_MATCH
+unset CM_LEDGER CM_LEDGER_BAK CM_LEDGER_BAK_KEEP CM_ORG CM_REPO CM_PROJECT CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm" CM_CONFIG="$HERE/fixtures/config.test.yaml"
 mkdir -p "$HOME" "$CM_HOME"
 L="$CM_HOME/ledger.json"

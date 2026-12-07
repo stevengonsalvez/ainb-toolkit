@@ -19,6 +19,8 @@ export HOME="$ROOT/home" TMPDIR="$ROOT/tmp" CM_HOME="$ROOT/cm"
 # Pin the config: a config.yaml next to the scripts (or in CM_HOME) would otherwise
 # supply telemetry.base_url / project_id and change the "unset" cases.
 export CM_CONFIG="$HERE/fixtures/config.test.yaml"
+# The fixture declares no github.only_repos: only a test run (CM_TEST=1) may match repos without one.
+export CM_TEST=1
 export MC_BASE_URL="http://mc.stub.invalid" MC_TOKEN_FILE="$ROOT/token" STUB_DIR="$STUB"
 export PATH="$ROOT/bin:$PATH"
 TOKEN="tok-$$-secret-value"

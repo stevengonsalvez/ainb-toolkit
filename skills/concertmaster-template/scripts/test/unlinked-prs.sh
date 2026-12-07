@@ -17,6 +17,8 @@ unset CM_UNLINKED_SINCE CM_UNLINKED_SKIP_AUTHORS CM_UNLINKED_INCLUDE_DRAFTS CM_U
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm" STUB_DIR="$STUB" PATH="$ROOT/bin:$PATH"
 # Hermetic config: the fixture, never a filled-in config.yaml next to scripts/.
 export CM_CONFIG="$HERE/fixtures/config.test.yaml"
+# The fixture declares no github.only_repos: only a test run (CM_TEST=1) may match repos without one.
+export CM_TEST=1
 export CM_UNLINKED_SINCE=2026-01-15T00:00:00Z
 
 cat > "$ROOT/bin/gh" <<'S'
