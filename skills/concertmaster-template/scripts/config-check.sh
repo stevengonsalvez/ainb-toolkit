@@ -14,7 +14,7 @@
 # only_repos (names, no globs), worktrees.plugly_repo and self_name, hosts.home, backup.host, and {head} in
 # merge.command (with --match-head-commit), merge.gates.evidence and merge.gates.review_verdict. Optional keys are
 # checked only when set: the shape of the schedule, merge, messaging, lanes,
-# telemetry, ci, unlinked_prs and health blocks. Run it after every config edit.
+# telemetry, ci, unlinked_prs, tick and health blocks. Run it after every config edit.
 # shellcheck disable=SC2016  # the single-quoted filters are jq programs, not shell
 set -uo pipefail
 
@@ -43,7 +43,7 @@ bad() { FAILS=$((FAILS + 1)); printf 'FAIL %s\n' "$1"; }
 
 # req <label> <jq filter that must be true>
 req() {
-  if printf '%s' "$JSON" | jq -e "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi
+  if printf '%s' "$JSON" | jq -e -L "$HERE" "include \"tick-steps\"; $2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi
 }
 # opt <label> <jq path> <jq predicate on the value>: passes when the key is absent or null
 opt() {
@@ -148,6 +148,10 @@ opt "automations.forbidden_agents is a list of strings" '.automations.forbidden_
 opt "automations.duplicate_pattern compiles as a regex" '.automations.duplicate_pattern' 'type == "string" and (. as $re | try ("" | test($re) | true) catch false)'
 opt "health minutes, seconds and hours are whole numbers" '.health' \
   'type == "object" and all(to_entries[] | select(.key | test("_(minutes|seconds|hours)$")); .value == null or (.value | type == "number" and . >= 0 and . == floor))'
+opt "tick.every_min is one of the installer's values"   '.tick.every_min' 'IN(1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30)'
+opt "tick.step_timeout_s is whole seconds, 1 or more"  '.tick.step_timeout_s' 'tick_timeout_ok'
+opt "tick.sync_status has repo and log"                 '.tick.sync_status' 'type == "object" and (.repo | type == "string" and length > 0) and (.log | type == "string" and length > 0)'
+opt "tick.steps: unique names, valid on_fail, timeout_s, needs, requires"  '.tick.steps' 'tick_steps_ok'
 opt "health.cloud is gce or none"                       '.health.cloud' 'IN("gce", "none")'
 opt "health.ignore_hosts is a list of host names"         '.health.ignore_hosts' 'type == "array" and all(.[]; type == "string" and test("^[A-Za-z0-9._-]+$"))'
 opt "health.host_aliases maps a host name to a list of host names (a list of name lists belongs in hosts.same_machine)" '.health.host_aliases' \

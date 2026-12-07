@@ -178,6 +178,55 @@ schedule:
   stall_rungs_min: [30, 60, 90]    # [script] scripts/stall.sh drive ladder: minutes with no progress for rung 1 (nudge), 2 (restart or re-place), 3 (independent verdict, then act)
   lane_loop_minutes: 30            # [script] default /loop interval of a standing lane; stale = no Claude turn for 2 x this (scripts/runtime-check.sh)
 
+tick:
+  every_min: 20                   # [script] scripts/tick-install.sh cron step in minutes: 1 2 3 4 5 6 10 12 15 20 30
+  step_timeout_s: 620              # [script] per-step timeout in seconds, whole seconds, 1 or more (scripts/tick-runner.sh)
+  # Opt-in: the newest row of an upstream sync log must be good, else the tick fails (scripts/sync-status.sh).
+  # Uncomment this and the sync-status step below together; left on, a copy of this file would fail every tick.
+  # sync_status:
+  #   repo: acme/acme-sync              # owner/name, read with gh api
+  #   log: sync/sync-log.jsonl          # one JSON row per line, newest last, each with status and at
+  #   ref: main
+  #   fix_pr_search: 'sync rules in:title'   # optional: open PRs shown in the line
+  # [script] in order, each run from the skill directory by scripts/tick-runner.sh (SKILL.md, Scheduled tick). on_fail: continue (default),
+  # fail (tick exits 1 after the rest ran), stop. needs: [step, ...] skips the step unless each ended rc=0 this tick. requires: [tool, ...] names what the step needs on the cron PATH (`cli` = the configured fleet CLI): tick-runner.sh --preflight, and so tick-install.sh, refuse when one is missing.
+  steps:
+    - { name: ledger-guard, cmd: 'scripts/ledger-guard.sh', on_fail: stop }
+    # exit 3 under 800 left in either bucket (SKILL.md hard rule 19): the steps that `needs: [rate]` are skipped, local checks go on
+    - name: rate
+      requires: [gh]
+      cmd: |
+        r="$(gh api rate_limit --jq '"\(.resources.core.remaining) \(.resources.graphql.remaining)"')" || exit 1
+        set -- $r
+        echo "core $1 graphql $2"
+        [ "$1" -ge 800 ] && [ "$2" -ge 800 ] || { echo "BACKOFF: under 800 left, the GitHub-calling steps are skipped this tick"; exit 3; }
+    - { name: df, cmd: 'df -h / | tail -n 1' }
+    - { name: discover, needs: [rate], cmd: 'scripts/discover.sh > "$CM_HOME/last-discover.json.new" && mv "$CM_HOME/last-discover.json.new" "$CM_HOME/last-discover.json"', on_fail: fail, requires: [gh, git, python3, cli] }
+    - { name: classify, needs: [discover], cmd: 'scripts/classify.sh < "$CM_HOME/last-discover.json" > "$CM_HOME/last-classify.json.new" && mv "$CM_HOME/last-classify.json.new" "$CM_HOME/last-classify.json"', on_fail: fail }
+    - { name: classify-table, needs: [discover], cmd: 'scripts/classify.sh --table < "$CM_HOME/last-discover.json"' }
+    - { name: census, needs: [discover], cmd: 'scripts/classify.sh --census < "$CM_HOME/last-discover.json"' }
+    - { name: abrupt, cmd: 'scripts/abrupt.sh', requires: [python3, cli] }
+    - { name: waiting, cmd: 'scripts/waiting.sh', requires: [python3, cli] }
+    - { name: runtime-check, cmd: 'scripts/runtime-check.sh', requires: [cli] }
+    - { name: lane-health, cmd: 'scripts/lane-health.sh --all --act', requires: [cli] }
+    - { name: followups-reconcile, needs: [discover], cmd: 'scripts/followups.sh reconcile < "$CM_HOME/last-discover.json"' }
+    - { name: followups-escalate, cmd: 'scripts/followups.sh escalate', requires: [gh] }
+    - { name: followups-report, cmd: 'scripts/followups.sh report' }
+    - { name: comment-fold, needs: [discover], cmd: 'scripts/comment-fold.sh' }
+    - { name: roster, cmd: 'scripts/roster.sh' }
+    - { name: programme, needs: [discover], cmd: 'scripts/classify.sh < "$CM_HOME/last-discover.json" > "$CM_HOME/last-classify.json.new" && mv "$CM_HOME/last-classify.json.new" "$CM_HOME/last-classify.json" && scripts/programme-rollup.sh --classify "$CM_HOME/last-classify.json" --discover "$CM_HOME/last-discover.json" > "$CM_TICK_OUT/programmes.md"' }
+    - { name: asks, cmd: 'scripts/asks.sh', requires: [python3, cli] }
+    - { name: pane-stalls, cmd: 'scripts/pane-stalls.sh', requires: [python3, cli] }
+    - { name: unlinked-prs, needs: [rate], cmd: 'scripts/unlinked-prs.sh', requires: [gh] }
+    - { name: automations, cmd: 'scripts/automations-audit.sh', requires: [cli] }
+    - { name: journal-rotate, cmd: 'scripts/lane-journal.sh rotate' }
+    - { name: lessons-due, cmd: 'scripts/lessons-recon.sh --due' }
+    - { name: backup-stale, cmd: 'scripts/backup-stale.sh' }
+    # opt-in: needs tick.sync_status above
+    # - { name: sync-status, cmd: 'if grep -q "^rate rc=0 " "$CM_TICK_OUT/rc"; then scripts/sync-status.sh; else scripts/sync-status.sh --cached; fi', on_fail: fail, requires: [gh] }
+    # cm:state is written by the agent only (scripts/fleet-state.sh write, SKILL.md § The tick step 4); cron never renews it, so a dead agent leaves the line stale
+    - { name: tick-emit, needs: [discover, classify], cmd: 'scripts/classify.sh < "$CM_HOME/last-discover.json" | scripts/tick-emit.sh' }
+
 deploy:
   # How a window ships. The deploy worker follows ship_verb; the order is
   # fixed: merge, staging deploy, staging validate, only then production.
