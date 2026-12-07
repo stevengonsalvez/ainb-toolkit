@@ -97,6 +97,30 @@ cm_cfg_json() {
   printf '%s' "${v:-${2:-null}}"
 }
 
+# cm_resolve_self_host <name>: the host-list name of the box a configured self_host names. The box running a script is
+# always `local` in the CLI's host list and in cm_fleet_worktrees; a fleet name (claude-hetzner) means `local` when this
+# machine answers as that name: `hostname -s`, hosts.per_host.<name>.hostname or a health.host_aliases name. Any other
+# name (a remote host, or an unset one) is printed unchanged.
+cm_resolve_self_host() {
+  local h="${1:-}" hn
+  if [ -z "$h" ] || [ "$h" = local ]; then printf '%s' "$h"; return 0; fi
+  hn="$(hostname -s 2>/dev/null || hostname 2>/dev/null)"; hn="$(printf '%s' "${hn%%.*}" | tr '[:upper:]' '[:lower:]')"
+  if [ -n "$hn" ] && printf '%s' "$CM_CFG_JSON" | jq -e --arg h "$h" --arg n "$hn" '
+       ([$h, (.hosts.per_host[$h].hostname // empty | tostring)] + ((.health.host_aliases[$h] // []) | if type == "array" then . else [] end))
+       | map(tostring | ascii_downcase | split(".")[0]) | index($n) != null' >/dev/null 2>&1; then
+    printf 'local'
+  else
+    printf '%s' "$h"
+  fi
+}
+
+# cm_plugly_repo [default]: project repo name (CM_PLUGLY_REPO, else worktrees.plugly_repo).
+cm_plugly_repo() {
+  local v="${CM_PLUGLY_REPO:-}"
+  [ -n "$v" ] || v="$(cm_cfg .worktrees.plugly_repo)"
+  printf '%s' "${v:-${1:-}}"
+}
+
 # state_dir (config) moves CM_HOME unless CM_HOME came from the environment.
 if [ -z "$_cm_home_env" ]; then
   _cm_sd="$(cm_cfg .state_dir)"
@@ -133,13 +157,13 @@ CM_SELF_WORKTREE="${CM_SELF_WORKTREE:-$(cm_cfg .worktrees.self_name concertmaste
 # other matches the file name. Env wins over config; an explicit empty list ignores nothing; an
 # absent key takes the default.
 # Default: tool scratch (.beads/*.jsonl, which also covers .auto-import-issues.jsonl; .agents/scratch/,
-# .orca/, .wrangler/, *.log) and the bd runtime files a running bd writes: .beads/dolt.gate.lock,
+# .plugly/, .wrangler/, *.log) and the bd runtime files a running bd writes: .beads/dolt.gate.lock,
 # .beads/embeddeddolt.gate.lock, the .beads/embeddeddolt/ store, .beads/backup.lock, .beads/backup/ and
 # the root-level .beads.gate.lock. All are root-anchored: a src/.beads/... lookalike stays real dirt.
 # The runtime set matches teardown.sh BD_RUNTIME_PATH_RE and its remote allow-list (keep them in step).
 # The *.jsonl entry is census-only: teardown.sh still treats an untracked bd export as precious and
 # refuses without --salvage.
-CM_IGNORE_UNTRACKED_DEFAULT='/.beads/*.jsonl /.beads/dolt.gate.lock /.beads/embeddeddolt/ /.beads/embeddeddolt.gate.lock /.beads/backup.lock /.beads/backup/ /.beads.gate.lock /.agents/scratch/ /.orca/ /.wrangler/ *.log'
+CM_IGNORE_UNTRACKED_DEFAULT='/.beads/*.jsonl /.beads/dolt.gate.lock /.beads/embeddeddolt/ /.beads/embeddeddolt.gate.lock /.beads/backup.lock /.beads/backup/ /.beads.gate.lock /.agents/scratch/ /.plugly/ /.wrangler/ *.log'
 if [ -z "${CM_IGNORE_UNTRACKED+x}" ]; then
   _cm_ign="$(cm_cfg_json .census.ignore_untracked)"
   if [ -z "$_cm_ign" ] || [ "$_cm_ign" = null ]; then
@@ -149,51 +173,36 @@ if [ -z "${CM_IGNORE_UNTRACKED+x}" ]; then
   fi
 fi
 
-# Which CLI drives the fleet: config key `cli`, `orca` (default) or `plugly`. CM_CLI_KIND in the
+# Which CLI drives the fleet: config key `cli` (`plugly`, the default). CM_CLI_KIND in the
 # environment beats the file, so a test or a one-off run can switch it. Any other value fails closed
 # in cm_cli and cm_cli_host (a message on stderr, status 2, nothing printed).
-CM_CLI_KIND="${CM_CLI_KIND:-$(cm_cfg .cli orca)}"
+CM_CLI_KIND="${CM_CLI_KIND:-$(cm_cfg .cli plugly)}"
 
-# cm_cli: print the command that runs the configured CLI.
-#   orca:   $ORCA_CLI_COMMAND, else orca-ide on Linux outside an Orca terminal (bare `orca` there is
-#           the GNOME screen reader), else orca. This is the resolution the orca-cli skill describes.
-#   plugly: $PLUGLY_CLI_COMMAND, else plugly.
-# Callers run it once: ORCA="$(cm_cli)" || exit 2.
+# cm_cli: print the command that runs the configured CLI ($PLUGLY_CLI_COMMAND, else plugly).
+# Callers run it once: PLUGLY="$(cm_cli)" || exit 2.
 cm_cli() {
   case "$CM_CLI_KIND" in
-    orca)
-      if [ -n "${ORCA_CLI_COMMAND:-}" ]; then
-        printf '%s\n' "$ORCA_CLI_COMMAND"
-      elif [ "$(uname -s)" = "Linux" ] && [ "${TERM_PROGRAM:-}" != "Orca" ] && command -v orca-ide >/dev/null 2>&1; then
-        printf '%s\n' orca-ide
-      else
-        printf '%s\n' orca
-      fi ;;
     plugly)
       if [ -n "${PLUGLY_CLI_COMMAND:-}" ]; then printf '%s\n' "$PLUGLY_CLI_COMMAND"; else printf '%s\n' plugly; fi ;;
     *)
-      cm_warn "unknown cli '$CM_CLI_KIND' (config key cli, or CM_CLI_KIND): use orca or plugly"
+      cm_warn "unknown cli '$CM_CLI_KIND' (config key cli, or CM_CLI_KIND): use plugly"
       return 2 ;;
   esac
 }
-# Older briefs and lanes still say cm_orca: keep the name working for one release.
-cm_orca() { cm_cli "$@"; }
 
 # cm_cli_host <host>: the host selector words for a CLI call, on one line (nothing for the local
 # host). <host> is "local" for this machine, else the environment name.
-#   orca:   local -> nothing;   other -> --environment <name>
 #   plugly: local -> nothing;   other -> --environment <name>
 # plugly's `host list` advertises `--host local` for this machine, but plugly 1.0.0 rejects --host on every
 # command the scripts use ("Unknown flag --host for command: worktree list"; the bare call addresses the local
-# runtime). Should a later plugly accept it, change the plugly arm here and cli-argv.sh/cli-parity.sh follow.
+# runtime). Should a later plugly accept it, change the plugly arm here and cli-argv.sh/cli-schema.sh follow.
 # Do not quote the result into one argument; use cm_cli_host_into to get an array.
 cm_cli_host() {
   local h="${1-}"
   [ -n "$h" ] || { cm_warn "cm_cli_host: an empty host (use local for this machine)"; return 2; }
   case "$CM_CLI_KIND" in
-    orca)   [ "$h" = local ] || printf -- '--environment %s\n' "$h" ;;
-    plugly) [ "$h" = local ] || printf -- '--environment %s\n' "$h" ;;   # same as orca: see above
-    *)      cm_warn "unknown cli '$CM_CLI_KIND' (config key cli, or CM_CLI_KIND): use orca or plugly"; return 2 ;;
+    plugly) [ "$h" = local ] || printf -- '--environment %s\n' "$h" ;;
+    *)      cm_warn "unknown cli '$CM_CLI_KIND' (config key cli, or CM_CLI_KIND): use plugly"; return 2 ;;
   esac
 }
 
@@ -208,16 +217,86 @@ cm_cli_host_into() {
   if [ "$_cm_h" = local ]; then eval "$1=()"; else eval "$1=(--environment \"\$_cm_h\")"; fi
 }
 
+# cm_wt_dedupe: filter a `worktree list` or `worktree ps` JSON reply on stdin to stdout, keeping ONE row per worktree.
+# Why: the fleet CLI can return duplicate rows for one worktree, one of them with `comment` null. A reader that
+# takes `[0]` or `first` of a per-worktree match then reads a live worker as MISSING / unowned, so a reader of those
+# replies runs this filter on the reply before it looks at a row. The rule, in one place:
+#   - rows are the same worktree when they share `path` (else `worktreeId`; a row with neither is never merged);
+#   - among duplicates the first row with a non-empty `comment` (not null, not "") wins, the first row when none has one;
+#   - the survivor keeps the place of the first duplicate (order is stable), and keeps its other fields, but the fields that
+#     say what is RUNNING are merged over every duplicate of that worktree (without it the survivor would drop the
+#     other copy's live agent): `agents` concatenated without repeats, `liveTerminalCount` the largest, `childWorktreeIds`
+#     the union. A field no duplicate has is not added. `cm_wt_dedupe --no-merge` keeps the pick-one behaviour, for a caller that reads
+#     what is running from the raw rows itself;
+#   - `result.totalCount`, when it counts rows (is at least the raw row count), drops by the rows removed, so the
+#     "totalCount > rows" truncation test does not fire on a list that was whole (a count already below the
+#     raw row count counted worktrees and is left alone).
+# A valid JSON reply that has no `result.worktrees` array (an `ok:false` error object, say) passes through unchanged, so the
+# caller's own checks say why it is unusable. A reply the filter cannot process (not JSON, empty, or the jq program fails)
+# FAILS CLOSED: exit 1 and NOTHING on stdout, never the raw input, so a caller cannot read an
+# unfiltered duplicate-row list as if it were clean. Every caller treats the failure as an unreadable reply.
+# shellcheck disable=SC2016  # the jq program is single-quoted on purpose
+CM_WT_DEDUPE_JQ='
+  def wtkey($i): if type == "object" and (.path | type) == "string" and .path != "" then "p:" + .path
+                 elif type == "object" and (.worktreeId | type) == "string" and .worktreeId != "" then "i:" + .worktreeId
+                 else "n:" + ($i | tostring) end;
+  def nocomment: ((try .comment catch null) // "") == "";
+  def uniqs: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
+  def arr($f): if (.[$f] | type) == "array" then .[$f] else [] end;
+  def has_f($rows; $f): any($rows[]; type == "object" and has($f));
+  def busy: . == "working" or . == "permission" or . == "waiting";
+  # two snapshots of the same pane (same paneKey and parentPaneKey) are one agent: the newer updatedAt wins
+  def agentkey: if type == "object" and (.paneKey | type) == "string" then "k:" + .paneKey + "|" + ((.parentPaneKey // "") | tostring) else "o:" + tojson end;
+  def uniqagents: (reduce .[] as $x ({keys: [], items: []};
+      ($x | agentkey) as $k | (.keys | index($k)) as $i
+      | if $i == null then .keys += [$k] | .items += [$x]
+        elif ($x | type) == "object" and ((.items[$i].updatedAt // "") < ($x.updatedAt // "")) then .items[$i] = $x
+        else . end)) | .items;
+  def mergeruns($rows):
+    if type != "object" then . else
+      (if has_f($rows; "agents") then .agents = ([$rows[] | select(type == "object") | arr("agents")[]] | uniqagents) else . end)
+      | (if has_f($rows; "childWorktreeIds") then .childWorktreeIds = ([$rows[] | select(type == "object") | arr("childWorktreeIds")[]] | uniqs) else . end)
+      | ([$rows[] | select(type == "object") | .liveTerminalCount | numbers]) as $c
+      | (if ($c | length) > 0 then .liveTerminalCount = ($c | max) else . end)
+      # a busy copy makes the merged row busy, so the status agrees with the merged agents
+      | ([$rows[] | select(type == "object") | .status | select(busy)] | first) as $b
+      | (if $b != null then .status = $b else . end)
+    end;
+  if (.result | type) == "object" and (.result.worktrees | type) == "array" then
+    .result.worktrees as $w | ($w | length) as $n
+    | (reduce range(0; $n) as $i ({order: [], by: {}, all: {}};
+        $w[$i] as $r
+        | ($r | wtkey($i)) as $k
+        | if .by[$k] == null then .order += [$k] | .by[$k] = $r
+          else .all[$k] = ((.all[$k] // [.by[$k]]) + [$r])
+            | if (.by[$k] | nocomment) and ($r | nocomment | not) then .by[$k] = $r else . end end)) as $g
+    | ($g.order | map(. as $k | $g.by[$k] as $s | if $merge and ($g.all[$k] != null) then ($s | mergeruns($g.all[$k])) else $s end)) as $rows
+    | .result.worktrees = $rows
+    | if (.result.totalCount | type) == "number" and .result.totalCount >= $n
+      then .result.totalCount -= ($n - ($rows | length)) else . end
+  else . end'
+cm_wt_dedupe() {
+  local in out merge=true
+  [ "${1:-}" != --no-merge ] || merge=false
+  in="$(cat)"
+  if out="$(printf '%s' "$in" | jq -c --argjson merge "$merge" "$CM_WT_DEDUPE_JQ" 2>/dev/null)" && [ -n "$out" ]; then
+    printf '%s\n' "$out"
+  else
+    cm_warn "cm_wt_dedupe: the reply could not be filtered (not JSON, empty, or the filter failed): not passing it on"
+    return 1
+  fi
+}
+
 # cm_ssh_target <host>: what to give `ssh` to reach a non-local host. ONE rule for every script that opens an ssh session
-# to a fleet host (cutover-host.sh, live-agent.sh, discover.sh). In order:
+# to a fleet host (live-agent.sh, discover.sh). In order:
 #   1. $CM_SSH_TARGET (one host's alias, given per run);
 #   2. the ledger's hosts.<host>.sshTarget, an explicit ssh alias or address for a host whose ssh name differs from both its
-#      Orca name and its hostname;
+#      Plugly name and its hostname;
 #   3. the ledger's hosts.<host>.hostname, but ONLY when it is an address (holds a dot or a colon: an FQDN, an IPv4 or
 #      IPv6 address). A dotless word is what `hostname -s` prints: the host's identity (the thing teardown.sh and
 #      live-agent.sh compare the remote `hostname -s` with), not something DNS or ssh_config has to know, and on a real
 #      fleet it did not resolve ("Could not resolve hostname <word>");
-#   4. the host name itself, as an ssh alias (an Orca environment name that ssh_config knows).
+#   4. the host name itself, as an ssh alias (a Plugly environment name that ssh_config knows).
 # The caller refuses a result that starts with a dash or holds whitespace (never an ssh option or a word list).
 cm_ssh_target() {
   local h="${1-}" t="" L
@@ -233,8 +312,7 @@ cm_ssh_target() {
 
 # cm_resume_lock_held: resume.sh (or lane-health.sh --act, which takes the same lock while it resumes or sleeps a session)
 # holds $CM_HOME/resume.lock right now (a live process that looks like a resume or lane-health run, or a lock
-# younger than a minute that has no pid yet). Used by cutover-host.sh and cutover-hold.sh: neither may start while a resume.sh
-# run could still create an agent.
+# younger than a minute that has no pid yet).
 cm_resume_lock_held() {
   local rl="$CM_HOME/resume.lock" rp
   [ -d "$rl" ] || return 1
@@ -398,12 +476,12 @@ CM_MENU_RE='enter to select|enter to confirm|esc to cancel|arrow keys|tab/arrow'
 CM_CLAUDE_RE='claude code|\? for shortcuts|esc to interrupt|shift\+tab|bypass permissions|accept edits|auto-accept'
 
 # The nudge that tells a restarted lane to re-arm the /loop its old terminal took with it. ONE definition:
-# boot-sweep.sh (host restart, and its tick mode for an Orca runtime restart) and cutover-host.sh (a lane moved
-# to a new terminal) send these words; CM_BOOT_NUDGE and CM_TICK_NUDGE still override them in boot-sweep.sh.
-# shellcheck disable=SC2034  # read by boot-sweep.sh and cutover-host.sh
+# boot-sweep.sh (host restart, and its tick mode for a Plugly runtime restart) sends these words;
+# CM_BOOT_NUDGE and CM_TICK_NUDGE still override them in boot-sweep.sh.
+# shellcheck disable=SC2034  # read by boot-sweep.sh
 CM_NUDGE_BOOT='The VM restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under ~/.concertmaster/briefs lists it if you lost it), and carry on.'
 # shellcheck disable=SC2034
-CM_NUDGE_TICK='Orca restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under ~/.concertmaster/briefs lists it if you lost it), and carry on.'
+CM_NUDGE_TICK='Plugly restarted. Any /loop or ScheduleWakeup timer you had died with it. Check git status and your worktree comment, re-arm your standing /loop now with the same prompt as before (your brief under ~/.concertmaster/briefs lists it if you lost it), and carry on.'
 
 # ---- ledger project guard ---------------------------------------------------------------------
 # Two projects can share a host, each with its own state dir (~/.concertmaster, ~/.concertmaster-<other>).
@@ -440,7 +518,7 @@ cm_ledger_guard() {
   if [ ! -s "$L" ] && [ "$create" = 0 ]; then return 0; fi
   def="$(cm_project_state_dir)"
   if [ -s "$L" ]; then
-    have="$(jq -r 'if type == "object" then (.project // "" | tostring) else "" end' "$L" 2>/dev/null || true)"
+    have="$(jq -r 'if type == "object" then (if .project == null then "" else (.project | tostring) end) else "" end' "$L" 2>/dev/null || true)"
     if [ -n "$have" ]; then
       if [ "$(cm_lower "$have")" = "$(cm_lower "$id")" ]; then return 0; fi
       cm_warn "REFUSED: ledger $L belongs to project '$have'; this session runs project '$id'. Nothing was read or written. CM_HOME=${CM_HOME:-unset} CM_LEDGER=${CM_LEDGER:-unset} probably leaked in from the other project: unset them (this project's state dir is $def)."
@@ -576,7 +654,7 @@ cm_ledger_write() {
 
 # _cm_ledger_write_locked <init 0|1> <filter> [jq args...]: the body of cm_ledger_write, lock held.
 _cm_ledger_write_locked() {
-  local init="$1" filter="$2" L ring keep tmp err reason mode old_size=0 new_size ts bak seq last
+  local init="$1" filter="$2" L ring keep tmp err reason mode old_size=0 new_size ts bak seq last dkeys
   shift 2
   L="$(cm_ledger_path)"
   ring="$(cm_ledger_bak_dir)"
@@ -592,6 +670,15 @@ _cm_ledger_write_locked() {
       cm_warn "ledger write refused: --init but $L already exists and is not empty: ledger untouched"; return 1
     fi
     old_size="$(wc -c < "$L" | tr -d ' ')"
+    # A key written twice in the EXISTING ledger: jq keeps only the last of two equal keys, so any rewrite through the filter would store that last value ("state":"parked","state":"running" becomes
+    # running) and the gate that held the readers on it (cm_workers_gate) would then pass on a ledger that says something the writer never meant. Refuse and leave the file as it is: the repair is one
+    # edit by hand (scripts/jdupkeys names each path). A scan that cannot run is refused too. references/input-contract.md, "Whole-ledger hold".
+    if ! dkeys="$(cm_input_dupkeys "$L" 2>/dev/null)"; then
+      cm_warn "ledger write refused: the repeated-key scan could not read $L (not one JSON document, or no python3): ledger untouched"; return 1
+    fi
+    if [ -n "$dkeys" ]; then
+      cm_warn "ledger write refused: $L writes an object key twice (first at $(printf '%s\n' "$dkeys" | head -n 3 | tr '\n' ' ')): a rewrite would keep only the last value and store it as the data. Fix the file by hand, scripts/jdupkeys <ledger> names each path: ledger untouched"; return 1
+    fi
   elif [ -n "$(_cm_ledger_bak_files)" ] && [ "${CM_LEDGER_INIT_FORCE:-}" != 1 ]; then
     # A lost ledger with backups is a restore, not a first boot: --init would start a new history
     # and 20 writes later prune every good copy.
@@ -675,13 +762,154 @@ _cm_ledger_write_locked() {
   return 0
 }
 
+# ---- worker states ----------------------------------------------------------------------------
+# ONE enum for workers.<id>.state (references/ledger.md, the `workers.<id>.state` rows). A new
+# state is added HERE and in that table: the dead-record predicate below and the typed input
+# boundary (cm_input_cfg) are built from these lists.
+# shellcheck disable=SC2034  # read by the scripts that source this file
+CM_STATES_LIVE="queued spawning running idle stuck blocked-on-owner parked asleep done retired teardown"
+# shellcheck disable=SC2034
+CM_STATES_DEAD="gone repurposed"
+# shellcheck disable=SC2034
+CM_STATES_ALL="$CM_STATES_LIVE $CM_STATES_DEAD"
+# Live rows with no agent session to resume (the same list resume.sh and roster.sh leave out).
+# shellcheck disable=SC2034
+CM_STATES_NORESUME="queued spawning parked done retired teardown asleep"
+# Legacy spellings found in old ledgers, <legacy>=<state>. Read as the mapped state by cm_state_dead.
+# shellcheck disable=SC2034
+CM_STATES_LEGACY="torn-down=gone"
+# The states of the OTHER ledger sections a reader checks for a near miss (stall.sh, digest.sh), one list each, here and nowhere else. They are
+# the documented enums (references/ledger.md); the ask list MUST equal iv_ask_states in input-view.jq (test/input-gate.sh checks it), because a
+# list narrower than the documented one marks a documented state unreadable and stops a whole judgment (the closed and in-progress asks).
+# shellcheck disable=SC2034
+CM_ASK_STATES="open answered in-progress decided closed"
+# shellcheck disable=SC2034
+CM_FOLLOWUP_STATES="open done"
+# shellcheck disable=SC2034
+CM_QUEUE_STATES="queued granted done dropped"
+# shellcheck disable=SC2034
+CM_WINDOW_STATES="pending rails-check staging validating prod done skipped stopped"
+
+# _cm_jq_words <words> <separator>: the words as jq string literals joined by the separator ("gone", "repurposed").
+_cm_jq_words() {
+  local w out="" sep=""
+  for w in $1; do out="$out$sep\"$w\""; sep="$2"; done
+  printf '%s' "$out"
+}
+
+# _cm_jq_legacy_map: CM_STATES_LEGACY as a jq object literal, {"torn-down": "gone"}.
+_cm_jq_legacy_map() {
+  local p out="" sep=""
+  for p in $CM_STATES_LEGACY; do out="$out$sep\"${p%%=*}\": \"${p#*=}\""; sep=", "; done
+  printf '{%s}' "$out"
+}
+
 # ---- dead ledger records ----------------------------------------------------------------------
 # A finished record (state gone or repurposed, or the old spelling torn-down) is dead: it holds no
 # terminal handle and is ignored when a worktree path is matched. CM_JQ_STATE_DEFS puts the jq
-# definition `cm_state_dead` in front of a jq program:
+# definitions in front of a jq program:
 #   jq "$CM_JQ_STATE_DEFS"' .workers[] | select((.state // "running") | cm_state_dead | not)'
+#   cm_state_norm   a legacy spelling becomes its state, anything else is unchanged
+#   cm_state_dead   true for gone, repurposed and a legacy spelling of one (torn-down)
+#   cm_state_asleep     true for a lead put to sleep: kept, never resumed, nudged or respawned
+#   cm_state_resumable  true when the row may have an agent session to resume (roster.sh): not dead, not a no-resume state, not unknown
+#   cm_states_known     every state of the enum above and every legacy spelling, as a list (a near miss of one by case or spacing is not one)
+#   cm_ask_states / cm_followup_states / cm_queue_states / cm_window_states  the documented states of asks, followUps, queue.items and deployWindows (lists, from CM_ASK_STATES etc.)
+#   cm_state_eff        the state, or "running" when it is null or absent (the legacy default). false, 0 and "" stay as they are:
+#                       `.state // "running"` would turn false into running, and an asleep lane with a damaged state could be revived
+#   cm_state_unknown    true for a PRESENT state that is not an exact known state string (a near miss "Asleep" or "asleep ", false, 7, an
+#                       object); null or absent is the legacy running, not unknown. An unknown state is never resumable, never nudged,
+#                       never run: a reader that acts on a lane skips it and says so. States are matched EXACTLY, on purpose
+#                       (kinds are trimmed and lowercased, states are not): a near miss must be fixed in the ledger, not guessed
+#   cm_standing_bad     true when standing is present and not a boolean ("true", 1, an object): unreadable, never read as false
+#   cm_standing_any     true for standing true AND for an unreadable standing: where standing PROTECTS (exempts a lane from cleanup,
+#                       counts it as a lead) it reads as standing; where it permits an action (nudge, sleep) use cm_standing_bad to refuse
+#   cm_nonblank         true for a string with a non-space character ("", "  ", false, 7, null are not)
+#   cm_host_may_be($h)  true when a row's host could be $h: not a non-blank string (unreadable), or equal to $h ignoring case and
+#                       edge spaces. A row of unreadable host is read as possibly on this host (it protects), never dropped
+#   cm_fu_esc           a follow-up row is escalated: issue is a number or non-blank text, or issueUrl is non-blank text. Blank text,
+#                       true, an object, a list are not an escalation (jq `//` and `!= ""` read some of them as one)
 # shellcheck disable=SC2034  # read by lane-handles.sh
-CM_JQ_STATE_DEFS='def cm_state_dead: type == "string" and IN("gone", "repurposed", "torn-down"); '
+CM_JQ_STATE_DEFS="def cm_state_norm: if type == \"string\" then ($(_cm_jq_legacy_map)[.] // .) else . end; def cm_state_dead: cm_state_norm as \$s | (\$s | type) == \"string\" and (\$s | IN($(_cm_jq_words "$CM_STATES_DEAD" ", "))); "
+CM_JQ_STATE_DEFS="$CM_JQ_STATE_DEFS"'def cm_state_asleep: cm_state_norm == "asleep"; '
+CM_JQ_STATE_DEFS="$CM_JQ_STATE_DEFS""def cm_ask_states: [$(_cm_jq_words "$CM_ASK_STATES" ", ")]; def cm_followup_states: [$(_cm_jq_words "$CM_FOLLOWUP_STATES" ", ")]; def cm_queue_states: [$(_cm_jq_words "$CM_QUEUE_STATES" ", ")]; def cm_window_states: [$(_cm_jq_words "$CM_WINDOW_STATES" ", ")]; "
+CM_JQ_STATE_DEFS="$CM_JQ_STATE_DEFS""def cm_states_known: [$(_cm_jq_words "$CM_STATES_ALL $(for _p in $CM_STATES_LEGACY; do printf '%s ' "${_p%%=*}"; done)" ", ")]; "
+CM_JQ_STATE_DEFS="$CM_JQ_STATE_DEFS"'def cm_state_eff: if . == null then "running" else . end; def cm_state_unknown: cm_state_eff | cm_state_norm | . as $u | (($u | type) != "string") or ((cm_states_known | index([$u])) == null); '
+CM_JQ_STATE_DEFS="$CM_JQ_STATE_DEFS""def cm_state_resumable: if cm_state_unknown then false else (cm_state_eff | cm_state_norm | . as \$s | (\$s | type) == \"string\" and ((\$s | IN($(_cm_jq_words "$CM_STATES_DEAD" ", "))) or (\$s | IN($(_cm_jq_words "$CM_STATES_NORESUME" ", ")))) | not) end; "
+CM_JQ_STATE_DEFS="$CM_JQ_STATE_DEFS"'def cm_standing_bad: . != null and type != "boolean"; def cm_standing_any: . == true or cm_standing_bad; def cm_nonblank: type == "string" and test("\\S"); def cm_host_may_be($h): (.host | type) != "string" or ((.host | cm_nonblank) | not) or ((.host | sub("^\\s+"; "") | sub("\\s+$"; "") | ascii_downcase) == ($h | ascii_downcase)); def cm_fu_esc: ((.issue | type) == "number") or ((.issue | cm_nonblank)) or ((.issueUrl | cm_nonblank)); '
+
+# CM_JQ_NAME_DEFS: the closed TYPE TABLE of a worker row and the one predicate for a name, as jq definitions (references/input-contract.md, rule 12). Put it in front
+# of a jq program, after CM_JQ_STATE_DEFS when the program needs both:
+#   cm_row_types / cm_live_types / cm_health_types  every field a script reads from a worker row, from its `live` object and from its `health` object, with the ONE JSON
+#                     type it may have: string, boolean, object, array, count (a whole number, 0 or more), time (text or a number), text (any string, blank or multi-line
+#                     allowed). Absent or null is allowed (rows omit most of them). Any other type is UNKNOWN: `jq -r` prints an array as its text, a joining reader
+#                     joins it, the string "true" is not true.
+#   cm_row_typed_ok   true for a worker row (and its live and health objects) every present field of which has the type the table says
+#   cm_name_ok        true for a string with no control character (NUL, TAB, VT, ESC, NEL ...) and no line or paragraph separator (U+2028, U+2029). Such a character is what a
+#                     shell variable, a command substitution (it drops NUL and a trailing newline), a line-per-row list or `read` loses, trims or splits on, so two names
+#                     that differ only by one would be read as the same row or host. It is the same test as `iv_oneline` in scripts/input-view.jq.
+#   cm_strip          the string with every such character removed (what a reader that drops them would see)
+#   cm_val_ok         true for a value that is not a string, or is a plain one
+#   cm_row_names_ok   true for a worker row none of whose string fields (the table, live and health included) holds one
+#   cm_row_fields_ok  cm_row_names_ok and cm_row_typed_ok: the one gate a program passes before it acts on a row
+#   cm_wild           true for a worker row with a host, path, worktree, worktreePath or worktreeId that is present and not text: it could be the row at ANY host and path
+#   cm_wild_rows      the keys of the non-dead rows that are wild: a program that acts on a process or a path it cannot match to a row holds while there is one
+# shellcheck disable=SC2016  # a jq program
+CM_JQ_NAME_DEFS='def cm_row_types: {host: "string", path: "string", worktree: "string", worktreePath: "string", worktreeId: "string", lane: "string", terminal: "string", parent: "string", state: "string", sessionId: "string", agent: "string", model: "string", effort: "string", beadsEpic: "string", kind: "string", asleepAt: "string", asleepFrom: "string", lastStopCause: "string", lastStopAt: "string", terminalRefreshedAt: "string", terminalChurnAt: "string", standing: "boolean", adopted: "boolean", shouldRun: "boolean", resumeAttempts: "count", nudges: "count", loopIntervalMin: "count", health: "object", stopHistory: "array", lastNudgeAt: "string", updatedAt: "string", displayName: "string", lastComment: "text", blockedQuestion: "text", task: "text", current: "text"}; def cm_live_types: {sessionId: "string", agent: "string", runtime: "string", model: "string", effort: "string", handle: "string", host: "string", sessionSource: "string", pid: "count", bypass: "boolean", lastTranscriptAt: "time", checkedAt: "time"}; def cm_health_types: {word: "string", paneState: "string", stopFromHealthy: "boolean", healthySince: "time", lastResumeAt: "time", paneSince: "time", checkedAt: "time", meaning: "text"}; def cm_type_is($t): if $t == "count" then (type == "number" and . >= 0 and . == floor) elif $t == "time" then (type == "string" or type == "number") elif $t == "text" then type == "string" else type == $t end; def cm_typed_in($t): . as $o | ($t | to_entries | all(. as $e | ($o[$e.key] == null) or ($o[$e.key] | cm_type_is($e.value)))); def cm_row_typed_ok: . as $r | ($r | type) == "object" and cm_typed_in(cm_row_types) and ($r.live == null or (($r.live | type) == "object" and ($r.live | cm_typed_in(cm_live_types)))) and ($r.health == null or (($r.health | type) == "object" and ($r.health | cm_typed_in(cm_health_types)))); def cm_name_ok: type == "string" and (test("\\p{Cc}|\\p{Zl}|\\p{Zp}") | not);'
+CM_JQ_NAME_DEFS="$CM_JQ_NAME_DEFS"' def cm_strip: gsub("\\p{Cc}|\\p{Zl}|\\p{Zp}"; ""); def cm_val_ok: (type != "string") or cm_name_ok;'
+CM_JQ_NAME_DEFS="$CM_JQ_NAME_DEFS"' def cm_row_names_ok: type == "object" and (. as $r | ([ cm_row_types | to_entries[] | select(.value == "string") | $r[.key] ] + [ ($r.live | objects) as $l | cm_live_types | to_entries[] | select(.value == "string") | $l[.key] ] + [ ($r.health | objects) as $hh | cm_health_types | to_entries[] | select(.value == "string") | $hh[.key] ]) | all(cm_val_ok)); def cm_row_fields_ok: cm_row_names_ok and cm_row_typed_ok;'
+CM_JQ_NAME_DEFS="$CM_JQ_NAME_DEFS"' def cm_wild: type == "object" and ([.host, .path, .worktree, .worktreePath, .worktreeId] | any(. != null and type != "string")); def cm_wild_rows: [ (.workers // {}) | if type == "object" then to_entries[] else empty end | select(.value | type == "object") | select((.value.state // "running") | cm_state_dead | not) | select(.value | cm_wild) | .key ];'
+
+# CM_JQ_CLASS_PHRASE: `class_phrase`, true for a drive.delegated_classes fragment that may stand for one class phrase:
+# it compiles, matches no empty text, and has no wildcard (an unescaped dot, \w \W \S \D \N \X \O \H \R), no negated
+# class, no repeat (+, *, {n,m}) outside a bracket class, and no two bracket classes in a row (optional or not, across
+# a group paren: [a-z ]?[a-z ]? or ([a-z])([a-z])). A class chain or a repeat could absorb free words ("store [a-z ]+"
+# would take "ship the store foo bar build to production"); one listed character between literal text
+# (go[ .-]?live, over[ -]?the[ -]?air) stays allowed. config-check.sh
+# refuses such a fragment, ask-deny.sh drops it at runtime.
+# shellcheck disable=SC2034,SC2016  # a jq program, read by config-check.sh and ask-deny.sh
+CM_JQ_CLASS_PHRASE='def class_phrase: type == "string" and length > 0
+  and (. as $re | try ("" | test($re) | not) catch false)
+  and (gsub("\\\\\\\\"; "") as $s
+       | ($s | test("\\\\[wWSDNXOHR]") | not)
+       and ($s | gsub("\\\\."; "e") | (test("\\[\\^") | not)
+            and (gsub("\\[[^\\]]*\\]"; "\u0001") | (test("[.+*{]") | not) and (test("\u0001[?()]*\u0001") | not)))); '
+
+# cm_workers_gate [ledger file] [scope]: may a reader that ACTS on a lane trust the ledger's worker rows at all? A document that is not
+# what the reader expects must be held, never read as "no rows". Returns 0 and prints nothing when
+#   - there is no ledger file at all (nothing to hold on), or
+#   - the file is exactly ONE JSON object whose `workers` is absent, null or an object (false, [], "x", 7, true are NOT an object: jq `// {}` reads false as
+#     absent and `to_entries` on a list or text fails or yields rows of the wrong shape), and no object key is written twice anywhere under `workers`
+#     (jq keeps only the LAST of two equal keys, so `"standing":false,...,"standing":true` reads as true: references/input-contract.md says a repeat makes the row unreadable).
+# The optional scope `asks` widens the repeated-key test to `asks` as well, for a reader that acts on an ask row (ask-timeout, stall): the same last-key-wins read turns
+# `"kind":"merge","kind":"design"` into a design ask and `"state":"open","state":"answered"` into an answered one.
+# A file that is zero bytes is NOT "no ledger": it is a ledger that cannot be read, so it is held (rc 3), the same as null or a truncated file. Only a path that does not exist is "no ledger".
+# Returns 3 and prints ONE line saying why otherwise (an unparseable or truncated or empty file, a file with more than one JSON document, a document that is not an object, a workers that is not a map,
+# a repeated key under workers, a scan that could not run). Known limit: a repeated key anywhere under `workers` (or `asks`) holds the reader for EVERY row, not only the damaged one
+# (references/input-contract.md, "Whole-ledger hold").
+cm_workers_gate() {
+  local L="${1:-}" scope="${2:-}" dups out n
+  [ -n "$L" ] || L="$(cm_ledger_path)"
+  [ -e "$L" ] || return 0
+  [ -r "$L" ] || { printf 'the ledger file cannot be read\n'; return 3; }
+  if ! dups="$(cm_input_dupkeys "$L" 2>/dev/null)"; then
+    n="$(jq -s 'length' "$L" 2>/dev/null)" || n=""
+    case "$n" in
+      0) printf 'the ledger is empty (zero bytes or only white space)\n' ;;
+      ''|1) printf 'the ledger is not one readable JSON document (truncated, not JSON, or the repeated-key scan could not run)\n' ;;
+      *) printf 'the ledger holds more than one JSON document\n' ;;
+    esac
+    return 3
+  fi
+  if ! out="$(jq -r -s --arg dups "$dups" --arg scope "$scope" 'if length != 1 then "the ledger is not one JSON document"
+      elif (.[0] | type) != "object" then "the ledger is not a JSON object"
+      elif (.[0].workers != null and (.[0].workers | type) != "object") then "the ledger workers is not an object (a map of worker rows)"
+      elif ($dups | split("\n") | map(select(. != "") | fromjson) | any(.[0] == "workers")) then "a worker row writes the same key twice (a repeated key makes the row unreadable)"
+      elif ($scope == "asks" and ($dups | split("\n") | map(select(. != "") | fromjson) | any(.[0] == "asks"))) then "an ask row writes the same key twice (a repeated key makes the row unreadable)"
+      else "" end' "$L" 2>/dev/null)"; then printf 'the ledger could not be parsed\n'; return 3; fi
+  [ -z "$out" ] && return 0
+  printf '%s\n' "$out"; return 3
+}
 
 # ---- worker terminal handle setter ------------------------------------------------------------
 # cm_worker_set_handle <worker-id> <handle>
@@ -763,7 +991,7 @@ cm_lane_for_path() {
 # ---- per-lane handle file ---------------------------------------------------------------------
 # $CM_HOME/lanes/<lane>/handle: ONE line, tab separated: terminal handle, host, agent, pid, written-at
 # (UTC, ISO 8601). Written by scripts/lane-handles.sh from the LIVE agent process
-# (scripts/live-agent.sh reads PLUGLY_TERMINAL_HANDLE first, else ORCA_TERMINAL_HANDLE, from /proc/<pid>/environ), never from the ledger.
+# (scripts/live-agent.sh reads PLUGLY_TERMINAL_HANDLE from /proc/<pid>/environ), never from the ledger.
 # A handle of "-" means "no usable live agent as of written-at" (none found, two agents, or an
 # inherited handle another lane holds): a send must not happen. The file is not secret and never holds
 # a token. Why it exists: a ledger terminal handle goes stale after a restart or a moved terminal, and a
@@ -885,24 +1113,19 @@ _cm_lane_handle_commit() {
 # into live-agent.sh (that script is streamed to a remote bash that has no lib.sh; test/live-agent.sh checks
 # the two copies are identical) and mirrored by handle_of in teardown.sh's process scan (shell text run on the
 # host, so it keeps its own copy of the same rule).
-#   - the whole environ is read before choosing (the names come in either order); the FIRST value of a name counts
-#   - PLUGLY_TERMINAL_HANDLE and ORCA_TERMINAL_HANDLE both set, both non-empty and different: AMBIGUOUS. An agent
-#     in an Orca terminal can carry a Plugly handle it inherited (the Orca daemon was started from a Plugly
-#     shell), or the reverse, and nothing in the environ says which terminal it runs in. No handle, return 1.
-#   - otherwise PLUGLY_TERMINAL_HANDLE when non-empty, else ORCA_TERMINAL_HANDLE (empty when neither), return 0
-# Sets CM_EH_HANDLE to the chosen value, raw (the caller keeps a plain token only); empty when ambiguous. The
+#   - the whole environ is read first; the FIRST value of PLUGLY_TERMINAL_HANDLE counts, even when empty
+#   - the handle is PLUGLY_TERMINAL_HANDLE when non-empty (empty when absent); always return 0.
+# Sets CM_EH_HANDLE to the chosen value, raw (the caller keeps a plain token only). The
 # caller tests the file is readable first.
 cm_environ_handle() {
-  local kv hp="" ho="" sp=0 so=0
+  local kv hp="" sp=0
   CM_EH_HANDLE=""
   while IFS= read -r -d '' kv || [ -n "$kv" ]; do
     case "$kv" in
       PLUGLY_TERMINAL_HANDLE=*) if [ "$sp" = 0 ]; then sp=1; hp="${kv#PLUGLY_TERMINAL_HANDLE=}"; fi ;;
-      ORCA_TERMINAL_HANDLE=*)   if [ "$so" = 0 ]; then so=1; ho="${kv#ORCA_TERMINAL_HANDLE=}"; fi ;;
     esac
   done < "$1"
-  if [ -n "$hp" ] && [ -n "$ho" ] && [ "$hp" != "$ho" ]; then return 1; fi
-  if [ -n "$hp" ]; then CM_EH_HANDLE="$hp"; else CM_EH_HANDLE="$ho"; fi
+  CM_EH_HANDLE="$hp"
   return 0
 }
 
@@ -910,10 +1133,8 @@ cm_environ_handle() {
 # terminal: /proc/<pid> exists and its environ handle (cm_environ_handle) is <handle>. No /proc on this host
 # (macOS): cannot tell, 0 (lane-handles.sh's own live check exits 3 there too). A process entry that
 # cannot be read fails closed. Returns 0 alive, 1 the pid is gone, 2 it carries another terminal (or none), 3
-# cannot tell, failing closed: its environ is unreadable (another uid, hidepid), or its handle is AMBIGUOUS
-# (PLUGLY_TERMINAL_HANDLE and ORCA_TERMINAL_HANDLE both set, non-empty and different, so either could be the
-# terminal it runs in). What it proves: the process EXISTS and was STARTED with
-# that terminal in its environment, not that Orca has not moved it since. CM_PROC_ROOT is honoured with
+# cannot tell, failing closed: its environ is unreadable (another uid, hidepid). What it proves: the process EXISTS and was STARTED with
+# that terminal in its environment, not that Plugly has not moved it since. CM_PROC_ROOT is honoured with
 # CM_TEST=1 only, as in live-agent.sh. Files with a pid only come from live-agent.sh output, which needs
 # /proc, so a host without it never holds a pid to check.
 _cm_lane_agent_alive() {
@@ -922,7 +1143,7 @@ _cm_lane_agent_alive() {
   [ -d "$root" ] || return 0
   [ -d "$root/$1" ] || return 1
   [ -r "$root/$1/environ" ] || return 3
-  cm_environ_handle "$root/$1/environ" || return 3   # ambiguous: cannot tell which terminal it holds
+  cm_environ_handle "$root/$1/environ"
   if [ -n "$CM_EH_HANDLE" ] && [ "$CM_EH_HANDLE" = "$2" ]; then return 0; fi
   return 2
 }
@@ -953,7 +1174,7 @@ _cm_lane_handle_read() {
         0) ;;
         1) LH_STATE=stale; LH_WHY="agent pid $pid is gone" ;;
         2) LH_STATE=stale; LH_WHY="agent pid $pid does not carry terminal $h" ;;
-        *) LH_STATE=stale; LH_WHY="agent pid $pid cannot be inspected (environ unreadable) or carries two different terminal handles (PLUGLY and ORCA)" ;;
+        *) LH_STATE=stale; LH_WHY="agent pid $pid cannot be inspected (environ unreadable)" ;;
       esac ;;
     esac
   fi
@@ -1153,4 +1374,228 @@ cm_sb_collect() {
              elif $rc == 124 or $rc == 142 then "stack scan timed out"
              else "stack scan did not finish (exit \($rc))" end),
      docker: .docker, truncated: $tr, worktrees: .worktrees, stacks: .stacks}'
+}
+
+# ---- typed input boundary: repeated keys and the ledger version (references/input-contract.md) ----------------------------------------
+# The ledger, and every document or CLI reply a decision reads, is raw input. A key written twice in one object is invisible to jq (it keeps the last),
+# so the document is scanned by scripts/jdupkeys (python3) on the same bytes that are parsed. Fails CLOSED: a scan that cannot run is an unreadable document.
+_CM_INPUT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# cm_input_dupkeys [file]: one JSON path per line for every object key written twice in the same object, at ANY depth and whatever the values
+# (scripts/jdupkeys scans the document itself: jq and `jq --stream` keep or lose one of two equal keys). Returns 0 when scanned
+# (nothing printed = no repeat), non-zero when the scan failed (the caller treats the document as unreadable; 2 from jdupkeys itself): no python3, no such file, not exactly one JSON
+# value, NaN, Infinity, a number that does not fit a double, a decimal that is not a whole number but rounds to one, or a lone surrogate escape.
+cm_input_dupkeys() {
+  local f="${1:-$(cm_ledger_path)}"
+  command -v python3 >/dev/null 2>&1 || return 2
+  python3 "$_CM_INPUT_DIR/jdupkeys" "$f"
+}
+
+# cm_ledger_schema_version [ledger]: the ledger's `schemaVersion`. Prints one word and returns:
+#   a positive integer  0  the version (the key ABSENT or null is version 1: a legacy ledger, read with today's legacy defaults for ABSENT keys)
+#   invalid             1  the key is present but is not a positive whole number (text, 0, a negative, a fraction, true, an object, a list):
+#                          an invalid value is invalid in EVERY version, so a caller holds or refuses and never reads it as 1
+#   unreadable          2  no such file, not JSON, not one object, a scan that fails, or a decimal that is not a whole number but rounds to one anywhere in the ledger
+#                          (a schemaVersion written twice is `invalid`: jq would keep only the last)
+# A reader of the boundary applies a legacy default for an ABSENT key only while this prints 1.
+cm_ledger_schema_version() {
+  local L="${1:-$(cm_ledger_path)}" out snap dups
+  [ -r "$L" ] || { printf 'unreadable\n'; return 2; }
+  # the bytes are read ONCE into a private snapshot and scanned, as the typed view does: a scan that fails, or a decimal that is not a whole number but
+  # rounds to one, is an unreadable ledger; a schemaVersion written twice is invalid (jq would keep only the last)
+  snap="$(mktemp "${TMPDIR:-/tmp}/cm-version.XXXXXX")" || { printf 'unreadable\n'; return 2; }
+  if ! cat -- "$L" > "$snap" 2>/dev/null || ! dups="$(cm_input_dupkeys "$snap")"; then rm -f -- "$snap"; printf 'unreadable\n'; return 2; fi
+  if ! out="$(jq -r -s --arg dups "$dups" 'if length != 1 or (.[0] | type) != "object" then "unreadable"
+      elif ($dups | split("\n") | index("[\"schemaVersion\"]")) != null then "invalid"
+      else .[0].schemaVersion as $v
+        | if $v == null then "1"
+          elif ($v | type) == "number" and $v >= 1 and $v == ($v | floor) and $v < 1000000 then ($v | floor | tostring)
+          else "invalid" end end' "$snap" 2>/dev/null)"; then rm -f -- "$snap"; printf 'unreadable\n'; return 2; fi
+  rm -f -- "$snap"
+  printf '%s\n' "$out"
+  case "$out" in unreadable) return 2 ;; invalid) return 1 ;; esac
+  return 0
+}
+
+# ---- typed input boundary: the bash adapter (scripts/input-view.jq, references/input-contract.md) --------------------------------------
+# raw ledger -> scripts/input-view.jq (typed view + decisions) -> these functions -> a program acts only on permit:true.
+# Fails CLOSED: a jq crash, a missing module or helper, a scan that fails or an unreadable file is a refusal, never a permit.
+# No program calls these yet: moving the programs onto the boundary is a later change.
+
+# cm_input_cfg: the one cfg JSON the module reads ({states, dead, noresume, legacy, types}; types is the closed type table of the worker row, its live object and its health object), built from the CM_STATES_* lists and CM_JQ_NAME_DEFS above.
+cm_input_cfg() {
+  jq -nc --arg all "$CM_STATES_ALL" --arg dead "$CM_STATES_DEAD" --arg nr "$CM_STATES_NORESUME" --arg leg "$CM_STATES_LEGACY" "$CM_JQ_NAME_DEFS"'
+    def w: split(" ") | map(select(. != ""));
+    {states: ($all | w), dead: ($dead | w), noresume: ($nr | w),
+     legacy: ($leg | w | map(split("=") | {key: .[0], value: .[1]}) | from_entries),
+     types: {row: cm_row_types, live: cm_live_types, health: cm_health_types}}'
+}
+
+# cm_input_bundle [ledger]: reads the ledger ONCE into a private snapshot and builds, from those same bytes, {readable, doc, dups}. The parse and
+# the duplicate-key scan never see two different reads. Any failure (read, scan, parse, not exactly one object) is readable:false, rc 1.
+cm_input_bundle() {
+  local f="${1:-$(cm_ledger_path)}" snap dups out
+  snap="$(mktemp "${TMPDIR:-/tmp}/cm-input.XXXXXX")" || { printf '{"readable":false,"doc":null,"dups":[]}\n'; return 1; }
+  if cat -- "$f" > "$snap" 2>/dev/null \
+     && dups="$(cm_input_dupkeys "$snap")" \
+     && dups="$(printf '%s' "$dups" | jq -sc '.' 2>/dev/null)" \
+     && out="$(jq -c -s --argjson dups "$dups" 'if length == 1 and (.[0] | type) == "object" then {readable: true, doc: .[0], dups: $dups} else {readable: false, doc: null, dups: []} end' "$snap" 2>/dev/null)"; then
+    rm -f -- "$snap"
+    printf '%s\n' "$out"
+    [ "$(printf '%s' "$out" | jq -r '.readable' 2>/dev/null)" = true ]
+    return
+  fi
+  rm -f -- "$snap"
+  printf '{"readable":false,"doc":null,"dups":[]}\n'; return 1
+}
+
+# cm_input_view_of <bundle-json>: the typed view (envelope cm.input/v1) of a bundle from cm_input_bundle, on stdout. rc 1 when the bundle is not readable.
+cm_input_view_of() {
+  local bundle="${1:-}" cfg
+  cfg="$(cm_input_cfg)" || { printf '{"schema":"cm.input/v1","readable":false}\n'; return 1; }
+  printf '%s' "$bundle" | jq -c -L "$_CM_INPUT_DIR" --argjson cfg "$cfg" \
+    'include "input-view"; .dups as $d | (if .readable then .doc else null end) | iv_apply_dups(iv_view(.; $cfg); $d)' 2>/dev/null \
+    || { printf '{"schema":"cm.input/v1","readable":false}\n'; return 1; }
+  [ "$(printf '%s' "$bundle" | jq -r '.readable' 2>/dev/null)" = true ]
+}
+
+# cm_input_view [ledger]: the typed view of the ledger, read once (cm_input_bundle). Returns 0 when read, 1 when the file is unreadable, the scan
+# failed or the file is not one JSON object (the view then has readable:false, so every decision on it refuses).
+cm_input_view() {
+  local f="${1:-$(cm_ledger_path)}" bundle
+  bundle="$(cm_input_bundle "$f")" || { cm_input_view_of "$bundle"; return 1; }
+  cm_input_view_of "$bundle"
+}
+
+# _cm_input_refusal <action> <target> <why>: a refusal decision as JSON; every value goes through jq --arg, so a hostile id cannot break it.
+_cm_input_refusal() {
+  jq -nc --arg a "${1:-}" --arg t "${2:-}" --arg w "${3:-}" '{action: $a, target: $t, permit: false, reasons: [$w], snapshot: null}' 2>/dev/null \
+    || printf '{"permit":false,"reasons":["refused"],"snapshot":null}\n'
+}
+
+# _cm_input_args [args...]: the ONE argument parser of cm_input_decide and cm_input_revalidate. The flags --host H and --view-file F may stand in ANY position among the
+# arguments; the one positional is the ledger. Refused, never guessed: a flag with no value (the last argument, or followed by another of our flags), an empty value, a
+# flag given twice, an unknown option, an empty ledger, and a SECOND positional. Result in _CMI_HOST (default local), _CMI_VF, _CMI_LEDGER (empty = the default ledger).
+# Returns 1 with the reason in _CMI_ERR.
+_cm_input_args() {
+  local sh=0 sv=0 sp=0 flag
+  _CMI_HOST=local; _CMI_VF=""; _CMI_LEDGER=""; _CMI_ERR=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --host|--view-file)
+        flag="$1"
+        # the next argument is the value, unless it is another flag of ours: then this flag has none
+        if [ $# -lt 2 ]; then _CMI_ERR="the option $flag needs a value"; return 1; fi
+        case "$2" in --host|--view-file) _CMI_ERR="the option $flag needs a value"; return 1 ;; esac
+        case "$flag" in
+          --host) [ "$sh" = 0 ] || { _CMI_ERR="the option --host is given twice"; return 1; }; sh=1
+                  case "$2" in ''|*[[:space:]]*) _CMI_ERR="the host this decision is for is empty or has a space"; return 1 ;; esac
+                  _CMI_HOST="$2" ;;
+          --view-file) [ "$sv" = 0 ] || { _CMI_ERR="the option --view-file is given twice"; return 1; }; sv=1
+                  [ -n "$2" ] || { _CMI_ERR="the option --view-file needs a non-empty value"; return 1; }
+                  _CMI_VF="$2" ;;
+        esac
+        shift 2 ;;
+      -*) _CMI_ERR="unknown option $1"; return 1 ;;
+      *)
+        [ "$sp" = 0 ] || { _CMI_ERR="an extra argument: $1 (the ledger is already $_CMI_LEDGER)"; return 1; }; sp=1
+        [ -n "$1" ] || { _CMI_ERR="the ledger path is empty"; return 1; }
+        _CMI_LEDGER="$1"; shift ;;
+    esac
+  done
+  return 0
+}
+
+# _cm_input_decide_jq <action> <target> <host> [view file...]: the decision for ONE view document, read from the files given or from stdin. The view documents are
+# slurped and counted BEFORE iv_decide runs, so a second document, trailing garbage and empty input are jq failures that print nothing (jq -s parses the whole
+# input before it emits), never a decision made from the first document. A view FILE is handed to jq as it is, never read through a command substitution: that drops
+# NUL bytes, and text that jq rejects would become a valid view. The caller reads this function's exit status: a non-empty output is not proof it worked.
+_cm_input_decide_jq() {
+  local action="$1" target="$2" host="$3"
+  shift 3
+  jq -c -s -L "$_CM_INPUT_DIR" --arg a "$action" --arg t "$target" --arg h "$host" \
+    'include "input-view"; (if length == 1 and (.[0] | type) == "object" then .[0] else error("not exactly one view document") end) | iv_decide($a; .; $t; {host: $h})' "$@" 2>/dev/null
+}
+
+# cm_input_decide <action> <target> [--host H] [--view-file F] [ledger]: the decision JSON {action,target,permit,reasons,snapshot} on stdout.
+# action: sleep | nudge | resume | capacity_kill | teardown. Returns 0 when permit is true, 1 when refused. A failure to compute the decision prints a
+# refusal and returns 2: the caller must not act on 2 either. Fail closed on EVERY failure: the exit status of the jq that decides is read (a non-empty
+# output is not proof: jq prints the decision for the first document and then fails on a malformed tail), the view must be exactly ONE document (a second
+# document, trailing garbage, an empty file and a NUL byte all refuse), and a view producer that failed (cm_input_view) never permits. The flags may stand
+# anywhere; a flag with no value, an unknown flag and a second positional are refused (_cm_input_args, shared with cm_input_revalidate).
+cm_input_decide() {
+  local action="${1:-}" target="${2:-}" host vf f out view vrc=0 jrc
+  [ $# -ge 2 ] || { _cm_input_refusal "$action" "$target" "usage: cm_input_decide <action> <target> [--host H] [--view-file F] [ledger]"; return 2; }
+  shift 2
+  _cm_input_args "$@" || { _cm_input_refusal "$action" "$target" "$_CMI_ERR"; return 2; }
+  host="$_CMI_HOST"; vf="$_CMI_VF"; f="${_CMI_LEDGER:-$(cm_ledger_path)}"
+  if [ -n "$vf" ]; then out="$(_cm_input_decide_jq "$action" "$target" "$host" "$vf")"; jrc=$?
+  else
+    # the view is read into a variable so the producer's own status is kept (a pipe would hide it)
+    view="$(cm_input_view "$f")" || vrc=$?
+    out="$(printf '%s\n' "$view" | _cm_input_decide_jq "$action" "$target" "$host")"; jrc=$?
+  fi
+  if [ "$jrc" != 0 ] || [ -z "$out" ]; then _cm_input_refusal "$action" "$target" "the decision could not be computed"; return 2; fi
+  # the answer is one object with a boolean permit, or it is not a decision
+  printf '%s' "$out" | jq -es 'length == 1 and (.[0] | type) == "object" and (.[0].permit | type) == "boolean"' >/dev/null 2>&1 \
+    || { _cm_input_refusal "$action" "$target" "the decision could not be computed"; return 2; }
+  # a failed view producer prints a view with readable:false, which iv_decide refuses with its reason (kept, rc 1); a permit from it is refused outright
+  if [ "$vrc" != 0 ] && printf '%s' "$out" | jq -e '.permit == true' >/dev/null 2>&1; then _cm_input_refusal "$action" "$target" "the decision could not be computed: the view could not be read"; return 2; fi
+  printf '%s\n' "$out"
+  printf '%s' "$out" | jq -e '.permit == true' >/dev/null 2>&1
+}
+
+# cm_input_revalidate <decision-json> [--host H] [--view-file F] [ledger]: decide again NOW and compare. Returns 0 only when it is still permitted, is for the
+# SAME action and the SAME target, and the snapshot is unchanged since <decision-json>. What is printed is always the truth: permit:true only on return 0; a
+# changed snapshot prints permit:false with the reason. Use it right before acting, under whatever lock the action takes. The action and the target are read from
+# the decision with `read -d ''`, which keeps every byte: a command substitution would drop a trailing newline and turn the target "T<newline>" into the row "T".
+cm_input_revalidate() {
+  local prior="${1:-}" a="" t=""
+  shift || true
+  # a NUL in the action or target cannot be held in a shell variable: such a decision is refused (the filter prints nothing for it)
+  IFS= read -r -d '' a < <(printf '%s' "$prior" | jq -j '.action | strings | select(contains("\u0000") | not)' 2>/dev/null) || true
+  IFS= read -r -d '' t < <(printf '%s' "$prior" | jq -j '.target | strings | select(contains("\u0000") | not)' 2>/dev/null) || true
+  _cm_input_revalidate_for "$a" "$t" "$prior" "$@"
+}
+# _cm_input_revalidate_for <action> <target> <decision-json> [args as cm_input_decide]: the body of cm_input_revalidate with the action and target given as shell
+# variables. The comparison is done in jq: the prior and the fresh decision must both be for exactly <action> and <target>, the prior must have permitted, and the
+# snapshots must be equal.
+_cm_input_revalidate_for() {
+  local a="$1" t="$2" prior="$3" now rc
+  shift 3
+  [ -n "$a" ] && [ -n "$t" ] || { _cm_input_refusal "$a" "$t" "no prior decision to revalidate"; return 2; }
+  # the prior decision is exactly one object; a valid first document followed by text that does not parse is not a decision
+  printf '%s' "$prior" | jq -es 'length == 1 and (.[0] | type) == "object"' >/dev/null 2>&1 || { _cm_input_refusal "$a" "$t" "the prior decision is not exactly one readable document"; return 2; }
+  now="$(cm_input_decide "$a" "$t" "$@")"; rc=$?
+  if [ "$rc" != 0 ]; then printf '%s\n' "$now"; return 1; fi
+  if jq -en --argjson a "$prior" --argjson b "$now" --arg act "$a" --arg tgt "$t" \
+       '$a.permit == true and $a.snapshot == $b.snapshot and $a.action == $act and $a.target == $tgt and $b.action == $act and $b.target == $tgt' >/dev/null 2>&1; then
+    printf '%s\n' "$now"; return 0
+  fi
+  printf '%s' "$now" | jq -c '.permit = false | .reasons += ["the ledger changed since the decision (snapshot differs)"]' 2>/dev/null \
+    || _cm_input_refusal "$a" "$t" "the ledger changed since the decision"
+  return 1
+}
+
+# cm_input_live <terminals|worktrees>: a live reply (Plugly / ssh, JSON on stdin) as ONE typed envelope on stdout, always: empty input, text that
+# is not JSON, and every wrong shape give {complete:false, reason, ...} and rc 1; rc 0 only for a complete list. Callers read `.complete` and `.terminals` /
+# `.worktrees` (agent: agent|shell|unknown per terminal); an incomplete list is never read as an empty one.
+cm_input_live() {
+  local kind="${1:-}" cfg out snap dups rc
+  case "$kind" in terminals|worktrees) ;; *) printf '{"complete":false,"reason":"usage: cm_input_live <terminals|worktrees>"}\n'; return 1 ;; esac
+  cfg="$(cm_input_cfg)" || { printf '{"complete":false,"reason":"cfg unreadable"}\n'; return 1; }
+  # the reply is read ONCE into a private file; the repeated-key scan and the parse see the same bytes. A scan that fails (not JSON, empty, no python3)
+  # is an unreadable reply, never a complete one.
+  snap="$(mktemp "${TMPDIR:-/tmp}/cm-live.XXXXXX")" || { printf '{"complete":false,"reason":"no temp file"}\n'; return 1; }
+  # the copy status counts: a copy that read part of the reply and then failed is not the reply (the bytes it got may scan and parse as a complete list)
+  if cat > "$snap" 2>/dev/null; then rc=0; else rc=1; fi
+  if [ "$rc" = 0 ]; then dups="$(cm_input_dupkeys "$snap")"; rc=$?; fi
+  if [ "$rc" = 0 ]; then dups="$(printf '%s' "$dups" | jq -sc '.' 2>/dev/null)" || rc=2; fi
+  if [ "$rc" != 0 ]; then rm -f -- "$snap"; printf '{"name":"%s","complete":false,"reason":"the reply could not be read or scanned for repeated keys","rows":[],"%s":[]}\n' "$kind" "$kind"; return 1; fi
+  out="$(jq -c -R -s -L "$_CM_INPUT_DIR" --argjson cfg "$cfg" --argjson dups "$dups" --arg k "$kind" 'include "input-view";
+      (try fromjson catch null) as $r | if $k == "terminals" then iv_live_terminals($r; $cfg; $dups) else iv_live_worktrees($r; $cfg; $dups) end' "$snap" 2>/dev/null)" || out=""
+  rm -f -- "$snap"
+  [ -n "$out" ] || { printf '{"complete":false,"reason":"the reply could not be read"}\n'; return 1; }
+  printf '%s\n' "$out"
+  [ "$(printf '%s' "$out" | jq -r '.complete' 2>/dev/null)" = true ]
 }

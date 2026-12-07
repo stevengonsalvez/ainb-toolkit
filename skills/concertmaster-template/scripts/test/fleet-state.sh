@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
-# fleet-state.sh (test): the shared `cm:state` line, hermetic. Stub orca (synthetic concertmaster, lane-a, host-a,
+# fleet-state.sh (test): the shared `cm:state` line, hermetic. Stub plugly (synthetic concertmaster, lane-a, host-a,
 # an unreachable host-b), a temp CM_HOME, a fixed clock (CM_NOW). The stub keeps one comment file per worktree;
-# `orca worktree list` on the local host is built from those files, so write and read always see the same text.
+# `plugly worktree list` on the local host is built from those files, so write and read always see the same text.
 # Covers: first write; replace keeps every other line, the state line goes last and a leading cm:merge-ready stays
 # first; a pipe-embedded old line is replaced not duplicated; unchanged fields keep their value; ledger fallback;
 # freeze unknown refused; bad token refused; --dry-run; read-back; --push (freeze on only, Claude terminals of
@@ -26,7 +26,7 @@ fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
 FX="$ROOT/fx"; mkdir -p "$FX/own" "$FX/term"
 BIN="$ROOT/bin"; mkdir -p "$BIN"
-cat > "$BIN/orca" <<STUB
+cat > "$BIN/plugly" <<STUB
 #!/usr/bin/env bash
 FX="$FX"
 env=""; wt=""; comment=""; term=""; text=""
@@ -56,15 +56,15 @@ case "\$1 \$2" in
   "terminal send") printf '%s\t%s\n' "\$term" "\$text" >> "\$FX/sent.log"; echo '{"ok":true}' ;;
 esac
 STUB
-chmod +x "$BIN/orca"
+chmod +x "$BIN/plugly"
 cat > "$ROOT/config.yaml" <<'CFG'
 schema: concertmaster.config/v1
 github: { org: Acme, main_repo: app }
-worktrees: { path_match: "/acme/", orca_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
 CFG
-export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" ORCA_CLI_COMMAND="$BIN/orca" PATH="$BIN:$PATH"
+export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" PLUGLY_CLI_COMMAND="$BIN/plugly" PATH="$BIN:$PATH"
 export CM_NOW="2026-11-01T10:00:00Z"
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_ORCA_REPO CM_NEVER_TOUCH CM_LEDGER CM_STATE_STALE_MIN CM_STATE_WORKTREE
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO CM_NEVER_TOUCH CM_LEDGER CM_STATE_STALE_MIN CM_STATE_WORKTREE
 mkdir -p "$CM_HOME"
 F="$S/fleet-state.sh"
 CMF="$FX/own/concertmaster.comment"
@@ -118,17 +118,80 @@ LB="$(cksum < "$CM_HOME/ledger.json")"
 "$F" write >/dev/null 2>&1
 grep -q '^cm:state freeze=on window=2026-11-01T15:00 prod=v1.4.57 at=' "$CMF" && pass "ledger fallback: freeze.state, freeze.window and the newest done deploy tag" || fail "ledger" "$(cat "$CMF")"
 [ "$(cksum < "$CM_HOME/ledger.json")" = "$LB" ] && pass "write never touches the ledger" || fail "ledger touched" "changed"
+# A ledger freeze that cannot be read: a ledger freeze that cannot be read is never read as off (jq // read each of these as "not given", so the old freeze=off stayed)
+aled() { printf '%s\n' "$1" > "$CM_HOME/ledger.json"; }
+for fz in '{"state":"ON"}' '{"state":"on "}' '{"state":true}' '"on"' '{"window":"w1"}' '[]' '{"state":null}' 7 '{"state":["on"]}'; do
+  setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+  aled "{\"workers\":{},\"freeze\":$fz}"
+  OUT="$("$F" write 2>&1)"; RC=$?
+  [ "$RC" = 0 ] && grep -Eq '^cm:state freeze=on window=[^ ]+ prod=v1.4.57 at=2026-11-01T10:00:00Z$' "$CMF" && grep -q 'publishing freeze=on' <<<"$OUT" \
+    && pass "ledger freeze $fz: published as freeze=on, not kept as the old freeze=off" || fail "freeze $fz" "rc=$RC $(cat "$CMF") / $OUT"
+done
+setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+printf 'not json' > "$CM_HOME/ledger.json"
+OUT="$("$F" write 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && pass "a ledger that cannot be read: freeze=on" || fail "unreadable ledger" "rc=$RC $(cat "$CMF") / $OUT"
+# a zero-byte ledger and a ledger of two JSON objects are not one readable document: freeze=on, never the old freeze=off refreshed
+for body in "" '{"freeze":{"state":"off"}} {"freeze":{"state":"off"}}'; do
+  setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+  printf '%s' "$body" > "$CM_HOME/ledger.json"
+  OUT="$("$F" write 2>&1)"; RC=$?
+  [ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && ! grep -q 'freeze=off' "$CMF" && pass "ledger of ${#body} bytes that is not one object: freeze=on" || fail "not one document (${#body})" "rc=$RC $(cat "$CMF") / $OUT"
+done
+# a freeze key written twice: jq keeps the last (off), the line must still go out as freeze=on
+for body in '{"workers":{},"freeze":{"state":"on"},"freeze":{"state":"off"}}' '{"workers":{},"freeze":{"state":"on","state":"off"}}'; do
+  setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+  aled "$body"
+  OUT="$("$F" write 2>&1)"; RC=$?
+  [ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && ! grep -q 'freeze=off' "$CMF" && pass "repeated freeze key: freeze=on, not the last value" || fail "repeated freeze key" "rc=$RC $(cat "$CMF") / $OUT"
+done
+# a ledger the repeated-key scan cannot read (a UTF-8 BOM): freeze=on, with the scan named in the warning
+setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+printf '\357\273\277{"workers":{},"freeze":{"state":"off"}}\n' > "$CM_HOME/ledger.json"
+OUT="$("$F" write 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && grep -q 'repeated-key scan could not read' <<<"$OUT" && ! grep -q 'freeze is present but' <<<"$OUT" && pass "scan failure: freeze=on and the scan is named" || fail "scan failure" "rc=$RC $(cat "$CMF") / $OUT"
+setcm "$(st on 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+aled '{"workers":{},"freeze":{"state":"ON"}}'
+"$F" write --freeze off >/dev/null 2>&1; RC=$?
+[ "$RC" = 0 ] && grep -q '^cm:state freeze=off ' "$CMF" && pass "control: an explicit --freeze off is the operator's word and is kept" || fail "explicit flag" "rc=$RC $(cat "$CMF")"
+for fz in '{"state":"on"}' '{"state":"off"}' null; do
+  want=off; [ "$fz" = '{"state":"on"}' ] && want=on
+  setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+  aled "{\"workers\":{},\"freeze\":$fz}"
+  OUT="$("$F" write 2>&1)"; RC=$?
+  [ "$RC" = 0 ] && grep -q "^cm:state freeze=$want " "$CMF" && ! grep -q 'publishing freeze=on' <<<"$OUT" && pass "control: ledger freeze $fz reads as $want (null keeps the last line)" || fail "control $fz" "rc=$RC $(cat "$CMF") / $OUT"
+done
+aled '{"workers":{}}'
+setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+"$F" write >/dev/null 2>&1
+grep -q '^cm:state freeze=off ' "$CMF" && pass "control: no ledger freeze keeps the last line (off)" || fail "absent" "$(cat "$CMF")"
+rm -f "$CM_HOME/ledger.json"
+# the read side: a freeze that is not exactly on or off in the comment is an invalid line, never a GO
+for fzl in ON 'on ' true yes 1 ''; do
+  setcm "cm:state freeze=$fzl window=x prod=y at=2026-11-01T09:55:00Z"
+  OUT="$("$F" check 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && ! grep -q '^GO' <<<"$OUT" && pass "check: comment freeze='$fzl' is not read as off: BLOCK" || fail "check freeze=$fzl" "rc=$RC $OUT"
+done
+# the ledger freeze.state is compared in jq, not after `jq -r` (which drops a NUL and would read "off<NUL>" as off and publish freeze=off): any other value is no freeze state.
+# An unreadable freeze with no --freeze flag publishes freeze=on (fail closed) instead of refusing: the comment is never left at an older freeze=off, and is never freeze=off.
+for FZ in '"off\u0000"' '"on\u0000"' '"on\u0009"' '["on"]' 'true' '"ON"'; do
+  setcm "cm:state freeze=off window=x prod=y at=2026-11-01T09:55:00Z"
+  printf '{"workers":{},"freeze":{"state":%s}}
+' "$FZ" > "$CM_HOME/ledger.json"
+  "$F" write >/dev/null 2>&1; RC=$?
+  [ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && ! grep -q 'freeze=off' "$CMF" && pass "ledger freeze.state $FZ is no freeze state: published as freeze=on, never off" || fail "ledger freeze $FZ" "rc=$RC $(cat "$CMF")"
+done
 rm -f "$CM_HOME/ledger.json"
 setcm "cm:running"
 OUT="$("$F" write --freeze off --dry-run 2>&1)"
 [ "$(cat "$CMF")" = "cm:running" ] && grep -q '^cm:state freeze=off' <<<"$OUT" && pass "--dry-run prints the new comment and sets nothing" || fail "dry" "$OUT"
 touch "$FX/set-fails"
 "$F" write --freeze off >/dev/null 2>&1; RC=$?
-[ "$RC" = 1 ] && pass "a refused orca worktree set exits 1" || fail "set refused" "rc=$RC"
+[ "$RC" = 1 ] && pass "a refused plugly worktree set exits 1" || fail "set refused" "rc=$RC"
 rm -f "$FX/set-fails"
 : > "$FX/set.log"
 "$F" write --freeze off >/dev/null 2>&1
-[ "$(wc -l < "$FX/set.log" | tr -d ' ')" = 1 ] && pass "one write is ONE orca worktree set call" || fail "one call" "$(cat "$FX/set.log")"
+[ "$(wc -l < "$FX/set.log" | tr -d ' ')" = 1 ] && pass "one write is ONE plugly worktree set call" || fail "one call" "$(cat "$FX/set.log")"
 
 # ---- push ----
 cat > "$FX/own/pr-sweeper.comment" <<<"cm:running"
@@ -232,6 +295,27 @@ setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:58:00Z)"
 jq -cn --arg c "$(st on 2026-11-01T15:00Z v1.4.58 2026-11-01T09:59:00Z)" '{ok:true,result:{worktrees:[{path:"/w/acme/concertmaster",displayName:"concertmaster",comment:$c}]}}' > "$FX/host-a.json"
 OUT="$(CM_SELF_HOST=local "$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "pinned self_host=local: only the real host's line counts (a copy elsewhere neither blocks nor opens the gate)" || fail "m6 pinned ok" "rc=$RC $OUT"
+# a fleet name for this box pins the local host (hostname -s, hosts.per_host.<h>.hostname or health.host_aliases)
+printf '#!/bin/sh\necho claude\n' > "$BIN/hostname"; chmod +x "$BIN/hostname"
+cat > "$ROOT/config-ph.yaml" <<'CFG'
+schema: concertmaster.config/v1
+github: { org: Acme, main_repo: app }
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
+hosts: { per_host: { claude-hetzner: { hostname: claude } } }
+CFG
+cat > "$ROOT/config-alias.yaml" <<'CFG'
+schema: concertmaster.config/v1
+github: { org: Acme, main_repo: app }
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
+health: { host_aliases: { claude-hetzner: [claude] } }
+CFG
+OUT="$(CM_CONFIG="$ROOT/config-ph.yaml" CM_SELF_HOST=claude-hetzner "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "self_host=claude-hetzner with per_host hostname claude (this box): pins local, GO" || fail "per_host hostname pin" "rc=$RC $OUT"
+OUT="$(CM_CONFIG="$ROOT/config-alias.yaml" CM_SELF_HOST=claude-hetzner "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "self_host=claude-hetzner with health.host_aliases claude (this box): pins local, GO" || fail "host_aliases pin" "rc=$RC $OUT"
+OUT="$(CM_SELF_HOST=claude-hetzner "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "self_host=claude-hetzner with nothing naming this box: still BLOCK host-unread" || fail "unnamed fleet name" "rc=$RC $OUT"
+printf '#!/bin/sh\necho box\n' > "$BIN/hostname"
 rm -f "$FX/host-a.json"
 T="$(printf '\t')"
 # M3: a freeze=on line damaged at its START, next to a fresh valid freeze=off line, is ambiguous too
@@ -362,7 +446,7 @@ rm -f "$FX/hl-kindless"
 # ---- review fixes: stale limit from the tick delays, ledger beats the old comment, override lifts STALE only, \n kept ----
 cat > "$ROOT/config-quiet.yaml" <<'CFG'
 schema: concertmaster.config/v1
-worktrees: { path_match: "/acme/", orca_repo: app, self_name: concertmaster }
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster }
 schedule: { tick_delays_s: { busy: 600, running: 1200, quiet: 1800 } }
 CFG
 setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:20:00Z)"   # 40 minutes old

@@ -7,8 +7,8 @@
 # with options; a configured agent list; no /proc; an unreadable own-uid entry; a tty-less broker and a
 # zombie; a remote host over a stubbed ssh (wrong machine, FQDN, down); cm_worker_set_handle guards
 # (unknown worker, bad handle, a handle another live worker holds, --by-path with none or two matches), and
-# the terminal handle read from PLUGLY_TERMINAL_HANDLE first, else ORCA_TERMINAL_HANDLE.
-# Touches nothing outside a mktemp dir. No real orca, no network. The scans use a fake /proc under that
+# the terminal handle read from PLUGLY_TERMINAL_HANDLE.
+# Touches nothing outside a mktemp dir. No real plugly, no network. The scans use a fake /proc under that
 # dir; one case (CM_PROC_ROOT without CM_TEST=1) lets live-agent.sh read the real /proc, read-only.
 #
 #   scripts/test/live-agent.sh       # exit 0 when every case passes
@@ -36,7 +36,7 @@ mkdir -p "$WT" "$WT/src/inner" "$WT2"
 P="$ROOT/proc"                      # the fake /proc
 
 # mkproc <pid> <cwd> <environ-kv-or-empty> <argv...>: one fake pid dir (cmdline and environ NUL separated;
-# stat as the kernel writes it, state PSTATE and terminal PTTY: an Orca agent runs on a pty)
+# stat as the kernel writes it, state PSTATE and terminal PTTY: a Plugly agent runs on a pty)
 PSTATE=S; PTTY=34816
 mkproc() {
   local pid="$1" cwd="$2" env="$3"; shift 3
@@ -51,44 +51,44 @@ la() { CM_PROC_ROOT="$P" "$LA" "$@"; }
 
 echo "--- live-agent.sh: what counts as a live agent"
 reset_proc
-mkproc 101 "$WT" "ORCA_TERMINAL_HANDLE=term_real_1" /usr/local/bin/claude --dangerously-skip-permissions
+mkproc 101 "$WT" "PLUGLY_TERMINAL_HANDLE=term_real_1" /usr/local/bin/claude --dangerously-skip-permissions
 OUT="$(la "$WT")"; RC=$?
 check "live claude in the worktree: exit 0, pid<TAB>handle<TAB>agent" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "101\tterm_real_1\tclaude")" ]'
 
 reset_proc
-mkproc 102 "$WT2" "ORCA_TERMINAL_HANDLE=term_other" claude
+mkproc 102 "$WT2" "PLUGLY_TERMINAL_HANDLE=term_other" claude
 OUT="$(la "$WT")"; RC=$?
 check "agent in a DIFFERENT worktree that only shares a path prefix: not a match, exit 1" '[ "$RC" = 1 ] && [ -z "$OUT" ]'
 OUT="$(la "$WT2")"; RC=$?
 check "the same process is a match for its own worktree" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "102\tterm_other\tclaude")" ]'
 
 reset_proc
-mkproc 103 "$WT" "ORCA_TERMINAL_HANDLE=term_sh" -bash
+mkproc 103 "$WT" "PLUGLY_TERMINAL_HANDLE=term_sh" -bash
 mkproc 104 "$WT" "" /usr/bin/vim notes.md
 mkproc 105 "$WT" "" /usr/bin/sleep 600
 OUT="$(la "$WT")"; RC=$?
 check "a shell, an editor and sleep in the worktree are not agents: exit 1" '[ "$RC" = 1 ] && [ -z "$OUT" ]'
 
 reset_proc
-mkproc 106 "$WT/src/inner" "ORCA_TERMINAL_HANDLE=term_sub" claude
+mkproc 106 "$WT/src/inner" "PLUGLY_TERMINAL_HANDLE=term_sub" claude
 OUT="$(la "$WT/")"; RC=$?
 check "agent whose cwd is inside the worktree matches (trailing slash on the argument too)" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "106\tterm_sub\tclaude")" ]'
 
 reset_proc
-mkproc 107 "$WT" "ORCA_TERMINAL_HANDLE=term_node" /usr/bin/node /opt/cli/claude --continue
-mkproc 108 "$WT" "ORCA_TERMINAL_HANDLE=term_codex" codex
-mkproc 109 "$WT" "ORCA_TERMINAL_HANDLE=term_agy" /x/bin/agy
+mkproc 107 "$WT" "PLUGLY_TERMINAL_HANDLE=term_node" /usr/bin/node /opt/cli/claude --continue
+mkproc 108 "$WT" "PLUGLY_TERMINAL_HANDLE=term_codex" codex
+mkproc 109 "$WT" "PLUGLY_TERMINAL_HANDLE=term_agy" /x/bin/agy
 OUT="$(la "$WT" | sort -n | cut -f3 | tr '\n' ' ')"
 check "default agents: claude behind node, codex and agy all match" '[ "$OUT" = "claude codex agy " ]'
 
 reset_proc
-mkproc 112 "$WT" "ORCA_TERMINAL_HANDLE=term_flags" /usr/bin/node --max-old-space-size=4096 /opt/cli/claude --continue
+mkproc 112 "$WT" "PLUGLY_TERMINAL_HANDLE=term_flags" /usr/bin/node --max-old-space-size=4096 /opt/cli/claude --continue
 OUT="$(la "$WT")"
 check "an interpreter with options still matches on the first non-option argument" '[ "$OUT" = "$(printf "112\tterm_flags\tclaude")" ]'
 
 reset_proc
-mkproc 116 "$WT" "ORCA_TERMINAL_HANDLE=term_req" /usr/bin/node -r ./preload.js /opt/cli/claude --continue
-mkproc 117 "$WT" "ORCA_TERMINAL_HANDLE=term_imp" /usr/bin/node --import ./hook.mjs --require=other.js /opt/cli/codex
+mkproc 116 "$WT" "PLUGLY_TERMINAL_HANDLE=term_req" /usr/bin/node -r ./preload.js /opt/cli/claude --continue
+mkproc 117 "$WT" "PLUGLY_TERMINAL_HANDLE=term_imp" /usr/bin/node --import ./hook.mjs --require=other.js /opt/cli/codex
 mkproc 118 "$WT" "" /usr/bin/node -r ./preload.js /opt/tools/build.js
 OUT="$(la "$WT" | sort -n)"
 check "node -r / --import take a value: the value is skipped, the next word is the command; a non-agent script stays a non-match" '[ "$OUT" = "$(printf "116\tterm_req\tclaude\n117\tterm_imp\tcodex")" ]'
@@ -103,30 +103,30 @@ OUT="$(la "$WT")"; RC=$?
 check "node -e / -p / bun -e: the word after inline code is an argument, not the command: exit 1" '[ "$RC" = 1 ] && [ -z "$OUT" ]'
 
 reset_proc
-mkproc 122 "$WT" "ORCA_TERMINAL_HANDLE=term_nonul" /usr/bin/node /opt/cli/x
+mkproc 122 "$WT" "PLUGLY_TERMINAL_HANDLE=term_nonul" /usr/bin/node /opt/cli/x
 printf '/usr/bin/node\0/opt/cli/claude' > "$P/122/cmdline"     # the last word has no closing NUL
 OUT="$(la "$WT")"; RC=$?
 check "a cmdline whose last word has no closing NUL still names the agent" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "122\tterm_nonul\tclaude")" ]'
 printf 'claude' > "$P/122/cmdline"
 OUT="$(la "$WT")"; RC=$?
 check "a one-word cmdline with no NUL at all still names the agent" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "122\tterm_nonul\tclaude")" ]'
-printf 'HOME=/h/x\0ORCA_TERMINAL_HANDLE=term_lastenv' > "$P/122/environ"   # the handle is the last variable, no closing NUL
+printf 'HOME=/h/x\0PLUGLY_TERMINAL_HANDLE=term_lastenv' > "$P/122/environ"   # the handle is the last variable, no closing NUL
 OUT="$(la "$WT")"
 check "an environ whose last variable has no closing NUL still gives its handle" '[ "$OUT" = "$(printf "122\tterm_lastenv\tclaude")" ]'
 
 reset_proc
-PTTY=0 mkproc 113 "$WT" "ORCA_TERMINAL_HANDLE=term_broker" /usr/bin/node /opt/codex/bin/codex app-server
+PTTY=0 mkproc 113 "$WT" "PLUGLY_TERMINAL_HANDLE=term_broker" /usr/bin/node /opt/codex/bin/codex app-server
 OUT="$(la "$WT")"; RC=$?
 check "a tty-less agent-named daemon (the codex app-server broker) is not a live lane: exit 1" '[ "$RC" = 1 ] && [ -z "$OUT" ]'
-PTTY=34816 PSTATE=Z mkproc 114 "$WT" "ORCA_TERMINAL_HANDLE=term_zombie" claude
+PTTY=34816 PSTATE=Z mkproc 114 "$WT" "PLUGLY_TERMINAL_HANDLE=term_zombie" claude
 OUT="$(la "$WT")"; RC=$?
 check "a zombie agent is not a live lane: exit 1, and not 'unreadable' either" '[ "$RC" = 1 ] && [ -z "$OUT" ]'
-mkproc 115 "$WT" "ORCA_TERMINAL_HANDLE=term_real" claude
+mkproc 115 "$WT" "PLUGLY_TERMINAL_HANDLE=term_real" claude
 OUT="$(la "$WT")"
 check "the real agent beside a broker and a zombie is the only row" '[ "$OUT" = "$(printf "115\tterm_real\tclaude")" ]'
 
 reset_proc
-mkproc 110 "$WT" "ORCA_TERMINAL_HANDLE=bad;rm -rf" claude
+mkproc 110 "$WT" "PLUGLY_TERMINAL_HANDLE=bad;rm -rf" claude
 mkproc 111 "$WT" "" codex
 OUT="$(la "$WT" | sort -n)"
 check "a handle with a shell metacharacter is dropped; a process without the variable has an empty handle" '[ "$OUT" = "$(printf "110\t\tclaude\n111\t\tcodex")" ]'
@@ -137,16 +137,16 @@ mkproc 150 "$WT" "" /usr/bin/vim notes.md
 rm -f "$P/150/cwd"                                   # a process of ours whose cwd we cannot read, and it is no agent
 OUT="$(la "$WT" 2>/dev/null)"; RC=$?
 check "unreadable cwd on a NON-agent process: exit 1 (none), not 3" '[ "$RC" = 1 ] && [ -z "$OUT" ]'
-mkproc 151 "$WT" "ORCA_TERMINAL_HANDLE=term_hidden" claude
+mkproc 151 "$WT" "PLUGLY_TERMINAL_HANDLE=term_hidden" claude
 rm -f "$P/151/cwd"
 la "$WT" >/dev/null 2>&1; RC=$?
 check "unreadable cwd on an AGENT-named process: exit 3 (cannot prove there is none)" '[ "$RC" = 3 ]'
-mkproc 152 "$WT" "ORCA_TERMINAL_HANDLE=term_real_2" claude
+mkproc 152 "$WT" "PLUGLY_TERMINAL_HANDLE=term_real_2" claude
 OUT="$(la "$WT" 2>/dev/null)"; RC=$?
 check "...and a readable agent beside it is still found: exit 0" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "152\tterm_real_2\tclaude")" ]'
 
 reset_proc
-mkproc 153 "$WT" "ORCA_TERMINAL_HANDLE=term_renamed" /opt/versions/2.1.4/bin/bin-x
+mkproc 153 "$WT" "PLUGLY_TERMINAL_HANDLE=term_renamed" /opt/versions/2.1.4/bin/bin-x
 printf 'claude\n' > "$P/153/comm"
 OUT="$(la "$WT")"; RC=$?
 check "a renamed or versioned path still matches on the kernel process name (comm)" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "153\tterm_renamed\tclaude")" ]'
@@ -156,7 +156,7 @@ check "an empty or blank agent list is refused: exit 2, never 'none'" '[ "$RC" =
 echo "--- live-agent.sh: configured agent names, usage, no /proc, unreadable entries"
 if command -v yq >/dev/null 2>&1; then
   printf 'schema: concertmaster.config/v1\nrespawn:\n  live_agents: [fooagent]\n' > "$ROOT/cfg-agents.yaml"
-  reset_proc; mkproc 120 "$WT" "ORCA_TERMINAL_HANDLE=term_foo" fooagent; mkproc 121 "$WT" "" claude
+  reset_proc; mkproc 120 "$WT" "PLUGLY_TERMINAL_HANDLE=term_foo" fooagent; mkproc 121 "$WT" "" claude
   OUT="$(CM_CONFIG="$ROOT/cfg-agents.yaml" CM_PROC_ROOT="$P" "$LA" "$WT")"
   check "respawn.live_agents in the config replaces the default list" '[ "$OUT" = "$(printf "120\tterm_foo\tfooagent")" ]'
 else
@@ -172,7 +172,7 @@ check "unknown flag: exit 2" '[ "$RC" = 2 ]'
 "$LA" --help >"$ROOT/help" 2>&1; RC=$?
 check "--help prints the header comment only: exit 0, starts at the title, ends at the exit-code paragraph, no code" '[ "$RC" = 0 ] && head -n 1 "$ROOT/help" | grep -q "^live-agent.sh: " && tail -n 1 "$ROOT/help" | grep -q "never respawns on them" && ! grep -Eq "^set -|^PROC=" "$ROOT/help"'
 
-reset_proc; mkproc 125 "$WT" "ORCA_TERMINAL_HANDLE=term_gate" claude
+reset_proc; mkproc 125 "$WT" "PLUGLY_TERMINAL_HANDLE=term_gate" claude
 CM_TEST=0 CM_PROC_ROOT="$P" "$LA" "$WT" >/dev/null 2>"$ROOT/err"
 check "CM_PROC_ROOT without CM_TEST=1 is ignored (the real /proc is scanned, not the fake one)" 'grep -q "needs CM_TEST=1" "$ROOT/err"'
 CM_PROC_ROOT="$ROOT/no-such-proc" "$LA" "$WT" >/dev/null 2>"$ROOT/err"; RC=$?
@@ -183,7 +183,7 @@ mkproc 130 "$WT" "" claude
 rm -f "$P/130/cmdline"
 OUT="$(la "$WT" 2>/dev/null)"; RC=$?
 check "an unreadable entry and no match: exit 3 (incomplete), never read as 'none'" '[ "$RC" = 3 ]'
-mkproc 131 "$WT" "ORCA_TERMINAL_HANDLE=term_ok" claude
+mkproc 131 "$WT" "PLUGLY_TERMINAL_HANDLE=term_ok" claude
 OUT="$(la "$WT" 2>/dev/null)"; RC=$?
 check "an unreadable entry beside a real match: still exit 0 with the match" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "131\tterm_ok\tclaude")" ]'
 
@@ -200,19 +200,19 @@ exec bash -c "$*"
 S
 chmod +x "$ROOT/bin/ssh"
 export STUB_SSH_LOG="$ROOT/ssh.log"; : > "$STUB_SSH_LOG"
-reset_proc; mkproc 140 "$WT" "ORCA_TERMINAL_HANDLE=term_remote" claude
+reset_proc; mkproc 140 "$WT" "PLUGLY_TERMINAL_HANDLE=term_remote" claude
 OUT="$(PATH="$ROOT/bin:$PATH" CM_PROC_ROOT="$P" CM_SSH_TARGET=fleet-box CM_SSH_EXPECT_HOSTNAME="$(hostname -s)" "$LA" "$WT" --host remote-1)"; RC=$?
 check "remote host: scanned over ssh to the target, match returned" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "140\tterm_remote\tclaude")" ] && head -n 1 "$STUB_SSH_LOG" | grep -qx fleet-box'
 check "remote host: the worktree reaches the remote shell as one quoted word" 'grep -q -- "--local --agents" "$STUB_SSH_LOG"'
 : > "$STUB_SSH_LOG"; reset_proc
 OUT="$(PATH="$ROOT/bin:$PATH" CM_PROC_ROOT="$P" CM_SSH_TARGET=fleet-box CM_SSH_EXPECT_HOSTNAME="$(hostname -s)" "$LA" "$WT" --host remote-1)"; RC=$?
 check "remote host, no agent there: exit 1" '[ "$RC" = 1 ]'
-reset_proc; mkproc 141 "$WT" "ORCA_TERMINAL_HANDLE=term_remote2" claude
+reset_proc; mkproc 141 "$WT" "PLUGLY_TERMINAL_HANDLE=term_remote2" claude
 OUT="$(PATH="$ROOT/bin:$PATH" CM_PROC_ROOT="$P" CM_SSH_TARGET=fleet-box CM_SSH_EXPECT_HOSTNAME="$(hostname -s)" "$LA" "$WT" --host remote-1)"; RC=$?
 check "remote host answering as the expected hostname: scanned" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "141\tterm_remote2\tclaude")" ]'
 PATH="$ROOT/bin:$PATH" CM_PROC_ROOT="$P" CM_SSH_TARGET=fleet-box CM_SSH_EXPECT_HOSTNAME=some-other-box "$LA" "$WT" --host remote-1 >/dev/null 2>"$ROOT/err"; RC=$?
 check "ssh target that is the wrong machine (CM_SSH_TARGET meant for another host): exit 3, not 1" '[ "$RC" = 3 ] && grep -qi "cannot check" "$ROOT/err"'
-reset_proc; mkproc 143 "$WT" "ORCA_TERMINAL_HANDLE=term_fqdn" claude
+reset_proc; mkproc 143 "$WT" "PLUGLY_TERMINAL_HANDLE=term_fqdn" claude
 OUT="$(PATH="$ROOT/bin:$PATH" CM_PROC_ROOT="$P" CM_SSH_TARGET=fleet-box CM_SSH_EXPECT_HOSTNAME="$(hostname -s).fleet.example.test" "$LA" "$WT" --host remote-1)"; RC=$?
 check "expected hostname given as a FQDN: matches the short name hostname -s returns" '[ "$RC" = 0 ] && [ "$OUT" = "$(printf "143\tterm_fqdn\tclaude")" ]'
 OUT="$(PATH="$ROOT/bin:$PATH" CM_PROC_ROOT="$P" CM_SSH_TARGET=fleet-box CM_SSH_EXPECT_HOSTNAME="$(hostname -s)X.fleet.example.test" "$LA" "$WT" --host remote-1 2>/dev/null)"; RC=$?
@@ -221,7 +221,7 @@ PATH="$ROOT/bin:$PATH" CM_PROC_ROOT="$P" CM_SSH_TARGET=down-host "$LA" "$WT" --h
 check "remote host unreachable: exit 3, not 1" '[ "$RC" = 3 ] && grep -q "cannot check" "$ROOT/err"'
 CM_SSH_TARGET="-oProxyCommand=x" "$LA" "$WT" --host remote-1 >/dev/null 2>&1; RC=$?
 check "an ssh target that looks like an option is refused: exit 3" '[ "$RC" = 3 ]'
-reset_proc; mkproc 142 "$WT" "ORCA_TERMINAL_HANDLE=term_secs" claude
+reset_proc; mkproc 142 "$WT" "PLUGLY_TERMINAL_HANDLE=term_secs" claude
 for bad in abc 1.5 -3 0 00 000 ""; do
   # shellcheck disable=SC2034  # OUT is read inside the eval-ed check below
   OUT="$(PATH="$ROOT/bin:$PATH" CM_PROC_ROOT="$P" CM_SSH_TARGET=fleet-box CM_SSH_EXPECT_HOSTNAME="$(hostname -s)" CM_LIVE_AGENT_SSH_S="$bad" "$LA" "$WT" --host remote-1 2>"$ROOT/err")"; RC=$?
@@ -270,53 +270,31 @@ cm_worker_set_handle --by-path local "$WT" term_y 2>/dev/null
 RC=$?
 check "--by-path with two workers at that path: exit 5, nothing guessed" '[ "$RC" = 5 ] && cmp -s "$ROOT/before.json" "$CM_HOME/ledger.json"'
 
-echo "--- live-agent.sh: the Plugly terminal handle (PLUGLY_TERMINAL_HANDLE first, else ORCA_TERMINAL_HANDLE)"
+echo "--- live-agent.sh: the Plugly terminal handle (PLUGLY_TERMINAL_HANDLE)"
 # penv <pid> <printf-format> [args]: replace one fake pid's environ; the format carries its own \0 separators, so either order is testable
 # shellcheck disable=SC2059  # the format carries the NUL separators on purpose
 penv() { local pid="$1" fmt="$2"; shift 2; printf "$fmt" "$@" > "$P/$pid/environ"; }
 handle_row() { CM_PROC_ROOT="$P" "$LA" "$WT" 2>/dev/null | cut -f2; }
 reset_proc; mkproc 301 "$WT" "" claude
 penv 301 'HOME=/h\0PLUGLY_TERMINAL_HANDLE=term_plug\0PATH=/p\0'
-check "plugly (a): only PLUGLY_TERMINAL_HANDLE set: that is the handle" '[ "$(handle_row)" = term_plug ]'
-penv 301 'HOME=/h\0ORCA_TERMINAL_HANDLE=term_orca\0PATH=/p\0'
-check "plugly (b): only ORCA_TERMINAL_HANDLE set: that is the handle (unchanged)" '[ "$(handle_row)" = term_orca ]'
-# both set, non-empty and different is AMBIGUOUS (an agent in an Orca terminal can carry a Plugly handle it inherited, or the
-# reverse): no handle, whichever comes first, and the process is still a row (so lane-handles.sh sees an agent with no handle)
-penv 301 'ORCA_TERMINAL_HANDLE=term_orca\0PLUGLY_TERMINAL_HANDLE=term_plug\0'
-check "plugly (c1): both set and different, ORCA first in the environ: ambiguous, empty handle, still one row" '[ -z "$(handle_row)" ] && [ "$(CM_PROC_ROOT="$P" "$LA" "$WT" | wc -l)" = 1 ]'
-penv 301 'PLUGLY_TERMINAL_HANDLE=term_plug\0ORCA_TERMINAL_HANDLE=term_orca\0'
-check "plugly (c2): both set and different, PLUGLY first in the environ: ambiguous, empty handle" '[ -z "$(handle_row)" ]'
-penv 301 'ORCA_TERMINAL_HANDLE=term_orca\0HOME=/h\0PLUGLY_TERMINAL_HANDLE=term_plug'
-check "plugly (c3): PLUGLY is the last variable with no closing NUL, ORCA before it: still read, ambiguous, empty handle" '[ -z "$(handle_row)" ]'
-penv 301 'ORCA_TERMINAL_HANDLE=term_live_orca\0PLUGLY_TERMINAL_HANDLE=term_inherited_plugly\0'
-check "plugly (c4): an agent in an Orca terminal with an inherited PLUGLY handle: neither handle is reported" '[ -z "$(handle_row)" ]'
-check "plugly (c5): the row keeps its format (pid, empty handle, agent)" '[ "$(CM_PROC_ROOT="$P" "$LA" "$WT" 2>/dev/null)" = "301		claude" ]'
-penv 301 'PLUGLY_TERMINAL_HANDLE=term_same\0ORCA_TERMINAL_HANDLE=term_same\0'
-check "plugly (d): both set and equal: that handle" '[ "$(handle_row)" = term_same ]'
-penv 301 'ORCA_TERMINAL_HANDLE=term_same\0HOME=/h\0PLUGLY_TERMINAL_HANDLE=term_same\0'
-check "plugly (d2): both set and equal, ORCA first: that handle" '[ "$(handle_row)" = term_same ]'
-penv 301 'PLUGLY_TERMINAL_HANDLE=\0ORCA_TERMINAL_HANDLE=term_orca\0'
-check "plugly (e1): PLUGLY set but empty (first), ORCA set: ORCA" '[ "$(handle_row)" = term_orca ]'
-penv 301 'ORCA_TERMINAL_HANDLE=term_orca\0PLUGLY_TERMINAL_HANDLE=\0'
-check "plugly (e2): PLUGLY set but empty (last), ORCA set: ORCA" '[ "$(handle_row)" = term_orca ]'
+check "plugly (a): PLUGLY_TERMINAL_HANDLE set: that is the handle" '[ "$(handle_row)" = term_plug ]'
+penv 301 'HOME=/h\0PLUGLY_TERMINAL_HANDLE=term_plug'
+check "plugly (b): PLUGLY_TERMINAL_HANDLE as last var with no closing NUL: still read" '[ "$(handle_row)" = term_plug ]'
+check "plugly (b2): the row keeps its format (pid, handle, agent)" '[ "$(CM_PROC_ROOT="$P" "$LA" "$WT" 2>/dev/null)" = "301	term_plug	claude" ]'
 penv 301 'PLUGLY_TERMINAL_HANDLE=\0'
-check "plugly (e3): PLUGLY set but empty and no ORCA: empty handle" '[ -z "$(handle_row)" ]'
+check "plugly (c): PLUGLY set but empty: empty handle" '[ -z "$(handle_row)" ]'
 for hostile in '-x' 'a b' 'a;b' '-'; do
   penv 301 'PLUGLY_TERMINAL_HANDLE=%s\0' "$hostile"
-  check "plugly (f): hostile PLUGLY value '$hostile': empty handle, the process is still a row" '[ -z "$(handle_row)" ] && [ "$(CM_PROC_ROOT="$P" "$LA" "$WT" | wc -l)" = 1 ]'
-  penv 301 'ORCA_TERMINAL_HANDLE=term_orca\0PLUGLY_TERMINAL_HANDLE=%s\0' "$hostile"
-  check "plugly (f): hostile PLUGLY value '$hostile' beside a clean ORCA one: still empty, never falls back to the ORCA handle" '[ -z "$(handle_row)" ]'
+  check "plugly (d): hostile PLUGLY value '$hostile': empty handle, the process is still a row" '[ -z "$(handle_row)" ] && [ "$(CM_PROC_ROOT="$P" "$LA" "$WT" | wc -l)" = 1 ]'
 done
-penv 301 'PLUGLY_TERMINAL_HANDLE=bad\nterm_orca\0'
-check "plugly (f): a newline inside the PLUGLY value: empty handle, one row" '[ -z "$(handle_row)" ] && [ "$(CM_PROC_ROOT="$P" "$LA" "$WT" | wc -l)" = 1 ]'
-penv 301 'PLUGLY_TERMINAL_HANDLE=-x\0ORCA_TERMINAL_HANDLE=-y\0'
-check "plugly (f): hostile ORCA value with no PLUGLY: empty handle, as before" '[ -z "$(handle_row)" ]'
+penv 301 'PLUGLY_TERMINAL_HANDLE=bad\nterm_plug\0'
+check "plugly (d): a newline inside the PLUGLY value: empty handle, one row" '[ -z "$(handle_row)" ] && [ "$(CM_PROC_ROOT="$P" "$LA" "$WT" | wc -l)" = 1 ]'
 penv 301 'PLUGLY_TERMINAL_HANDLE=term_first\0HOME=/h\0PLUGLY_TERMINAL_HANDLE=term_last\0'
-check "plugly (dup): PLUGLY_TERMINAL_HANDLE twice with different values: the FIRST one counts" '[ "$(handle_row)" = term_first ]'
-penv 301 'ORCA_TERMINAL_HANDLE=term_first\0ORCA_TERMINAL_HANDLE=term_last\0'
-check "plugly (dup): ORCA_TERMINAL_HANDLE twice with different values and no PLUGLY: the FIRST one counts" '[ "$(handle_row)" = term_first ]'
-penv 301 'PLUGLY_TERMINAL_HANDLE=term_x\0ORCA_TERMINAL_HANDLE=term_x\0PLUGLY_TERMINAL_HANDLE=term_y\0'
-check "plugly (dup): a later different PLUGLY value does not make an equal pair ambiguous (the FIRST counts)" '[ "$(handle_row)" = term_x ]'
+check "plugly (dup1): PLUGLY_TERMINAL_HANDLE twice with different values: the FIRST one counts" '[ "$(handle_row)" = term_first ]'
+penv 301 'PLUGLY_TERMINAL_HANDLE=\0PLUGLY_TERMINAL_HANDLE=term_late\0HOME=/h\0'
+check "plugly (dup2): an empty first PLUGLY_TERMINAL_HANDLE counts, later one ignored: empty handle" '[ -z "$(handle_row)" ]'
+penv 301 'HOME=/h\0'
+check "plugly: unset PLUGLY_TERMINAL_HANDLE: empty handle, one row" '[ -z "$(handle_row)" ] && [ "$(CM_PROC_ROOT="$P" "$LA" "$WT" | wc -l)" = 1 ]'
 # the rule lives in lib.sh cm_environ_handle; live-agent.sh carries a byte for byte copy (it is streamed to a remote bash with no lib.sh)
 fn_text() { awk '/^cm_environ_handle\(\) \{$/ { f = 1 } f { print } f && /^\}$/ { exit }' "$1"; }
 check "cm_environ_handle: the live-agent.sh copy is byte for byte the lib.sh one" '[ -n "$(fn_text "$SCRIPTS/lib.sh")" ] && [ "$(fn_text "$SCRIPTS/lib.sh")" = "$(fn_text "$LA")" ]'

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # resume-flow.sh: integration test for roster.sh and resume.sh with a STUBBED
-# orca. A synthetic roster holds live, dead, offline, duplicate, missing and
-# failed rows; the stub records every orca call and the test asserts which
+# plugly. A synthetic roster holds live, dead, offline, duplicate, missing and
+# failed rows; the stub records every plugly call and the test asserts which
 # calls were made (and, more important, which were not), plus the table.
-# Touches nothing outside a mktemp dir. No real orca, no network.
+# Touches nothing outside a mktemp dir. No real plugly, no network.
 #
 #   scripts/test/resume-flow.sh         # exit 0 when every case passes
-# shellcheck disable=SC2016  # check bodies are single-quoted on purpose: they are eval-ed later
+# shellcheck disable=SC2016,SC2034  # check bodies are single-quoted on purpose: they are eval-ed later, so a variable read only there looks unused
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # Hermetic config: never the project config.yaml next to scripts/.
@@ -27,8 +27,8 @@ cp "$(command -v sleep)" "$ROOT/bin/claude"
 PROC_PID=$!
 PROCWT="$(cd "$ROOT/wtproc" && pwd -P)"
 
-# ---- stubbed orca -------------------------------------------------------------
-cat > "$STUB/orca" <<'S'
+# ---- stubbed plugly -----------------------------------------------------------
+cat > "$STUB/plugly" <<'S'
 #!/usr/bin/env bash
 # Records the call, serves fixtures. Env: STUB_DIR.
 echo "$*" >> "$STUB_DIR/calls.log"
@@ -39,7 +39,20 @@ case "$1 $2" in
     [ -f "$STUB_DIR/ps-$env.json" ] || { echo "host offline" >&2; exit 1; }
     c=$(( $(cat "$STUB_DIR/pscount-$env" 2>/dev/null || echo 0) + 1 )); echo "$c" > "$STUB_DIR/pscount-$env"
     if [ "$c" -gt 1 ] && [ -f "$STUB_DIR/steal-lock" ]; then echo 99999 > "$CM_HOME/resume.lock/pid"; fi
+    # flip-asleep: the lane is put to sleep (or its state damaged) between the census and the create; the file holds the JSON state value
+    if [ "$c" -gt 1 ] && [ -f "$STUB_DIR/flip-asleep" ]; then jq --argjson v "$(cat "$STUB_DIR/flip-asleep")" '.workers |= map_values(.state = $v)' "$CM_HOME/ledger.json" > "$CM_HOME/ledger.flip" && mv "$CM_HOME/ledger.flip" "$CM_HOME/ledger.json"; fi
+    # flip-raw: the ledger file is replaced by these bytes between the census and the create (null, a workers that is false or a list, a key written twice)
+    if [ "$c" -gt 1 ] && [ -f "$STUB_DIR/flip-raw" ]; then cp "$STUB_DIR/flip-raw" "$CM_HOME/ledger.json"; fi
+    # flip-jq: any jq program over the ledger between the census and the create (a row damaged after the roster was built)
+    if [ "$c" -gt 1 ] && [ -f "$STUB_DIR/flip-jq" ]; then jq -f "$STUB_DIR/flip-jq" "$CM_HOME/ledger.json" > "$CM_HOME/ledger.flip" && mv "$CM_HOME/ledger.flip" "$CM_HOME/ledger.json"; fi
     if [ "$c" -gt 1 ] && [ -f "$STUB_DIR/ps-$env.late.json" ]; then cat "$STUB_DIR/ps-$env.late.json"; else cat "$STUB_DIR/ps-$env.json"; fi ;;
+  "terminal list")
+    # the per-host terminal census resume.sh reads; no terms-<env>.json means the list cannot be read
+    env=local; K=--environment; v="$(arg "$@")"; [ -n "$v" ] && env="$v"
+    [ -f "$STUB_DIR/terms-$env.json" ] || { echo "terminal list unavailable" >&2; exit 1; }
+    # terms-<env>.late.json, when present, is what every list call after the first one sees (the re-check before a create)
+    c=$(( $(cat "$STUB_DIR/tlcount-$env" 2>/dev/null || echo 0) + 1 )); echo "$c" > "$STUB_DIR/tlcount-$env"
+    if [ "$c" -gt 1 ] && [ -f "$STUB_DIR/terms-$env.late.json" ]; then cat "$STUB_DIR/terms-$env.late.json"; else cat "$STUB_DIR/terms-$env.json"; fi ;;
   "terminal create")
     K=--worktree; sel="$(arg "$@")"
     case "$sel" in *fail-lane*) echo '{"ok":false}'; exit 1 ;; esac
@@ -67,11 +80,11 @@ case "$1 $2" in
     fi ;;
   "terminal send")
     echo '{"ok":true,"result":{"send":{"accepted":true}}}' ;;
-  *) echo "stub orca: unexpected call: $*" >&2; exit 2 ;;
+  *) echo "stub plugly: unexpected call: $*" >&2; exit 2 ;;
 esac
 S
-chmod +x "$STUB/orca"
-export STUB_DIR="$STUB" ORCA_CLI_COMMAND="$STUB/orca"
+chmod +x "$STUB/plugly"
+export STUB_DIR="$STUB" PLUGLY_CLI_COMMAND="$STUB/plugly"
 export CM_TEST=1
 export CM_TEST_CLAUDE_CWDS_CMD="cat $STUB/cwds.txt"
 
@@ -106,7 +119,7 @@ ps_row() { # ps_row <path> <panes> <liveTerminalCount> [worktreeId]: panes = num
   ps_row /x/sub-lane 0 1                 # live through a claude process inside a subdirectory
   ps_row /x/idshared 0 0                 # two roster rows, different paths, one worktree id: no create
   ps_row /x/variant 0 0                  # two roster rows, /x/variant and /x/./variant/: no create
-  ps_row /x/byid-live 0 0 wt-byid-live   # roster path stale, matched by id; the process is in Orca's path
+  ps_row /x/byid-live 0 0 wt-byid-live   # roster path stale, matched by id; the process is in Plugly's path
   ps_row /x/byid 0 0 wt-by-id            # roster path differs, matched by worktreeId
   ps_row "$PROCWT" 0 1                   # a real claude-named process owns this cwd: live
 } | jq -s '{ok: true, result: {worktrees: ., totalCount: length}}' > "$STUB/ps-local.json"
@@ -117,6 +130,17 @@ jq '.result.worktrees |= map(if .path == "/x/late-lane" then .liveTerminalCount 
   jq -cn '{worktreeId: "wt-rn", path: "/y/remote-nocount", agents: [{paneKey: "p0", parentPaneKey: null, state: "working"}]}'
   jq -cn '{worktreeId: "wt-rf", path: "/y/remote-nofield"}'; } | jq -s '{ok: true, result: {worktrees: ., totalCount: length}}' > "$STUB/ps-remote-1.json"
 printf '%s\n' /x/epic-pid /x/epic-pid /x/research /x/sub-lane/inner /x/byid-live > "$STUB/cwds.txt"
+# terms_from_ps <ps.json>: the terminal list that goes with a worktree ps fixture. Per worktree: one identified (claude)
+# terminal for each agent entry, up to liveTerminalCount, and a bare shell (agentIdentity null) for every terminal left over.
+terms_from_ps() {
+  jq -c '{ok: true, result: {terminals: [ .result.worktrees[] | select((.liveTerminalCount // 0) > 0) as $w
+      | ($w.agents // [] | length) as $na | ($w.liveTerminalCount) as $n | ([$na, $n] | min) as $k
+      | ( [range(0; $k)] | map({handle: "t-\($w.worktreeId)-a\(.)", worktreeId: $w.worktreeId, worktreePath: $w.path, tabId: "tab\(.)", leafId: "leaf0", agentIdentity: "claude"}) )
+        + ( [range(0; $n - $k)] | map({handle: "t-\($w.worktreeId)-s\(.)", worktreeId: $w.worktreeId, worktreePath: $w.path, tabId: "sh\(.)", leafId: "leaf0", agentIdentity: null}) ) | .[] ]}}
+    | .result.totalCount = (.result.terminals | length)' "$1"
+}
+terms_from_ps "$STUB/ps-local.json" > "$STUB/terms-local.json"
+terms_from_ps "$STUB/ps-remote-1.json" > "$STUB/terms-remote-1.json"
 
 row() { # row <lane> <host> <path> <current> [agent] [state] [worktreeId]
   local agent='"claude"' wid=null; [ -n "${5:-}" ] && agent="\"$5\""; [ "${5:-}" = NONE ] && agent=null
@@ -208,7 +232,7 @@ check "menu only in the replayed transcript, Claude at the bottom: nudged" 'has_
 check "live agent appeared since the census: re-check stops the create" 'has_line "late-lane +live +live agent appeared since the census"'
 check "two roster rows on one worktree: one decision, none acted"   'has_line "shared-a +duplicate +roster rows share" && has_line "shared-b +duplicate +roster rows share" && has_line "^ask Owner: shared-a: several roster rows"'
 check "matched by worktreeId when the roster path differs"          'has_line "byid-lane +dead +.*nudged \(#4721\)"'
-check "matched by id with a stale roster path: the process check uses Orca's path" 'has_line "byid-live +live +left alone"'
+check "matched by id with a stale roster path: the process check uses Plugly's path" 'has_line "byid-live +live +left alone"'
 check "claude process inside a subdirectory counts as live"         'has_line "sub-lane +live +left alone"'
 check "nudge text has no shell metacharacter, quote or backtick"    'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "migrate a")"; [ -n "$line" ] && ! printf "%s" "$line" | grep -q "[;|&<>\`$\"]" && ! printf "%s" "$line" | grep -q "[$(printf "\047")]"'
 check "one worktree id, two roster paths: duplicate, none acted" 'has_line "idshared-a +duplicate +roster rows resolve to one worktree" && has_line "idshared-b +duplicate +roster rows resolve to one worktree"'
@@ -241,14 +265,16 @@ echo "--- dry run"
 OUT="$("$SCRIPTS/resume.sh" --dry-run 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "dry run: no create, no send"                '[ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
 check "dry run: dead row reported as would resume" 'has_line "dev-sweeper +dead +would claude --continue --model sonnet, nudge \(#4612\)"'
+check "terminal list read once per reachable host (local, remote-1), not once per row" '[ "$(printf "%s\n" "$CALLS" | grep -c "^terminal list")" = 2 ] && printf "%s\n" "$CALLS" | grep "^terminal list" | grep -q -- "--environment remote-1 --limit 500" && printf "%s\n" "$CALLS" | grep "^terminal list" | grep -vq -- "--environment"'
 
 echo "--- roster.sh"
-cat > "$CM_HOME/ledger.json" <<'J'
+FAKE_TOK="ghp""_abcdefghijkl1234"   # built at run time from two pieces: no token-shaped literal in this file
+cat > "$CM_HOME/ledger.json" <<J
 {"updatedAt": "2026-10-13T08:00:00Z",
  "prs": {"r#4612": {"number": 4612, "driver": "w-dev"}, "r#4637": {"number": 4637, "driver": "w-dev"}, "r#1": {"number": 1, "driver": "w-other"}},
  "workers": {
   "w-dev":  {"lane": "dev-sweeper", "host": "local", "agent": "claude", "model": "sonnet", "path": "/x/dev-sweeper", "terminal": "term_4535d409",
-             "model": "sonnet", "beadsEpic": "acme-dev", "task": "#4612 calendar export ghp_abcdefghijkl1234",
+             "beadsEpic": "acme-dev", "task": "#4612 calendar export $FAKE_TOK",
              "lastComment": "cm:idle 8 open beads", "updatedAt": "2026-10-13T08:00:00Z", "secret": "must-not-appear"},
   "w-gone": {"lane": "x", "host": "local", "path": "/x/gone", "state": "gone"},
   "w-done": {"lane": "y", "host": "local", "path": "/x/done", "state": "retired"}}}
@@ -259,11 +285,25 @@ check "roster written with mode 600"               '[ "$(stat -c %a "$R" 2>/dev/
 check "roster holds the active row only"           '[ "$(grep -c "^- lane:" "$R")" = 1 ] && grep -q "lane: \"dev-sweeper\"" "$R"'
 check "roster carries the spec fields"             'for k in lane host worktree terminal model beadsEpic current prs state updatedAt; do grep -Eq "^(- |  )$k:" "$R" || { echo "missing $k" >&2; exit 1; }; done'
 check "prs come from the PRs this worker drives"   'grep -q "prs: \[4612,4637\]" "$R"'
-check "token-shaped text redacted, no extra fields" '! grep -q "ghp_abcdefghijkl1234\|must-not-appear" "$R" && grep -q "\[redacted\]" "$R"'
+check "token-shaped text redacted, no extra fields" '! grep -q "$FAKE_TOK\|must-not-appear" "$R" && grep -q "\[redacted\]" "$R"'
 check "no temp file left behind"                   '[ -z "$(ls -A "$CM_HOME" | grep "^\.roster")" ]'
 cp "$R" "$ROOT/roster.before"
 echo not-json > "$CM_HOME/ledger.json"
 check "unreadable ledger: roster untouched, exit 1" '! "$SCRIPTS/roster.sh" 2>/dev/null && cmp -s "$R" "$ROOT/roster.before"'
+# A ledger whose workers is false, a list or text, or that writes a key twice under workers, is not a worker map: the roster would be EMPTY (every lane gone) or built from the last of
+# two equal keys. The existing roster is left untouched, exit 1, the reason said. Mutant: the gate off writes an empty roster for workers false.
+for c in 'workers false|{"workers":false}' 'workers []|{"workers":[]}' 'workers text|{"workers":"x"}' 'ledger null|null' 'repeated key|{"workers":{"w-dev":{"lane":"dev-sweeper","host":"local","path":"/x/dev-sweeper","state":"asleep","state":"running"}}}'; do
+  printf '%s\n' "${c#*|}" > "$CM_HOME/ledger.json"
+  check "roster: ledger gate (${c%%|*}): roster untouched, exit 1, the reason said" '! "$SCRIPTS/roster.sh" 2>"$ROOT/roster.err" && cmp -s "$R" "$ROOT/roster.before" && grep -Eq "cannot be read|unreadable" "$ROOT/roster.err"'
+done
+MUTRO="$ROOT/mut-roster"; mkdir -p "$MUTRO" && cp -R "$SCRIPTS"/. "$MUTRO"/ 2>/dev/null
+sed -i.bak 's/^if ! GATE_WHY="\$(cm_workers_gate "\$LEDGER")"; then$/if false; then/' "$MUTRO/roster.sh"
+if ! cmp -s "$SCRIPTS/roster.sh" "$MUTRO/roster.sh"; then
+  printf '%s\n' '{"workers":false}' > "$CM_HOME/ledger.json"
+  check "roster: mutant with the gate off: workers false writes a roster again (caught)" '"$MUTRO/roster.sh" >/dev/null 2>&1; ! cmp -s "$R" "$ROOT/roster.before"'
+  cp "$ROOT/roster.before" "$R"
+else check "roster: mutant: the sed matches roster.sh" "no" "yes"; fi
+echo not-json > "$CM_HOME/ledger.json"   # the state the sections below were written against
 
 echo "--- resume with a missing roster"
 cat > "$CM_HOME/ledger.json" <<'J'
@@ -274,7 +314,7 @@ rm -f "$R"; : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "
 OUT="$("$SCRIPTS/resume.sh" 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "missing roster: rewritten from ledger, then resumed" '[ -s "$R" ] && has_line "dev-sweeper +dead +claude --continue --model sonnet, nudged \(#4612\)"'
 rm -f "$R" "$CM_HOME/ledger.json"; : > "$STUB/calls.log"
-check "no roster and no ledger: exit 1, no orca call" '! "$SCRIPTS/resume.sh" >/dev/null 2>&1 && [ ! -s "$STUB/calls.log" ]'
+check "no roster and no ledger: exit 1, no plugly call" '! "$SCRIPTS/resume.sh" >/dev/null 2>&1 && [ ! -s "$STUB/calls.log" ]'
 
 echo "--- stale roster: a worker the ledger retired is not resumed"
 cat > "$CM_HOME/ledger.json" <<'J'
@@ -288,6 +328,22 @@ touch -d '2 hours ago' "$R" 2>/dev/null || touch -t 202610130600 "$R"
 OUT="$("$SCRIPTS/resume.sh" 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "stale roster rewritten: retired worker left out" '! has_line "ghost-retired" && has_line "dev-sweeper +dead"'
 check "retired worker's tree got no create or send"   '! printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)" | grep -q "blind-lane"'
+
+echo "--- roster.sh: a row with a field of the wrong type is left out and named"
+# a host or an agent that is a list is not text: roster.sh must not pass the row on (a reader further on would join the list into text and read it as a plain host or agent)
+for FRAG in '"host":["local"],"agent":"claude"' '"host":"local","agent":["claude"]' '"host":"local","agent":"claude","standing":"true"' '"host":"local","agent":"claude"'; do
+cat > "$CM_HOME/ledger.json" <<J
+{"updatedAt": "2026-10-13T09:00:00Z",
+ "workers": {"w-bad": {"lane": "bad-lane", "path": "/x/bad-lane", "task": "#1 bad", "state": "running", $FRAG},
+             "w-ok": {"lane": "ok-lane", "host": "local", "agent": "claude", "path": "/x/ok-lane", "task": "#2 ok", "state": "running"}}}
+J
+RO="$("$SCRIPTS/roster.sh" --stdout 2>"$ROOT/roster.err")"
+if [ "$FRAG" = '"host":"local","agent":"claude"' ]; then
+  check "roster control (plain host and agent): the row is listed and nothing is named" 'printf "%s\n" "$RO" | grep -q "bad-lane" && printf "%s\n" "$RO" | grep -q "ok-lane" && ! grep -q "wrong type" "$ROOT/roster.err"'
+else
+  check "roster: a row with $FRAG is left out, its neighbour is listed, the row is named" '! printf "%s\n" "$RO" | grep -q "bad-lane" && printf "%s\n" "$RO" | grep -q "ok-lane" && grep -q "left out of the roster.*w-bad" "$ROOT/roster.err"'
+fi
+done
 
 echo "--- one row only (what the tick's standing-dead uses)"
 cat > "$CM_HOME/ledger.json" <<'J'
@@ -364,6 +420,28 @@ J
 "$SCRIPTS/lane-journal.sh" append lane-a 'PRIVATE note of the retired lane'
 jrun /x/idle-lane
 check "a gone standing record at a reused path: the new tenant gets no journal" '[ "$(sends)" = 1 ] && ! printf "%s\n" "$CALLS" | grep -q "PRIVATE note"'
+# AT-B: the same record with its state damaged ("Gone", "gone ", false: not a known state): two rows answer at this path and one of them is
+# unknown, so nothing is sent to the new tenant at all (fail closed, and so no journal either); a standing that is the text "true" still counts
+# as standing for a running lane (control)
+for bad in '"Gone"' '"gone "' false 7; do
+  jq --argjson v "$bad" '.workers["w-old"].state = $v' "$CM_HOME/ledger.json" > "$CM_HOME/ledger.t" && mv "$CM_HOME/ledger.t" "$CM_HOME/ledger.json"
+  jrun /x/idle-lane
+  check "AT-B old record state $bad at a reused path: left alone (unknown state, or an unreadable row), nothing sent, no journal" 'has_line "lane-b +(unknown|held) +(the ledger state of this worktree is not a known state|the ledger cannot say which worker owns this worktree)" && [ "$(sends)" = 0 ] && ! printf "%s\n" "$CALLS" | grep -q "PRIVATE lane note"'
+done
+cat > "$CM_HOME/ledger.json" <<'J'
+{"updatedAt": "2026-10-13T09:00:00Z",
+ "workers": {"w-dev": {"lane": "lane-a", "standing": "true", "host": "local", "agent": "claude", "path": "/x/dev-sweeper", "task": "#4612 calendar export", "lastComment": "cm:running"}}}
+J
+jrun /x/dev-sweeper
+# a standing of the wrong type (the text "true") is a row field of the wrong type: roster.sh leaves the row out of the resume list and names it, so nothing is created or sent
+# (the typed boundary holds it; it is never read as "not standing" and never resumed on a guess)
+check "AT-B a standing that is the text true is held with the row named, never resumed as a non-standing lane" '[ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && ! printf "%s\n" "$CALLS" | grep -q "Your lane journal"'
+"$SCRIPTS/lane-journal.sh" append lane-a 'PRIVATE note of the retired lane'
+cat > "$CM_HOME/ledger.json" <<'J'
+{"updatedAt": "2026-10-13T09:00:00Z",
+ "workers": {"w-old": {"lane": "lane-a", "standing": true, "state": "gone", "host": "local", "agent": "claude", "path": "/x/idle-lane", "task": "old", "lastComment": "cm:done"},
+             "w-new": {"lane": "lane-b", "host": "local", "agent": "claude", "path": "/x/idle-lane", "task": "#14 new tenant", "lastComment": "cm:running"}}}
+J
 rm -rf -- "${CM_HOME:?}/lanes"
 # a standing row with no lane name must not fall back to its worker id (a worker id is not a lane name)
 cat > "$CM_HOME/ledger.json" <<'J'
@@ -383,6 +461,121 @@ jrun /y/remote-dead
 check "a standing agent on another host is nudged but gets no journal (its journal lives on that host)" '[ "$(sends)" = 1 ] && ! printf "%s\n" "$CALLS" | grep -q "Your lane journal"'
 rm -rf -- "${CM_HOME:?}/lanes"
 
+# a lead put to sleep after the census is not revived: the re-check reads the ledger row again
+cat > "$CM_HOME/ledger.json" <<'J'
+{"updatedAt": "2026-10-13T09:00:00Z",
+ "workers": {"w-dev": {"lane": "dev-sweeper", "host": "local", "agent": "claude", "model": "sonnet", "path": "/x/dev-sweeper", "task": "#4612 calendar export", "lastComment": "cm:running", "state": "running"}}}
+J
+: > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"; echo '"asleep"' > "$STUB/flip-asleep"
+OUT="$("$SCRIPTS/resume.sh" --lane dev-sweeper 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
+rm -f "$STUB/flip-asleep"; rm -rf -- "${CM_HOME:?}/resume.lock"
+check "asleep since the census: skipped, no terminal created" 'has_line "dev-sweeper +asleep +put to sleep since the census" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
+# The row is damaged after the census ("Asleep", "asleep ", false, 7: a near miss or a wrong type of asleep): the re-check reads it as
+# not-known, so nothing is created and nothing is sent (a lead put to sleep on purpose is never revived by a typo). Control: "running" proceeds.
+for bad in '"Asleep"' '"asleep "' false 7 '"Parked"' running; do
+  cat > "$CM_HOME/ledger.json" <<'J'
+{"updatedAt": "2026-10-13T09:00:00Z",
+ "workers": {"w-dev": {"lane": "dev-sweeper", "host": "local", "agent": "claude", "model": "sonnet", "path": "/x/dev-sweeper", "task": "#4612 calendar export", "lastComment": "cm:running", "state": "running"}}}
+J
+  : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
+  case "$bad" in running) printf '"running"' > "$STUB/flip-asleep" ;; *) printf '%s' "$bad" > "$STUB/flip-asleep" ;; esac
+  OUT="$("$SCRIPTS/resume.sh" --lane dev-sweeper 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
+  rm -f "$STUB/flip-asleep"; rm -rf -- "${CM_HOME:?}/resume.lock"
+  if [ "$bad" = running ]; then
+    check "control: state running at the re-check proceeds (a terminal is created)" '[ "$(creates)" = 1 ]'
+  else
+    check "state $bad at the re-check: unknown, no terminal created, nothing sent" 'has_line "dev-sweeper +unknown +the ledger state of this worktree is not a known state" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
+  fi
+done
+# Hidden rows: the row is damaged after the census in a way that hides it from the path match (the whole row false, its path false, its host
+# a number or blank, a second row that is not an object, workers not an object): "no row" is never read as "not asleep", so nothing is created.
+# Control: an intact ledger at the re-check proceeds.
+for flip in '.workers["w-dev"] = false' '.workers["w-dev"].path = false' '.workers["w-dev"].host = 7' '.workers["w-dev"].host = ""' '.workers["w-ghost"] = null' '.workers = false' '.workers["w-dev"].path = "  "' 'del(.workers["w-ghost"])'; do
+  cat > "$CM_HOME/ledger.json" <<'J'
+{"updatedAt": "2026-10-13T09:00:00Z",
+ "workers": {"w-dev": {"lane": "dev-sweeper", "host": "local", "agent": "claude", "model": "sonnet", "path": "/x/dev-sweeper", "task": "#4612 calendar export", "lastComment": "cm:running", "state": "running"}}}
+J
+  : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
+  printf '%s' "$flip" > "$STUB/flip-jq"
+  OUT="$("$SCRIPTS/resume.sh" --lane dev-sweeper 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
+  rm -f "$STUB/flip-jq"; rm -rf -- "${CM_HOME:?}/resume.lock"
+  case "$flip" in
+    'del('*) check "hidden row control: an intact ledger at the re-check proceeds ($flip)" '[ "$(creates)" = 1 ]' ;;
+    *) check "hidden row re-check ($flip): unknown, no terminal created, nothing sent" '[ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && has_line "dev-sweeper +unknown +the ledger (holds a worker row that cannot be read|state of this worktree is not a known state|unreadable|cannot be read at the re-check)"' ;;
+  esac
+done
+# The ledger file is damaged after the census so that it is not ONE object with a worker map and no repeated key: `null`, workers false or a list, and a row that writes
+# state twice ("asleep" first, "running" last: jq keeps the last). The re-check used to count "0 0 0" and the resume went on. Now it holds: no terminal created, nothing sent. The same damage
+# BEFORE the run is held by roster.sh (cm_workers_gate), then by the re-check. Mutant: both gates off and every one of them resumes again.
+RAWBASE='{"updatedAt": "2026-10-13T09:00:00Z", "workers": {"w-dev": {"lane": "dev-sweeper", "host": "local", "agent": "claude", "model": "sonnet", "path": "/x/dev-sweeper", "task": "#4612 calendar export", "lastComment": "cm:running", "state": "asleep", "state": "running"}}}'
+rawcase() { # <label> <raw ledger text for the re-check, or - for none> <ledger text before the run, or ->  [script dir]
+  if [ "$3" = - ]; then printf '%s\n' '{"updatedAt": "2026-10-13T09:00:00Z", "workers": {"w-dev": {"lane": "dev-sweeper", "host": "local", "agent": "claude", "model": "sonnet", "path": "/x/dev-sweeper", "task": "#4612 calendar export", "lastComment": "cm:running", "state": "running"}}}' > "$CM_HOME/ledger.json"
+  else printf '%s\n' "$3" > "$CM_HOME/ledger.json"; fi
+  : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
+  if [ "$2" != - ]; then printf '%s\n' "$2" > "$STUB/flip-raw"; fi
+  OUT="$("${4:-$SCRIPTS}/resume.sh" --lane dev-sweeper 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
+  rm -f "$STUB/flip-raw"; rm -rf -- "${CM_HOME:?}/resume.lock"
+}
+for c in 'ledger null at the re-check|null|-' 'workers false at the re-check|{"workers":false}|-' 'workers [] at the re-check|{"workers":[]}|-' \
+         'a repeated state key at the re-check|'"$RAWBASE"'|-' 'ledger null before the run|-|null' 'a repeated state key before the run|-|'"$RAWBASE"; do
+  IFS='|' read -r rl rraw rpre <<<"$c"
+  rawcase "$rl" "$rraw" "$rpre"
+  check "$rl: held or unknown, no terminal created, nothing sent" '[ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && has_line "dev-sweeper +(unknown|held) "' 
+done
+rawcase ctl - -
+check "control: an intact ledger is resumed (a terminal is created)" '[ "$(creates)" = 1 ]'
+MUTR="$ROOT/mut-resume"; mkdir -p "$MUTR" && cp -R "$SCRIPTS"/. "$MUTR"/ 2>/dev/null
+sed -i.bak 's/^    if ! gwhy="\$(cm_workers_gate "\$LEDGER")"; then /    if false; then /' "$MUTR/resume.sh"
+if ! cmp -s "$SCRIPTS/resume.sh" "$MUTR/resume.sh"; then
+  for c in 'ledger null at the re-check|null|-' 'a repeated state key at the re-check|'"$RAWBASE"'|-' 'ledger null before the run|-|null' 'a repeated state key before the run|-|'"$RAWBASE"; do
+    IFS='|' read -r rl rraw rpre <<<"$c"
+    rawcase "m $rl" "$rraw" "$rpre" "$MUTR"
+    check "mutant with both ledger gates off: $rl resumes again (caught)" '[ "$(creates)" = 1 ]'
+  done
+else check "mutant: the sed matches resume.sh" "no" "yes"; fi
+# A ledger of ZERO bytes is a ledger that cannot be read, never "no ledger". `[ -s ]` read it as missing, so the lane resumed from the roster (creates=1, sends=1). Held now: no terminal created, nothing sent. Both moments: the file is empty before the run, and it is emptied
+# between the census and the create. An intact run goes first so the roster exists (the harm needs one).
+zbrun() { # <pre|re> [script dir]
+  local dir="${2:-$SCRIPTS}"
+  rawcase "zb prime" - - "$dir"
+  : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
+  if [ "$1" = pre ]; then : > "$CM_HOME/ledger.json"; else : > "$STUB/flip-raw"; fi
+  OUT="$("$dir/resume.sh" --lane dev-sweeper 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
+  rm -f "$STUB/flip-raw"; rm -rf -- "${CM_HOME:?}/resume.lock"
+}
+for zm in pre re; do
+  zbrun "$zm"
+  check "a zero-byte ledger ($zm): held or unknown, no terminal created, nothing sent" '[ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && has_line "dev-sweeper +(unknown|held) "'
+done
+rawcase ctl - -
+MUTZ="$ROOT/mut-zero"; mkdir -p "$MUTZ" && cp -R "$SCRIPTS"/. "$MUTZ"/ 2>/dev/null
+sed -i.bak 's/^if \[ -e "\$LEDGER" \]; then$/if [ -s "$LEDGER" ]; then/; s/^  if \[ -e "\$LEDGER" \]; then$/  if [ -s "$LEDGER" ]; then/' "$MUTZ/resume.sh"
+if ! cmp -s "$SCRIPTS/resume.sh" "$MUTZ/resume.sh"; then
+  for zm in pre re; do
+    zbrun "$zm" "$MUTZ"
+    check "mutant with -s back at the re-check: a zero-byte ledger ($zm) resumes again, a terminal is created" '[ "$(creates)" = 1 ]'
+  done
+  rawcase ctl - - "$MUTZ"
+else check "mutant: the sed edit matches resume.sh" "no" "yes"; fi
+# A lead whose state is a near miss ("Asleep") is left out of the roster on purpose; run the way the tick runs it (--host --path) the
+# empty filter names the unknown state and never says "respawn by hand"
+cat > "$CM_HOME/ledger.json" <<'J'
+{"updatedAt": "2026-10-13T09:00:00Z",
+ "workers": {"w-dev": {"lane": "dev-sweeper", "host": "local", "agent": "claude", "model": "sonnet", "path": "/x/dev-sweeper", "task": "#4612 calendar export", "lastComment": "cm:running", "state": "Asleep", "standing": true}}}
+J
+: > "$STUB/calls.log"; rm -rf -- "${CM_HOME:?}/resume.attempts"
+O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?; CALLS="$(cat "$STUB/calls.log")"
+check "O3 an unknown-state lead, the tick filter: exit 5, names the unknown state, no respawn advice, nothing created" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "not a known state" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand" && [ "$(creates)" = 0 ]'
+sed -i.bak 's/"state": "Asleep"/"state": "asleep"/' "$CM_HOME/ledger.json"
+O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?
+check "O3 a lead put to sleep, the tick filter: exit 5, says asleep, no respawn advice" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "put to sleep" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand"'
+sed -i.bak 's/"state": "asleep"/"state": "parked"/' "$CM_HOME/ledger.json"
+O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?
+check "O3 a parked lead, the tick filter: exit 5, says parked, no respawn advice, nothing created" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "parked on purpose" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand" && [ "$(creates)" = 0 ]'
+sed -i.bak 's/"state": "parked"/"state": "running"/' "$CM_HOME/ledger.json"
+O3OUT="$("$SCRIPTS/resume.sh" --host local --path /nowhere/else 2>&1)"; O3RC=$?
+check "O3 control: a filter that matches no ledger row keeps the old line" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "respawn by hand"'
+
 
 echo "--- lock ownership is checked again right before a create"
 cat > "$CM_HOME/ledger.json" <<'J'
@@ -401,9 +594,131 @@ check "process-check override is ignored without CM_TEST=1"  'grep -q "ignored (
 echo "--- lock"
 mkdir "$CM_HOME/resume.lock"; echo "$$" > "$CM_HOME/resume.lock/pid"
 : > "$STUB/calls.log"
-check "live lock holder: exit 4, no orca call"       '"$SCRIPTS/resume.sh" >/dev/null 2>&1; [ $? = 4 ] && [ ! -s "$STUB/calls.log" ]'
+check "live lock holder: exit 4, no plugly call"       '"$SCRIPTS/resume.sh" >/dev/null 2>&1; [ $? = 4 ] && [ ! -s "$STUB/calls.log" ]'
 echo 999999 > "$CM_HOME/resume.lock/pid"
 check "stale lock reclaimed, run proceeds, lock released" '"$SCRIPTS/resume.sh" >/dev/null 2>&1; [ ! -d "$CM_HOME/resume.lock" ]'
 
+echo "--- live count from terminal identity and live states, not from agents[] history"
+# agents[] keeps every past session of a worktree (a real one held 12, all `done`, with 2 terminals open). A terminal counts as an
+# agent only with a non-empty agentIdentity; a bare shell (claude exited) is dead. Counted: the larger of identified terminals of the
+# worktree and live-state top-level agents[] paneKeys. Each lane below has its own worktree, ledger row and terminal list.
+hist() { jq -cn --argjson n "$1" --arg s "$2" '[range(0; $n) | {paneKey: "hist\(.)", parentPaneKey: null, state: $s}]'; }
+lps() { # lps <path> <liveTerminalCount> <agents-json>
+  jq -cn --arg p "$1" --argjson t "$2" --argjson a "$3" '{worktreeId: "wt-\($p | split("/") | last)", path: $p, liveTerminalCount: $t, agents: $a}'; }
+trow() { # trow <worktree-path> <handle> <agentIdentity or null>
+  jq -cn --arg p "$1" --arg h "$2" --arg i "$3" '{handle: $h, worktreeId: "wt-\($p | split("/") | last)", worktreePath: $p, tabId: "tab-\($h)", leafId: "leaf0", agentIdentity: (if $i == "null" then null else $i end)}'; }
+{
+  lps /z/shell-only 1 "$(hist 12 'done')"          # claude exited: old done entries + one open bare shell
+  lps /z/hist-one 2 "$(hist 12 'done')"            # 12 done entries, one real agent terminal and one shell
+  lps /z/two-term 2 "$(hist 12 'done')"            # 12 done entries, two real agent terminals
+  lps /z/nolist 1 "$(hist 3 'done')"               # shell only, but the terminal list cannot be read
+  lps /z/ent-only 1 "$(hist 1 working)"            # a working entry, no terminal row for it at all
+  lps /z/other-tree 1 "$(hist 3 'done')"           # bare shell here; the identified terminal belongs to another worktree
+  lps /z/by-path 1 "$(hist 3 'done')"              # identified terminal has no worktreeId, only an un-normalised path
+  lps /z/zero-ltc 0 "$(hist 4 'done')"             # Plugly says no terminal is open: dead without needing the list
+  lps /z/late-term 1 "$(hist 3 'done')"            # bare shell at the census; an identified terminal shows up before the re-check
+  lps /z/no-row 1 "$(hist 3 'done')"               # a terminal is open, but no list row names this worktree
+  lps /z/no-row-proc 1 "$(hist 3 'done')"          # the same, and a claude process owns the cwd
+  lps /z/refused 0 "$(hist 1 'done')"              # dead if read here: only a lane on another host, whose selector is refused
+} | jq -s '{ok: true, result: {worktrees: ., totalCount: length}}' > "$STUB/ps-local.json"
+rm -f "$STUB/ps-local.late.json"
+{
+  trow /z/shell-only s1 null
+  trow /z/hist-one a1 claude; trow /z/hist-one s1 null
+  trow /z/two-term a1 claude; trow /z/two-term a2 claude
+  trow /z/nolist s1 null
+  trow /z/other-tree s1 null; trow /z/elsewhere a-elsewhere claude
+  jq -cn '{handle: "p1", worktreePath: "/z/./by-path/", tabId: "tab-p1", leafId: "leaf0", agentIdentity: "claude"}'
+  trow /z/late-term s1 null
+  jq -cn '{handle: "r1", tabId: "tab-r1", leafId: "leaf0", agentIdentity: null}'   # a row with no worktree fields (another list shape)
+} | jq -s '{ok: true, result: {totalCount: length, terminals: .}}' > "$STUB/terms-local.json"
+jq -c --argjson r "$(trow /z/late-term a-late claude)" '.result.terminals += [$r] | .result.totalCount += 1' "$STUB/terms-local.json" > "$STUB/terms-local.late.json"
+# a remote host with the same shape: an open terminal, no list row for the worktree, no process backstop there
+lps /w/no-row-r 1 "$(hist 3 'done')" | jq -s '{ok: true, result: {worktrees: ., totalCount: length}}' > "$STUB/ps-remote-2.json"
+jq -cn '{ok: true, result: {totalCount: 1, terminals: [{handle: "r2", tabId: "tab-r2", leafId: "leaf0", agentIdentity: null}]}}' > "$STUB/terms-remote-2.json"
+: > "$STUB/cwds.txt"
+cat > "$CM_HOME/ledger.json" <<'J'
+{"updatedAt": "2026-11-19T06:00:00Z",
+ "workers": {
+  "w-shell":  {"lane": "shell-only", "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/shell-only", "task": "#9001 shell only", "lastComment": "cm:running"},
+  "w-hist":   {"lane": "hist-one",   "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/hist-one",   "task": "#9002 history", "lastComment": "cm:running"},
+  "w-two":    {"lane": "two-term",   "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/two-term",   "task": "#9003 two", "lastComment": "cm:running"},
+  "w-nolist": {"lane": "nolist",     "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/nolist",     "task": "#9004 nolist", "lastComment": "cm:running"},
+  "w-ent":    {"lane": "ent-only",   "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/ent-only",   "task": "#9005 entry", "lastComment": "cm:running"},
+  "w-other":  {"lane": "other-tree", "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/other-tree", "task": "#9006 other", "lastComment": "cm:running"},
+  "w-path":   {"lane": "by-path",    "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/by-path",    "task": "#9007 path", "lastComment": "cm:running"},
+  "w-zero":   {"lane": "zero-ltc",   "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/zero-ltc",   "task": "#9008 zero", "lastComment": "cm:running"},
+  "w-late":   {"lane": "late-term",  "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/late-term",  "task": "#9009 late", "lastComment": "cm:running"},
+  "w-norow":  {"lane": "no-row",     "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/no-row",     "task": "#9010 no row", "lastComment": "cm:running"},
+  "w-norowp": {"lane": "no-row-proc", "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/no-row-proc", "task": "#9011 no row proc", "lastComment": "cm:running"},
+  "w-norowr": {"lane": "no-row-r",   "host": "remote-2", "agent": "claude", "model": "sonnet", "path": "/w/no-row-r", "task": "#9012 no row remote", "lastComment": "cm:running"},
+  "w-refused": {"lane": "refused",   "host": "refused-host", "agent": "claude", "model": "sonnet", "path": "/z/refused", "task": "#9013 refused", "lastComment": "cm:running"}}}
+J
+rm -f "$CM_HOME/roster.yaml"
+lrun() { # lrun <lane>: one resume run for that lane, clean stub state
+  : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-* "${STUB:?}"/tlcount-*; rm -rf -- "${CM_HOME:?}/resume.attempts" "${CM_HOME:?}/resume.lock"
+  OUT="$("$SCRIPTS/resume.sh" --lane "$1" 2>/dev/null)"; RC=$?; CALLS="$(cat "$STUB/calls.log")"
+}
+lrun shell-only
+check "(1) shell-only: terminal agentIdentity null, 3+ old done entries: dead, resumed, nudged, no ask" 'has_line "shell-only +dead +claude --continue --model sonnet, nudged \(#9001\)" && [ "$(creates)" = 1 ] && [ "$(sends)" = 1 ] && ! has_line "^ask Owner" && [ "$RC" = 0 ]'
+lrun hist-one
+check "(2) 12 done entries + one identified terminal (+ a shell): exactly 1 live agent, left alone, no ask" 'has_line "hist-one +live +left alone" && ! has_line "duplicate" && ! has_line "^ask Owner" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
+lrun two-term
+check "(3) two identified terminals: 2 live agents, duplicate, ask raised, nothing sent" 'has_line "two-term +duplicate +sent to neither" && has_line "^ask Owner: two-term: 2 live agents" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$RC" = 3 ]'
+mv "$STUB/terms-local.json" "$STUB/terms-local.keep"
+lrun nolist
+check "(4a) terminal list cannot be read (CLI fails): unknown, left alone, nothing created or sent" 'has_line "nolist +unknown +live count unreadable, left alone" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$RC" = 3 ]'
+lrun zero-ltc
+check "(4b) unreadable list, liveTerminalCount 0 (Plugly: nothing open): still dead and resumed, the list is not needed" 'has_line "zero-ltc +dead +claude --continue --model sonnet, nudged \(#9008\)" && [ "$(creates)" = 1 ]'
+echo 'this is not json' > "$STUB/terms-local.json"
+lrun nolist
+check "(4c) malformed terminal list: unknown, left alone" 'has_line "nolist +unknown +live count unreadable, left alone" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
+echo '{"ok":true,"result":{"terminals":[],"truncated":true}}' > "$STUB/terms-local.json"
+lrun nolist
+check "(4d) terminal list cut off (truncated): unknown, not 'fewer terminals'" 'has_line "nolist +unknown +live count unreadable, left alone" && [ "$(creates)" = 0 ]'
+echo '{"ok":true,"result":{"terminals":[],"totalCount":9}}' > "$STUB/terms-local.json"
+lrun nolist
+check "(4e) terminal list with totalCount above its rows: unknown" 'has_line "nolist +unknown +live count unreadable, left alone" && [ "$(creates)" = 0 ]'
+echo '{"ok":true,"result":{"terminals":["not-an-object"]}}' > "$STUB/terms-local.json"
+lrun nolist
+check "(4f) terminal list holding a row that is not an object: unknown" 'has_line "nolist +unknown +live count unreadable, left alone" && [ "$(creates)" = 0 ]'
+mv "$STUB/terms-local.keep" "$STUB/terms-local.json"
+lrun ent-only
+check "(5) live-state (working) entry with no terminal row: still 1 live agent, never respawned on doubt" 'has_line "ent-only +live +left alone" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
+lrun other-tree
+check "(6) an identified terminal of ANOTHER worktree does not make this bare-shell lane live" 'has_line "other-tree +dead +claude --continue --model sonnet, nudged \(#9006\)" && [ "$(creates)" = 1 ]'
+lrun by-path
+check "(7) terminal row with no worktreeId is matched by normalised path (/z/./by-path/): live" 'has_line "by-path +live +left alone" && [ "$(creates)" = 0 ]'
+lrun late-term
+check "(9) identified terminal appears after the census: the re-check reads a fresh list, live agent appeared, no create" 'has_line "late-term +live +live agent appeared since the census, left alone" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$(printf "%s\n" "$CALLS" | grep -c "^terminal list")" = 2 ]'
+# liveTerminalCount 1, only done entries, no terminal row matched to the worktree (a stale count after a reboot, a row
+# with no worktree fields): the local process backstop decides; a remote host has none, so it stays unknown with a
+# distinct line and an ask, never resumed
+lrun no-row
+check "(10a) local, no row matched, no claude process: dead and resumed (the process backstop)" 'has_line "no-row +dead +claude --continue --model sonnet, nudged \(#9010\)" && [ "$(creates)" = 1 ] && [ "$(sends)" = 1 ]'
+printf '%s\n' /z/no-row-proc > "$STUB/cwds.txt"
+lrun no-row-proc
+check "(10b) local, no row matched, a claude process in the worktree: live, no create" 'has_line "no-row-proc +live +left alone" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
+: > "$STUB/cwds.txt"
+lrun no-row-r
+check "(10c) remote, no row matched: unknown, terminal count 1 but no listed row (stale count?), an ask, nothing created" 'has_line "no-row-r +unknown +terminal count 1 but no listed row \(stale count\?\), left alone, never resumed on it" && has_line "^ask Owner: no-row-r: unknown: terminal count 1 but no listed row \(stale count\?\) on remote-2; check the lane by hand" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$RC" = 3 ]'
+# the fetch is once per host even over a many-row run
+rm -f -- "${STUB:?}"/tlcount-*
+: > "$STUB/calls.log"; rm -rf -- "${CM_HOME:?}/resume.attempts" "${CM_HOME:?}/resume.lock"
+OUT="$("$SCRIPTS/resume.sh" --dry-run 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
+NLOCAL="$(jq '[.workers[] | select((.host // "local") == "local")] | length' "$CM_HOME/ledger.json")"
+check "(8) $NLOCAL rows on the local host (counted from the fixture ledger): one local terminal list call in the census" '[ "$(printf "%s\n" "$CALLS" | grep "^terminal list" | grep -vc -- "--environment")" = 1 ]'
+
+# (11) a refused host selector (cm_cli_host_into fails for the host) must never fall back to the local host: the lane is
+# unknown, and no worktree ps and no terminal create runs, though the local census holds a dead worktree at its path.
+# The selector fails here only through a stubbed cm_cli_host_into in a copy of the scripts.
+REF="$ROOT/scripts-refused"; rm -rf -- "$REF"; cp -R "$SCRIPTS" "$REF"
+cat >> "$REF/lib.sh" <<'L'
+eval "$(declare -f cm_cli_host_into | sed '1s/^cm_cli_host_into/_test_real_host_into/')"
+cm_cli_host_into() { case "${2-}" in refused-host) eval "$1=()"; return 2 ;; esac; _test_real_host_into "$@"; }
+L
+: > "$STUB/calls.log"; rm -f -- "${STUB:?}"/pscount-* "${STUB:?}"/tlcount-*; rm -rf -- "${CM_HOME:?}/resume.attempts" "${CM_HOME:?}/resume.lock"
+OUT="$("$REF/resume.sh" --lane refused 2>/dev/null)"; RC=$?; CALLS="$(cat "$STUB/calls.log")"
+check "(11) refused host selector: unknown, no worktree ps, no terminal list, no terminal create" 'has_line "refused +unknown +host selector refused for refused-host, left alone" && ! printf "%s\n" "$CALLS" | grep -q "^worktree ps" && ! printf "%s\n" "$CALLS" | grep -q "^terminal" && [ "$RC" = 3 ]'
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

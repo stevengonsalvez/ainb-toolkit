@@ -77,6 +77,7 @@ dependencies:
     - stevengonsalvez/ainb-toolkit/skills/plan-gh
     - stevengonsalvez/ainb-toolkit/skills/plan-tdd
     - stevengonsalvez/ainb-toolkit/skills/plugins
+    - stevengonsalvez/ainb-toolkit/skills/plugly-models
     - stevengonsalvez/ainb-toolkit/skills/posthog-replay-analysis
     - stevengonsalvez/ainb-toolkit/skills/prime
     - stevengonsalvez/ainb-toolkit/skills/react-components

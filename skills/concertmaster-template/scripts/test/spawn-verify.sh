@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
-# spawn-verify.sh test: fixture panes and a STUBBED orca/ssh/HOME. Asserts that `check` exits 0
+# spawn-verify.sh test: fixture panes and a STUBBED plugly/ssh/HOME. Asserts that `check` exits 0
 # only for a Claude pane showing the configured model (spawn.expected_model) at the configured effort (banner line or status line) and
 # fails a plain shell prompt (even one that echoes the claude command line), "command not
 # found", a different model or effort, and an empty pane; that --wait rides out a banner that
@@ -39,13 +39,13 @@ cat > "$P/status.txt" <<'E'
   sonnet-5.5 · eff high · 🟢 0/50 · ctx [█░░░░░] 31% · 5h [░░░░░░] 0% ↻ 20:00
 E
 cat > "$P/shell-echo.txt" <<'E'
-claude@host-a ~/orca/workspaces/acme-app/job-1 % claude --dangerously-skip-permissions --model claude-sonnet-5-5 --effort high
-claude@host-a ~/orca/workspaces/acme-app/job-1 %
+claude@host-a ~/plugly/workspaces/acme-app/job-1 % claude --dangerously-skip-permissions --model claude-sonnet-5-5 --effort high
+claude@host-a ~/plugly/workspaces/acme-app/job-1 %
 E
 cat > "$P/notfound.txt" <<'E'
-claude@host-a ~/orca/workspaces/acme-app/job-1 % claude --dangerously-skip-permissions --model claude-sonnet-5-5 --effort high
+claude@host-a ~/plugly/workspaces/acme-app/job-1 % claude --dangerously-skip-permissions --model claude-sonnet-5-5 --effort high
 zsh: command not found: claude
-claude@host-a ~/orca/workspaces/acme-app/job-1 %
+claude@host-a ~/plugly/workspaces/acme-app/job-1 %
 E
 cat > "$P/brief-in-shell.txt" <<'E'
 claude@host-a ~/x % claude --model claude-sonnet-5-5 --effort high
@@ -174,8 +174,8 @@ check "config says opus-4.7: the sonnet banner is wrong-model" test "$(printf 's
 check "unknown command: exit 2" test "$(rc "$SV" frobnicate)" = 2
 check "missing --file: exit 2" test "$(rc "$SV" check --file "$P/nope.txt")" = 2
 
-# Terminal mode against a stub orca (the live `terminal read --screen` shape: .result.terminal.tail).
-cat > "$ROOT/orca-stub" <<'S'
+# Terminal mode against a stub plugly (the live `terminal read --screen` shape: .result.terminal.tail).
+cat > "$ROOT/plugly-stub" <<'S'
 #!/usr/bin/env bash
 # terminal read: first $STUB_SHELL_READS answers show the shell pane, then the Claude pane.
 n=0; [ -f "$STUB_DIR/n" ] && n="$(cat "$STUB_DIR/n")"; n=$((n + 1)); echo "$n" > "$STUB_DIR/n"
@@ -183,8 +183,8 @@ if [ -e "$STUB_DIR/read-fail" ]; then echo '{"ok":false}'; exit 1; fi
 if [ "$n" -le "${STUB_SHELL_READS:-0}" ]; then f="$STUB_PANES/shell-echo.txt"; else f="$STUB_PANES/${STUB_FINAL:-banner}.txt"; fi
 jq -Rs '{ok: true, result: {terminal: {handle: "term_x", tail: (split("\n") | map(select(. != "")))}}}' < "$f"
 S
-chmod +x "$ROOT/orca-stub"
-export ORCA_CLI_COMMAND="$ROOT/orca-stub" STUB_DIR="$ROOT/stub" STUB_PANES="$P"; mkdir -p "$STUB_DIR"
+chmod +x "$ROOT/plugly-stub"
+export PLUGLY_CLI_COMMAND="$ROOT/plugly-stub" STUB_DIR="$ROOT/stub" STUB_PANES="$P"; mkdir -p "$STUB_DIR"
 reset() { rm -f "$STUB_DIR/n" "$STUB_DIR/read-fail"; }
 reset; STUB_SHELL_READS=99; export STUB_SHELL_READS
 check "terminal mode, shell pane: not ok" test "$(rc "$SV" check --terminal term_x)" = 1
@@ -280,15 +280,15 @@ check "read: an empty pane is unreadable (exit 2)" test "$(rc "$SV" read --file 
 check "read: no --terminal or --file is usage (exit 2)" test "$(rc "$SV" read)" = 2
 check "read: agrees with check on the same pane (read says sonnet-5.5 high, check passes for it)" \
   bash -c '[ "$("$1" read --file "$2")" = "live: sonnet-5.5 high" ] && "$1" check --file "$2" --model sonnet-5.5 --effort high' _ "$SV" "$P/live-status.txt"
-# a stub orca: --terminal gets the screen from a fixture, a sibling reads the live shape (.result.terminal.tail)
+# a stub plugly: --terminal gets the screen from a fixture, a sibling reads the live shape (.result.terminal.tail)
 mkdir -p "$ROOT/readbin"
-cat > "$ROOT/readbin/orca-stub" <<'E'
+cat > "$ROOT/readbin/plugly-stub" <<'E'
 #!/usr/bin/env bash
 jq -Rs '{ok:true,result:{terminal:{tail:(split("\n"))}}}' < "$READ_PANE"
 E
-chmod +x "$ROOT/readbin/orca-stub"
-check "read --file and check --file need no CLI (a box with no orca can judge a saved screen)" test "$(CM_CLI_KIND=bogus readf live-status.txt 2>&1)" = "live: sonnet-5.5 high" -a "$(CM_CLI_KIND=bogus "$SV" check --file "$P/live-status.txt" >/dev/null 2>&1; echo $?)" = 0
-check "read --terminal reads the live shape through the CLI" test "$(READ_PANE="$P/live-status.txt" ORCA_CLI_COMMAND="$ROOT/readbin/orca-stub" "$SV" read --terminal term_x 2>&1)" = "live: sonnet-5.5 high"
+chmod +x "$ROOT/readbin/plugly-stub"
+check "read --file and check --file need no CLI (a box with no plugly can judge a saved screen)" test "$(CM_CLI_KIND=bogus readf live-status.txt 2>&1)" = "live: sonnet-5.5 high" -a "$(CM_CLI_KIND=bogus "$SV" check --file "$P/live-status.txt" >/dev/null 2>&1; echo $?)" = 0
+check "read --terminal reads the live shape through the CLI" test "$(READ_PANE="$P/live-status.txt" PLUGLY_CLI_COMMAND="$ROOT/readbin/plugly-stub" "$SV" read --terminal term_x 2>&1)" = "live: sonnet-5.5 high"
 
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"

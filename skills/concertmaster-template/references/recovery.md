@@ -12,7 +12,7 @@ before a worktree goes: its local Supabase stack and leftover codex processes.
 | rules, the tick, the state machine, the merge gate | `SKILL.md`, `references/` |
 | project config (names only, no secrets) | `config.yaml` (doctor: `scripts/config-check.sh`) |
 | all deterministic tooling | `scripts/` |
-| `$CM_HOME`: `ledger.json`, `ledger.bak/`, `handovers/`, `roster.yaml`, `inbox/`, `briefs/`, `salvage/`, `outbox.jsonl` | **not in git.** `ledger.json`, `ledger.bak/` and `handovers/` are copied nightly to a peer host once the owner has set `backup.host` (below). The rest is created empty on first boot (`SKILL.md` § First boot); the first census rebuilds the truth from the running worktrees. `salvage/` on a dead host is lost, and so are `handovers/` until a backup exists: acceptable, the work itself is in git and PRs |
+| `$CM_HOME`: `ledger.json`, `ledger.bak/`, `handovers/`, `roster.yaml`, `inbox/`, `briefs/`, `salvage/`, `outbox.jsonl` | **not in git.** `ledger.json`, `ledger.bak/` and `handovers/` are copied nightly to a peer host once the owner has set `backup.host` (below). The rest is created empty on first boot (`SKILL.md` § First boot); the first census rebuilds the truth from the running worktrees. `salvage/` on a dead host is lost (lane research and specs are the exception: `teardown.sh --salvage` also pushes them to the private repo `plugly-research`, see `scripts/research-salvage.sh`), and so are `handovers/` until a backup exists: acceptable, the work itself is in git and PRs |
 | secrets (token files under `~/.secrets`) | provided by the owner on the host; never written into the skill (`references/credentials.md`) |
 
 ## Off-host backup of the control plane
@@ -20,7 +20,9 @@ before a worktree goes: its local Supabase stack and leftover codex processes.
 `scripts/backup-offhost.sh` copies the part of `$CM_HOME` that cannot be rebuilt from git to a peer
 host over ssh + rsync, nightly. Peer and directory come from `config.yaml` (`backup.host`,
 `backup.remote_dir`, `backup.keep`). **The owner chooses the target host: `backup.host` has no
-default in `config.example.yaml`.** A config with no host makes the script exit 2 with
+default (`config.example.yaml` leaves it empty).** It is required: `scripts/config-check.sh`
+fails on an empty or missing `backup.host`, so boot stops until it is set (a host lost with an empty one
+took its ledger with it, with no copy anywhere). A config with no host makes the script exit 2 with
 `backup.host is not set: the owner chooses the target host`. Nothing runs nightly until the cron
 line below is installed on the concertmaster host.
 
@@ -115,8 +117,13 @@ while is harmless, repeated means a hung run.
 4. Re-provide what the backup never carries: `mc.env`, anything under `~/.secrets`, and the cron line
    above. `briefs/` are regenerated from `references/lanes.md`; `inbox/`, `salvage/` and the outbox are
    gone by design, the work is in git and PRs.
-5. Continue with `SKILL.md` § First boot; the first census reconciles the restored ledger with what is
+5. Run `scripts/ledger-rebuild.sh`: the copy is up to a night old, so a lane record on GitHub newer than it
+   makes the dry run print the merged ledger; read it and run `--apply`. `ledger current` means nothing moved.
+6. Continue with `SKILL.md` § First boot; the first census reconciles the restored ledger with what is
    actually running.
+
+With no copy on the peer at all, skip steps 2 and 3 and run `scripts/ledger-rebuild.sh` then `--apply`: it rebuilds
+lanes, hosts and workers from the lane issues and the fleet (`references/ledger.md` § Rebuild).
 
 ## Leftover local Supabase stacks
 
@@ -131,7 +138,7 @@ orphan containers this way.
   mount inside the worktree. It never passes `--no-backup`: the leak is the running containers (CPU, ports,
   memory), so the data volumes are kept and a stack stopped by mistake can be started again.
 - The checked-in default id is shared by every worktree that does not override it. A shared id is never
-  stopped: an id is stopped only when no other live worktree (Orca rows and the repo's git worktrees on that
+  stopped: an id is stopped only when no other live worktree (Plugly rows and the repo's git worktrees on that
   host) carries it and that list was read in full, and a bind mount inside the worktree does not override
   this. Otherwise teardown warns (`supabase  WARNING stack <id> ... NOT stopped`) and leaves it. A separate
   clone of the repo on the same host that is in neither list is not seen, so its stack can be stopped when it
@@ -143,9 +150,9 @@ orphan containers this way.
   then `supabase stop --project-id <id>`. Never stop the shared default id while another worktree is live. A
   stopped stack's volumes stay: list them with `docker volume ls --filter name=<id>` and remove them only with
   the owner's agreement.
-- Other projects' stacks that run in an Orca worktree are matched to that worktree and are never flagged or
-  touched by teardown. Only Orca-tracked worktrees count as live, so a stack started in a checkout Orca does not
-  list (a personal clone) is reported by the census too: read an orphan row as "nothing Orca tracks owns it" and
+- Other projects' stacks that run in a Plugly worktree are matched to that worktree and are never flagged or
+  touched by teardown. Only Plugly-tracked worktrees count as live, so a stack started in a checkout Plugly does not
+  list (a personal clone) is reported by the census too: read an orphan row as "nothing Plugly tracks owns it" and
   check who started it before stopping it. A host with no docker, or whose docker is silent, is reported as
   `CHECK INCOMPLETE` on every tick until docker is readable; that is deliberate (never a false clean).
 - A live worker that started its stack with `--project-id <id>` and no matching `config.toml` id is not
@@ -160,7 +167,7 @@ orphan containers this way.
 ## Leftover codex processes at teardown
 
 A codex app-server, and the node or shell children it spawned, can outlive the terminal that started it and
-keep burning CPU after the worktree is removed. Before `orca worktree rm`, `teardown.sh --apply` stops them:
+keep burning CPU after the worktree is removed. Before `plugly worktree rm`, `teardown.sh --apply` stops them:
 
 - Which processes: those whose cwd resolves inside the worktree (a path boundary match, so `/x/foo` never
   matches `/x/foo-bar`; `.agents/scratch/...` is inside the worktree) AND that are a codex process (argv[0] is
@@ -181,7 +188,7 @@ keep burning CPU after the worktree is removed. Before `orca worktree rm`, `tear
 ## Detached review worktree at teardown
 
 Symptom: a finished review worktree (created detached on purpose, a reviewer checked out a PR head sha) is refused
-by `scripts/teardown.sh`. Do not run `orca worktree rm` by hand: it skips every gate. `teardown.sh` is the only
+by `scripts/teardown.sh`. Do not run `plugly worktree rm` by hand: it skips every gate. `teardown.sh` is the only
 way, and it accepts a detached HEAD only when ALL of these hold (each is a `detach-*` line in the dry run):
 
 - The child's own comment starts with `cm:retire <reason>` (`detach-retire`). Post it, then re-run.

@@ -9,7 +9,7 @@ Type=oneshot
 User=@USER@
 WorkingDirectory=@HOME@
 Environment=HOME=@HOME@
-# same PATH as the Orca service: bws lives in ~/.local/bin, which systemd's default PATH lacks
+# same PATH as the Plugly service: bws lives in ~/.local/bin, which systemd's default PATH lacks
 # (without it every run would report a false "Bitwarden dead" FATAL)
 Environment=PATH=@HOME@/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 TimeoutStartSec=15min

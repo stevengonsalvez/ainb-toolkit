@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
-# Guard: no non-test script under scripts/ may run `orca` / `orca-ide` / `orca-dev` / `plugly` / `plugly-dev` / `plugly-ide` directly. Every CLI call
-# goes through cm_cli (scripts/lib.sh), so a switch of CLI is the config key `cli` only (and bare `orca` on Linux is the
-# screen reader). The scan reads code, not prose: comments, quoted text (an echo, printf, fail or die message), here-
-# document bodies, case labels and the cm_cli definition in lib.sh are ignored. It flags a command word that is orca or
+# Guard: no non-test script under scripts/ may run `plugly` / `plugly-dev` / `plugly-ide` directly. Every CLI call
+# goes through cm_cli (scripts/lib.sh). The scan reads code, not prose: comments, quoted text (an echo, printf, fail or die message), here-
+# document bodies, case labels and the cm_cli definition in lib.sh are ignored. It flags a command word that is
 # plugly (also behind env, timeout, cm_timeout, command, exec, sudo, nohup, a VAR=x prefix, `$(`, a backtick or a pipe),
-# a plain `ORCA=orca` / `ORCA=plugly` assignment, and either as the payload of `sh -c '...'` / `bash -lc "..."`. Not seen:
+# a plain `PLUGLY=plugly` assignment, and it as the payload of `sh -c '...'` / `bash -lc "..."`. Not seen:
 # a call on another host through ssh (it runs there, with that host's PATH) and an indirect name such as
-# `$(command -v orca) ...`. Proof it bites: a temp copy of scripts/ gets seeded violations and each one must be found.
+# `$(command -v plugly) ...`. Proof it bites: a temp copy of scripts/ gets seeded violations and each one must be found.
 # Touches nothing outside a mktemp dir. No network.
 #
-#   scripts/test/no-bare-orca.sh         # exit 0 when the tree is clean and the seeded copy is caught
+#   scripts/test/no-bare-plugly.sh       # exit 0 when the tree is clean and the seeded copy is caught
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPTS="$(cd "$HERE/.." && pwd)"
-ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-no-bare-orca.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-no-bare-plugly.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 
@@ -26,14 +25,14 @@ SCAN="$ROOT/scan.py"
 cat > "$SCAN" <<'PY'
 import os, re, sys
 
-ORCA_WORDS = {"orca", "orca-ide", "orca-dev", "plugly", "plugly-dev", "plugly-ide"}
+PLUGLY_WORDS = {"plugly", "plugly-dev", "plugly-ide"}
 WRAPPERS = {"env", "command", "exec", "sudo", "nohup", "time", "builtin", "xargs", "nice", "ionice", "stdbuf", "!", "then", "do", "else", "elif", "if", "while", "until", "{"}
 TIMEOUTS = {"timeout", "gtimeout", "cm_timeout"}
 FLAG_VALUE = {"-u", "-g", "-n", "-s", "-k", "-C"}   # option letters that take a separate value
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-SHC_RAW = re.compile(r"""\b(?:ba|z)?sh\s+-[A-Za-z]*c\s+(?:['"])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:timeout\s+\S+\s+|cm_timeout\s+\S+\s+)?(orca-ide|orca-dev|orca|plugly-ide|plugly-dev|plugly)\b""")
-DEFAULT_RAW = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-(orca-ide|orca-dev|orca|plugly-ide|plugly-dev|plugly)\}")
-ASSIGN_RAW = re.compile(r"^\s*(?:export\s+)?ORCA=[\"']?(orca|orca-ide|orca-dev|plugly-ide|plugly-dev|plugly)[\"']?\s*(?:#.*)?$")
+SHC_RAW = re.compile(r"""\b(?:ba|z)?sh\s+-[A-Za-z]*c\s+(?:['"])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:timeout\s+\S+\s+|cm_timeout\s+\S+\s+)?(plugly-ide|plugly-dev|plugly)\b""")
+DEFAULT_RAW = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-(plugly-ide|plugly-dev|plugly)\}")
+ASSIGN_RAW = re.compile(r"^\s*(?:export\s+)?PLUGLY=[\"']?(plugly-ide|plugly-dev|plugly)[\"']?\s*(?:#.*)?$")
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 
 
@@ -128,8 +127,8 @@ def segments(code):
     return segs
 
 
-def is_orca(word):
-    return os.path.basename(word.strip("\\")) in ORCA_WORDS
+def is_plugly(word):
+    return os.path.basename(word.strip("\\")) in PLUGLY_WORDS
 
 
 def verdict(seg):
@@ -141,7 +140,7 @@ def verdict(seg):
             k += 1; continue
         if w in WRAPPERS:
             if w == "command" and k + 1 < len(words) and words[k + 1] in ("-v", "-V"):
-                return None   # `command -v orca` looks the name up, it does not run it
+                return None   # `command -v plugly` looks the name up, it does not run it
             k += 1
             while k < len(words) and words[k].startswith("-"):
                 k += 2 if words[k] in FLAG_VALUE and k + 1 < len(words) else 1
@@ -152,10 +151,10 @@ def verdict(seg):
                 k += 2 if words[k] in FLAG_VALUE and k + 1 < len(words) else 1
             continue
         break
-    if k < len(words) and is_orca(words[k]):
+    if k < len(words) and is_plugly(words[k]):
         return words[k]
-    for q, w in enumerate(words[:-1]):   # find ... -exec orca ...
-        if w in ("-exec", "-execdir", "-ok") and is_orca(words[q + 1]):
+    for q, w in enumerate(words[:-1]):   # find ... -exec plugly ...
+        if w in ("-exec", "-execdir", "-ok") and is_plugly(words[q + 1]):
             return words[q + 1]
     return None
 
@@ -186,7 +185,7 @@ def scan_file(path, rel):
                 continue
         am = ASSIGN_RAW.match(raw)
         if am:
-            hits.append((rel, no, "ORCA=" + am.group(1), raw.strip()[:120]))
+            hits.append((rel, no, "PLUGLY=" + am.group(1), raw.strip()[:120]))
         dm = DEFAULT_RAW.search(raw)
         if dm and not raw.lstrip().startswith("#"):
             hits.append((rel, no, dm.group(1), raw.strip()[:120]))
@@ -229,7 +228,7 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 1; 
 
 # 1. the real tree is clean
 out="$(python3 -I "$SCAN" "$SCRIPTS" 2>&1)"; rc=$?
-[ "$rc" = 0 ] && ok "no non-test script under scripts/ runs orca / orca-ide directly" || bad "bare orca in the tree" "$out"
+[ "$rc" = 0 ] && ok "no non-test script under scripts/ runs plugly / plugly-ide directly" || bad "bare plugly in the tree" "$out"
 n="$(find "$SCRIPTS" -path "$SCRIPTS/test" -prune -o -type f -name '*.sh' -print | wc -l | tr -d ' ')"
 [ "$n" -ge 30 ] && ok "scanned $n shell scripts" || bad "script count" "only $n"
 
@@ -237,105 +236,82 @@ n="$(find "$SCRIPTS" -path "$SCRIPTS/test" -prune -o -type f -name '*.sh' -print
 SEED="$ROOT/seed"; mkdir -p "$SEED/hooks"
 cat > "$SEED/seeded.sh" <<'E'
 #!/usr/bin/env bash
-# comment: orca worktree list is fine here
-echo "run orca worktree list by hand"
-printf 'orca %s\n' x
-fail "orca terminal close failed"
+# comment: plugly worktree list is fine here
+echo "run plugly worktree list by hand"
+printf 'plugly %s\n' x
+fail "plugly terminal close failed"
 case "$via" in
-  orca) via=orca ;;
+  plugly) via=plugly ;;
 esac
-ORCA="$(cm_cli)"
-cm_timeout 30 "$ORCA" worktree list --json
-command -v orca-ide >/dev/null
+PLUGLY="$(cm_cli)"
+cm_timeout 30 "$PLUGLY" worktree list --json
+command -v plugly-ide >/dev/null
 cat <<'DOC'
-orca worktree list
+plugly worktree list
 DOC
-orca worktree list --json
-timeout 30 orca-ide terminal list
-x="$(orca host list --json)"
-y=`orca terminal list`
-env FOO=1 orca repo list
-[ -n "$z" ] && orca worktree set --comment x
-ORCA=orca
-ORCA="orca-ide"
+plugly worktree list --json
+timeout 30 plugly-ide terminal list
+x="$(plugly host list --json)"
+y=`plugly terminal list`
+env FOO=1 plugly repo list
+[ -n "$z" ] && plugly worktree set --comment x
+PLUGLY=plugly
+PLUGLY="plugly-ide"
 read -r a <<< "here-string"
 cat <<"EOF"
-orca documented in a quoted heredoc
+plugly documented in a quoted heredoc
 EOF
 x=$(( 1 << n ))
-orca worktree set --comment after-shift
-xargs orca terminal close
-bash -lc "orca worktree list"
-sh -c 'cm_timeout 5 orca-ide host list'
-ssh host-a orca worktree list
+plugly worktree set --comment after-shift
+xargs plugly terminal close
+bash -lc "plugly worktree list"
+sh -c 'cm_timeout 5 plugly-ide host list'
+ssh host-a plugly worktree list
 echo "usage: cmd <<EOF"
-sudo -u deploy orca worktree list
-nice -n 5 orca-ide host list
-timeout --signal=KILL 5 orca terminal list
-env -i orca repo list
-ORCA="${ORCA_CLI_COMMAND:-orca}"
-find . -name x -exec orca worktree list \;
+sudo -u deploy plugly worktree list
+nice -n 5 plugly-ide host list
+timeout --signal=KILL 5 plugly terminal list
+env -i plugly repo list
+PLUGLY="${PLUGLY_CLI_COMMAND:-plugly}"
+find . -name x -exec plugly worktree list \;
 msg='first line of help
-orca documented across a quoted line'
+plugly documented across a quoted line'
 die "usage:
-  orca worktree list"
-orca worktree set --comment after-multiline
-plugly worktree list --json
-echo "run plugly host list by hand"
-command -v plugly >/dev/null
-# comment: plugly terminal list is fine here
-timeout 30 plugly terminal list
-x="$(plugly host list --json)"
-ORCA="plugly"
-ORCA=plugly
-bash -lc "plugly host list"
-ORCA="${PLUGLY_CLI_COMMAND:-plugly}"
-cm_timeout 20 plugly --host local worktree ps
+  plugly worktree list"
+plugly worktree set --comment after-multiline
 plugly-dev worktree list --json
 timeout 5 plugly-dev host list
-ORCA="plugly-dev"
-plugly-ide worktree list --json
+PLUGLY="plugly-dev"
 y="${CLI:-plugly-ide}"
-ORCA="plugly-ide"
 E
-printf 'orca worktree list\n' > "$SEED/hooks/noshebang.sh"
-mkdir -p "$SEED/hooks/test"; printf '#!/usr/bin/env bash\norca host list\n' > "$SEED/hooks/test/deep.sh"
+printf 'plugly worktree list\n' > "$SEED/hooks/noshebang.sh"
+mkdir -p "$SEED/hooks/test"; printf '#!/usr/bin/env bash\nplugly host list\n' > "$SEED/hooks/test/deep.sh"
 expected=(
-  "seeded.sh:15: bare orca"
-  "seeded.sh:16: bare orca-ide"
-  "seeded.sh:17: bare orca"
-  "seeded.sh:18: bare orca"
-  "seeded.sh:19: bare orca"
-  "seeded.sh:20: bare orca"
-  "seeded.sh:21: bare ORCA=orca"
-  "seeded.sh:22: bare ORCA=orca-ide"
-  "seeded.sh:28: bare orca"
-  "seeded.sh:29: bare orca"
-  "seeded.sh:30: bare orca"
-  "seeded.sh:31: bare orca-ide"
-  "seeded.sh:34: bare orca"
-  "seeded.sh:35: bare orca-ide"
-  "seeded.sh:36: bare orca"
-  "seeded.sh:37: bare orca"
-  "seeded.sh:38: bare orca"
-  "seeded.sh:39: bare orca"
-  "seeded.sh:44: bare orca"
-  "seeded.sh:45: bare plugly"
-  "seeded.sh:49: bare plugly"
-  "seeded.sh:50: bare plugly"
-  "seeded.sh:51: bare ORCA=plugly"
-  "seeded.sh:52: bare ORCA=plugly"
-  "seeded.sh:53: bare plugly"
-  "seeded.sh:54: bare plugly"
-  "seeded.sh:55: bare plugly"
-  "seeded.sh:56: bare plugly-dev"
-  "seeded.sh:57: bare plugly-dev"
-  "seeded.sh:58: bare ORCA=plugly-dev"
-  "seeded.sh:59: bare plugly-ide"
-  "seeded.sh:60: bare plugly-ide"
-  "seeded.sh:61: bare ORCA=plugly-ide"
-  "hooks/noshebang.sh:1: bare orca"
-  "hooks/test/deep.sh:2: bare orca"
+  "seeded.sh:15: bare plugly"
+  "seeded.sh:16: bare plugly-ide"
+  "seeded.sh:17: bare plugly"
+  "seeded.sh:18: bare plugly"
+  "seeded.sh:19: bare plugly"
+  "seeded.sh:20: bare plugly"
+  "seeded.sh:21: bare PLUGLY=plugly"
+  "seeded.sh:22: bare PLUGLY=plugly-ide"
+  "seeded.sh:28: bare plugly"
+  "seeded.sh:29: bare plugly"
+  "seeded.sh:30: bare plugly"
+  "seeded.sh:31: bare plugly-ide"
+  "seeded.sh:34: bare plugly"
+  "seeded.sh:35: bare plugly-ide"
+  "seeded.sh:36: bare plugly"
+  "seeded.sh:37: bare plugly"
+  "seeded.sh:38: bare plugly"
+  "seeded.sh:39: bare plugly"
+  "seeded.sh:44: bare plugly"
+  "seeded.sh:45: bare plugly-dev"
+  "seeded.sh:46: bare plugly-dev"
+  "seeded.sh:47: bare PLUGLY=plugly-dev"
+  "seeded.sh:48: bare plugly-ide"
+  "hooks/noshebang.sh:1: bare plugly"
+  "hooks/test/deep.sh:2: bare plugly"
 )
 out="$(python3 -I "$SCAN" "$SEED" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && ok "a seeded copy fails the scan" || bad "seeded copy not flagged" "rc=$rc $out"
@@ -348,11 +324,6 @@ cnt="$(printf '%s\n' "$out" | grep -c 'bare ')"
 # 3. a seeded violation inside a copy of the real tree is caught too (the real scripts stay untouched)
 COPY="$ROOT/copy"; mkdir -p "$COPY"
 cp -R "$SCRIPTS"/. "$COPY"/
-printf '\norca worktree list --json\n' >> "$COPY/spawn-verify.sh"
-out="$(python3 -I "$SCAN" "$COPY" 2>&1)"; rc=$?
-[ "$rc" = 1 ] && case "$out" in *"spawn-verify.sh:"*"bare orca"*) true ;; *) false ;; esac \
-  && ok "a bare call appended to a copy of spawn-verify.sh is flagged" || bad "copy not flagged" "rc=$rc $out"
-cp "$SCRIPTS/spawn-verify.sh" "$COPY/spawn-verify.sh"
 printf '\nplugly worktree list --json\n' >> "$COPY/spawn-verify.sh"
 out="$(python3 -I "$SCAN" "$COPY" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && case "$out" in *"spawn-verify.sh:"*"bare plugly"*) true ;; *) false ;; esac \

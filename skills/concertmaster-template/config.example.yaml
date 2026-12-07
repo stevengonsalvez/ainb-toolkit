@@ -7,10 +7,10 @@
 # $CM_HOME/config.yaml. An env var (CM_ORG, CM_REPO, ...) beats the file.
 schema: concertmaster.config/v1
 
-# Which CLI the scripts drive: orca (default) or plugly. [script] scripts/lib.sh cm_cli. Any other value
-# makes every script stop with status 2. orca resolves $ORCA_CLI_COMMAND, else orca-ide on Linux outside an
-# Orca terminal, else orca; plugly resolves $PLUGLY_CLI_COMMAND, else plugly. Env CM_CLI_KIND beats this key.
-cli: orca
+# Which CLI the scripts drive: plugly (default). [script] scripts/lib.sh cm_cli. Any other value
+# makes every script stop with status 2. plugly resolves $PLUGLY_CLI_COMMAND, else plugly.
+# Env CM_CLI_KIND beats this key.
+cli: plugly
 
 project:
   name: Acme                       # [script] digest title, report headers
@@ -28,6 +28,7 @@ state_dir: ~/.concertmaster
 github:
   org: AcmeOrg                     # [script] hygiene covers every repo in this org
   main_repo: acme-app              # [script] lanes and the merge gate run here
+  record_repo: null                # [script] repo of the lane issues (lanes[].issue) that hold each lane's cm:state record; null = main_repo
   exclude_repo_patterns:           # [script] shell globs, never in scope at all
     - "mirror-*"
   repos_on_request:                # other org repos: only when the owner hands work
@@ -37,10 +38,10 @@ github:
   out_of_scope_examples: [dotfiles, personal-tools]
 
 worktrees:
-  orca_repo: acme-app              # `orca worktree create --repo name:<this>`
+  plugly_repo: acme-app            # `plugly worktree create --repo name:<this>`
   path_match: "/acme-app/"         # [script] ERE on worktree paths (abrupt.sh, waiting.sh)
   self_name: concertmaster         # [script] the concertmaster's own worktree, never torn down
-  # Optional pin for the fleet state line (scripts/fleet-state.sh): the Orca host name (`local` or the environment
+  # Optional pin for the fleet state line (scripts/fleet-state.sh): the Plugly host name (`local` or the environment
   # name) and the exact path of the concertmaster worktree. Set both once it runs somewhere fixed: a same-named copy
   # elsewhere is then not heard, and the gate blocks while that host cannot be read. Unset = any host answers
   # (ambiguity still blocks). self_path needs self_host. Env CM_SELF_HOST / CM_SELF_PATH win.
@@ -63,11 +64,13 @@ fleet_state:
 stalls:
   regex: "Do you want to proceed"  # extended regex judged on each pane's last 25 non-empty lines; env CM_STALL_REGEX wins
 
-# scripts/skill-sync.sh (SKILL.md § The tick step 1): how a merged change to the skill reaches the LIVE concertmaster
-# checkout. It fast-forwards that worktree when the remote branch moved the skill directory, and never forces. [script]
-# Each key is optional; a flag or the env var (CM_SKILL_SYNC_REPO, _PATH, _REMOTE, _BRANCH) wins over this block.
+# How a merged change to the skill reaches the LIVE concertmaster checkout. Tick step 1 and boot run scripts/cm-worktree-sync.sh,
+# which fast-forwards that worktree when the remote branch moved the skill directory, and never forces. [script]
+# cm-worktree-sync.sh reads path, remote and branch from this block (a flag wins); the worktree itself comes from
+# worktrees.self_path or CM_SELF_PATH, else the worktree holding the scripts. The older manual preview scripts/skill-sync.sh also
+# reads repo and the CM_SKILL_SYNC_* env vars. Each key is optional. A copy of the scripts outside any git worktree needs path.
 skill_sync:
-  repo: null                       # the git worktree to keep current; default: the worktree holding the scripts
+  repo: null                       # skill-sync.sh only: the git worktree to keep current; default: the worktree holding the scripts
   path: null                       # the skill directory inside that repo, relative (e.g. ".agents/skills/concertmaster"); default: where the scripts sit
   remote: origin
   branch: main
@@ -89,7 +92,7 @@ lessons:
 
 # Ownership accounting [script]: scripts/classify.sh gives every in-scope worktree one owner lane
 # and flags ORPHAN (nobody owns it) and LEAD-DEAD (a lane lead's session is gone while it still
-# owns open work). Needs worktrees.orca_repo, worktrees.self_name and worktrees.never_touch above.
+# owns open work). Needs worktrees.plugly_repo, worktrees.self_name and worktrees.never_touch above.
 # Without this block, or with a malformed one, ownership is skipped and reported as off.
 ownership:
   # lane lead worktree name -> lane label. Their comments are read for worker lists.
@@ -123,37 +126,42 @@ ownership:
 census:
   # Untracked paths that never make a worktree dirty: tool scratch every lane writes. A tracked
   # change or an untracked source file is still dirt. A pattern starting with "/" is anchored at
-  # the repo root (a "*" never crosses a "/"), so "/.orca/" does not hide src/.orca/x.ts; one
+  # the repo root (a "*" never crosses a "/"), so "/.plugly/" does not hide src/.plugly/x.ts; one
   # ending in "/" is a directory prefix anywhere; one holding "/" matches the whole path (or its
   # tail); any other matches the file name. Absent: this default list (tool scratch plus the bd
   # runtime files a running bd writes; "/.beads/*.jsonl" also covers .auto-import-issues.jsonl).
   # [] ignores nothing. Env CM_IGNORE_UNTRACKED (space separated) wins.
-  ignore_untracked: ["/.beads/*.jsonl", "/.beads/dolt.gate.lock", "/.beads/embeddeddolt/", "/.beads/embeddeddolt.gate.lock", "/.beads/backup.lock", "/.beads/backup/", "/.beads.gate.lock", "/.agents/scratch/", "/.orca/", "/.wrangler/", "*.log"]
+  ignore_untracked: ["/.beads/*.jsonl", "/.beads/dolt.gate.lock", "/.beads/embeddeddolt/", "/.beads/embeddeddolt.gate.lock", "/.beads/backup.lock", "/.beads/backup/", "/.beads.gate.lock", "/.agents/scratch/", "/.plugly/", "/.wrangler/", "*.log"]
 
 hosts:
   home: local                      # host the concertmaster runs on
   min_free_disk_gb: 8              # under this, spawn nothing on that host
-  # Rediscovered every tick with `orca host list`; these are defaults the
+  # Rediscovered every tick with `plugly host list`; these are defaults the
   # ledger copies into hosts.<name> on first sight. role: general | native | overflow
+  # maxWorkers is the agent-terminal cap that scripts/capacity-check.sh counts against (a whole number, 1 or more):
+  # per_host entry, else the ledger's host entry, else defaults. A host with none of them is not counted.
   defaults: { role: general, maxWorkers: 4 }
   per_host:
     local: { role: general, maxWorkers: 6 }
     # build-mac: { role: native, maxWorkers: 2, hostname: build-mac }
     # hostname = what `hostname -s` prints on that host (case is ignored, a FQDN is cut to its short name).
     # Set it for every remote host: teardown.sh runs `hostname -s` over ssh and refuses ("ssh target is not
-    # host <h>") when the answer differs from this key; with no key the host's own name (the Orca
+    # host <h>") when the answer differs from this key; with no key the host's own name (the Plugly
     # environment name) is expected, which a host whose real name differs never matches. An ssh alias that
     # differs from the host name is given per run in CM_SSH_TARGET, or kept in the ledger as hosts.<h>.sshTarget
     # (a dotless hostname is never used as an ssh target: it is the identity above, not an address).
+  # same_machine: fleet host names that are ONE machine, so capacity-check.sh warns when they report the same count
+  # instead of silently counting it twice. A list of name lists, e.g. [[build-box, build-box-2]]. Default: none.
+  same_machine: []                 # [script] not health.host_aliases: that maps a host to the names `hostname -s` answers as
 
 # Agent types the project does not allow. Each census (discover.sh, classify.sh) lists every
-# terminal under worktrees.path_match whose Orca agentIdentity is one of these as a
+# terminal under worktrees.path_match whose Plugly agentIdentity is one of these as a
 # violation, and says CHECK INCOMPLETE (never "none") when a host could not be read. The scan sees
-# Orca terminals only, so every reachable remote host also makes the check incomplete (a process
-# with no Orca terminal there is not seen); a local-only fleet is complete.
+# Plugly terminals only, so every reachable remote host also makes the check incomplete (a process
+# with no Plugly terminal there is not seen); a local-only fleet is complete.
 # Empty (the default) turns the census off. Example: [codex]
 agents:
-  forbidden: []                    # [script] lowercase Orca agentIdentity values; CM_FORBIDDEN_AGENTS overrides
+  forbidden: []                    # [script] lowercase Plugly agentIdentity values; CM_FORBIDDEN_AGENTS overrides
 
 schedule:
   timezone: Europe/London          # [script] digest times and deploy windows use this zone
@@ -164,6 +172,7 @@ schedule:
   stuck_minutes: 45                # CM_STUCK_MIN
   stuck_respawn_hours: 2
   max_nudges: 2
+  stall_rungs_min: [30, 60, 90]    # [script] scripts/stall.sh drive ladder: minutes with no progress for rung 1 (nudge), 2 (restart or re-place), 3 (independent verdict, then act)
   lane_loop_minutes: 30            # [script] default /loop interval of a standing lane; stale = no Claude turn for 2 x this (scripts/runtime-check.sh)
 
 deploy:
@@ -171,6 +180,15 @@ deploy:
   # fixed: merge, staging deploy, staging validate, only then production.
   ship_verb: .agents/skills/pr-sweep/verbs/ship.md
   production_tag_glob: "v*"        # delta = <last tag>..origin/main
+  # Where the delta migration files live: scripts/deploy-migration-check.sh reads the .sql files DIRECTLY in this
+  # directory (relative to the repo top, plain characters only). [script] Env CM_MIGRATIONS_DIR wins. Default supabase/migrations.
+  migrations_dir: supabase/migrations
+  # The deploy workflows whose `supabase db push --db-url` must ALL carry connection-level timeout caps (options=) before
+  # deploy-migration-check.sh reports an unguarded migration as `covered` at deploy time (never at the PR gate). [script]
+  # Repo-relative paths; unset or empty = the two defaults below. Env CM_DMC_WORKFLOWS replaces the list and turns the cover off.
+  caps_workflows:
+    - .github/workflows/deploy-production.yml
+    - .github/workflows/deploy-staging.yml
   # Rails: any hit means ASK the owner, the window waits.
   rails:
     - name: destructive-migration
@@ -196,9 +214,12 @@ health:
   resume_reset_hours: 6            # a session healthy this long after its one auto-resume gets one try again at its next stop
   verify_seconds: 90               # how long a resume has to show one process on the id, the bypass footer and the same transcript
   run_budget_seconds: 540          # a pass starts a resume or a sleep only while its worst case still ends inside this many seconds from the start (the rest waits for the next pass), so it ends inside the tick's 600 s call
+  probe_seconds: 150               # (at most 300; every host is probed at the same time, so the probe phase costs one bound, not their sum) the bound on one host probe (the scan of every process and a git status per worktree, local or over ssh). A loaded machine (load average 30 to 85) needs far more than a plain ssh call; a probe that still runs out marks that HOST as not checked, once, never every session on it. Env CM_HEALTH_PROBE_S
+  action_probe_seconds: 60         # (never more than probe_seconds) the bound of the probes an ACTION makes while the run budget ticks: the re-check before a resume or a sleep and each poll of a resume's verify loop. The worst-case figure a resume or a sleep is deferred by is built from it, so a larger value defers actions sooner. Env CM_HEALTH_ACTION_PROBE_S
+  host_aliases: {}                 # configured host name -> the other names `hostname -s` may answer as there, e.g. { build-mac: [mac-mini-7], cloud-1: [vm-0-12] }. A host that answers as its configured hostname (hosts.per_host.<h>.hostname) or as any alias is the host asked about; any other name is a wrong machine and is not read. A name must not belong to two hosts, as a key, per_host hostname, alias or ledger hostname (scripts/config-check.sh fails it: the identity check would take that machine for this host)
   cloud: none                      # gce: ask the GCE metadata server whether the VM was preempted (Spot); none: only the previous boot's power-key line counts
   ignore_hosts: []                 # hosts gone for good: never probed and never counted as unread (their comments)
-  daemon_units: []                 # systemd units of the terminal runtime (user units first, then system), e.g. [orca-serve.service]; a restart after boot is a daemon-restart event
+  daemon_units: []                 # systemd units of the terminal runtime (user units first, then system), e.g. [plugly-serve.service]; a restart after boot is a daemon-restart event
   # limit_regex and error_regex (extended, case-insensitive, judged on the pane's bottom 6 lines) replace the defaults when set
   alerts:
     # The four alerts (lead stopped after its one resume try, host rebooted or preempted, stuck 30 min, two copies of one
@@ -223,6 +244,10 @@ merge:
   command: "gh pr merge {pr} -R {org}/{repo} --merge"
   env_prefix: ""                   # e.g. a hook bypass variable, if your merge hook needs one
   strategy: merge                  # merge | squash | rebase
+  # A PR that touches deploy.migrations_dir runs scripts/deploy-migration-check.sh at the merge gate (references/lanes.md,
+  # pr-sweeper). Only these PR base branches are checked there; any other base: the pr-sweeper holds and asks.
+  migration_check:
+    bases: [main]
   gates:
     evidence: "node scripts/ci/evidence.mjs --pr {pr} --json"   # must report ready_value
     ready_value: MERGE_READY
@@ -247,6 +272,9 @@ beads:
 lanes:
   # model: every Claude lane and the workers it spawns run claude-sonnet-5-5 at effort high.
   # loop_minutes (optional, any lane): that lane's /loop interval when it differs from schedule.lane_loop_minutes
+  # issue (optional, any lane): the lane's GitHub issue number in github.record_repo. The tick records each state
+  # change there as one `cm:state <lane> <line>` comment (scripts/lane-record.sh), and scripts/ledger-rebuild.sh
+  # rebuilds the ledger from them when the ledger is lost. A lane without one is not rebuilt.
   - { name: pr-sweeper,  standing: true,  spawn_at: 1, agent: claude, model: claude-sonnet-5-5, skills: [pr-sweep, ready-to-ship] }
   - { name: dev-sweeper, standing: true,  spawn_at: 2, agent: claude, model: claude-sonnet-5-5, skills: [dev-flow, ready-to-ship], max_parallel: 3 }
   - { name: ops-sweeper, standing: true,  spawn_at: 2, agent: claude, model: claude-sonnet-5-5, skills: [] }
@@ -340,12 +368,23 @@ telemetry:                         # optional mission-control style sink
 # (SKILL.md hard rule 16). Never covers merges, deploys, secrets, data or releases.
 away:
   timeout_minutes: 30              # [script] scripts/ask-timeout.sh (references/away-timeout.md)
-  own_scope_kinds: [code, design, test, scope, product]   # [script] ask kinds a verdict may cover
+  own_scope_kinds: [code, design, test, scope, product]   # [script] ask kinds a verdict may cover; may only NARROW this list, any other kind is ignored with a warning (merge stays with the owner)
   repo: null                       # [script] where verdict comments live; default github.org/github.main_repo
   verdict_by: verdict-agent        # [script] decidedBy written when a verdict is recorded
   deny_extra: []                   # [script] regex fragments added to the owner-only subject scan, e.g. ["warehouse"]
   allow_paths: []                  # [script] regex fragments; non-empty replaces the default allowlist (src/ tests e2e docs public root *.md)
   never_paths: []                  # [script] regex fragments added to the never-list of changed paths
+
+# The drive ladder (scripts/stall.sh, references/drive-ladder.md): how a stalled lane, PR or ask is driven forward.
+drive:
+  # Release or deploy asks the concertmaster may decide itself once they stall: regex fragments, each matched as
+  # a whole phrase in the ask's question and topic (lowercased). The ask must be ONE such phrase and nothing else:
+  # `[verb] [the] <class> [build|release|bundle|update] [version] [to|on|in <track>] [today|tonight|now]`. Default
+  # [] (or unset): every release or deploy ask goes to the owner. Never list a secret, a migration or a data change.
+  # A fragment holds no wildcard (`.*`, `\w+`, `\N`), no negated class (`[^x]`), no repeat (`[a-z ]+`, `x*`, `x{0,9}`)
+  # and no two bracket classes in a row (`[a-z ]?[a-z ]?`); `go[ .-]?live` is fine,
+  # and never matches the empty text: config-check refuses each, and at runtime such a fragment is dropped with a warning. Example: ["store build", "store submission", "deploy window", "ota (release|bundle)"]
+  delegated_classes: []            # [script] scripts/stall.sh, scripts/ask-deny.sh
 
 # Read-only production test after each release (lane release-tester in references/lanes.md).
 # Only used when the lane is listed under lanes. Holds names and routes, never a credential.
@@ -372,7 +411,7 @@ ci:
 # ledger.json, ledger.bak/ and handovers/, and only after scripts/scan-secrets.sh finds nothing in
 # that exact set; mc.env, salvage/, *.env, secrets, tmp.* and outbox* never leave the host.
 backup:
-  host: ""                         # [script] REQUIRED, no default: the owner chooses the target host (ssh alias, BatchMode, a host other than this one). Unset: the script exits 2
+  host: ""                         # [script] REQUIRED, no default: the owner chooses the target host (ssh alias, BatchMode, a host other than this one). config-check.sh fails until it is set; the script exits 2
   remote_dir: backups/concertmaster   # [script] directory on the peer, relative to its home
   keep: 7                          # [script] dated generations kept on the peer
   max_age_hours: 50                # [script] scripts/backup-stale.sh alerts when no backup finished for this long (default 50 h: one missed night is quiet, two alert)
@@ -391,7 +430,7 @@ unlinked_prs:
   include_drafts: false
   timeout_s: 60
 
-# scripts/automations-audit.sh: audit Orca automations that match the project or a lane. [script]
+# scripts/automations-audit.sh: audit Plugly automations that match the project or a lane. [script]
 automations:
   names: []                        # extra name fragments to match besides project.name and the lane names
   expected: []                     # exact names of deliberate automations: never flagged DUPLICATE

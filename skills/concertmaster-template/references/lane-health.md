@@ -37,13 +37,31 @@ This machine is read directly; any other host over ssh to `cm_ssh_target` (the p
 remote `hostname -s` must match, as `live-agent.sh` does). A host that does not answer is `unknown (host down)` for
 every session on it, and nothing is resumed anywhere else (hard rule 6).
 
+Three things decide whether a host "answered", and each is a host fact, never a per-session one:
+
+| cause | what is read | what to do |
+|---|---|---|
+| identity | the host answers `hostname -s` as a name other than the one expected. Expected is, in order, `CM_SSH_EXPECT_HOSTNAME`, the ledger `hosts.<h>.hostname`, `hosts.per_host.<h>.hostname` in config, the host's own name; any name in `health.host_aliases.<h>` (a list) is accepted too, case and a FQDN tail ignored. No name may belong to two hosts, whether as a host key, a `per_host` hostname, an alias or a ledger `hosts.<h>.hostname` (compared lowercase, cut at the first dot; the ledger is read when `$CM_HOME/ledger.json` exists): `scripts/config-check.sh` fails it, because the probe and the stop check would take one machine for the other. A name equal to its own host's key or hostname is only redundant and passes. `lane-health.sh` reads the alias map in the probe and in the stop check before a sleep, so a name here is trusted for both | a cloud VM that answers its internal name, or a laptop that answers a name other than its Plugly name, gets that name under `health.host_aliases` in the repo's own `config.yaml` (never hardcoded in a script) |
+| timeout | the probe (one scan of every process, a git status per worktree, a few bounded reads of the journal and systemd) outran `health.probe_seconds` (150, env `CM_HEALTH_PROBE_S`, never more than 300: a larger value is cut to 300 with a warning; `timeout(1)` exit 124 and the perl-alarm fallback's 142 both mean timeout). All hosts are probed at the same time, so the probe phase costs the slowest bound, never the sum, and stays inside the tick's 600 s call. On a loaded machine (load average 30 to 85) the old 40 s bound ran out on this machine itself and every local session read as unknown | raise `health.probe_seconds` if it keeps happening; a timeout still costs one host row, not one row per session |
+| ssh | the name does not resolve (a stale name in `hosts[]`), the host key fails verification, the key is refused, or the network is down | fix the stale name or key; a host gone for good goes in `health.ignore_hosts` |
+
+A worker whose ledger state is `retired`, `done` or `teardown` (or, when it is not a lead, whose worktree comment starts
+`cm:done` or `cm:retire`) is not expected to run: it is never reported for a host that did not answer. A row in state
+`retired`, `done` or `teardown` is not asked about in the probe either. A standing lead is never skipped this way, whatever its state. `cm-status.sh` hides such a row only when its host did not answer; on a host that answered it is shown (a headless agent has no pid in the document, and is still an agent that runs). It is
+still judged when a process does run there (`retired work came back`).
+
+In the status document each host carries `kind` (`timeout`, `identity`, `unresolvable`, `hostkey`, `auth`,
+`unreachable`, `other`) and `hint`, one plain line that says what it means. `cm-status.sh` prints a host that did not
+answer ONCE in NEEDS A LOOK (`✗ <host> down <hint>; N sessions not checked`) and, under that host in the tree, one
+`host offline` line that counts its sessions and names its leads; `--detail` lists the sessions too.
+
 | fact | source |
 |---|---|
 | live agents | processes of this user on a terminal whose command is a `respawn.live_agents` name; never a zombie or a tty-less daemon. Read from `/proc` on Linux; on a host with no `/proc` (macOS) from `ps -A` (pid, uid, parent, state, tty, elapsed time, name, argv) with each agent's cwd from `lsof -a -p <pid> -d cwd`. A live agent whose cwd `lsof` cannot read, that is missing from the argv table, or whose command changed by the time its cwd is read makes the scan incomplete; with no `ps` or `lsof` the host is `unknown` and says why |
 | session id | the cmdline `--resume <id>` (or `--session-id`; with no `/proc`, where argv is split on spaces, only a session-id-shaped word given once, before the first positional word (the prompt) or `--`, whose transcript is in that worktree; `--model` and `--effort` are read up to that word too), unless a transcript in that cwd is newer than that id's own and was written after the process started while it is the only agent in that cwd, headless ones counted (`/clear` starts a new session in the same process); else the ONE transcript in that cwd's `~/.claude/projects/<dir>`; with two or more, the newest one written after the process started when it is the only agent there (a `--continue` resume); otherwise unknown. A recorded id is carried forward only for the same pid |
-| runtime | the first parent process whose name, argv[0] basename, or interpreted script path is a `plugly` or `orca` program, else the handle variable in its environment |
+| runtime | the first parent process whose name, argv[0] basename, or interpreted script path is a `plugly` program, else `PLUGLY_TERMINAL_HANDLE` in its environment |
 | model, effort | `--model` and `--effort` on the cmdline, else the last recorded value, else the ledger row |
-| handle | `PLUGLY_TERMINAL_HANDLE`, else `ORCA_TERMINAL_HANDLE` (both set and different: none); with no `/proc`, best effort from `ps -E` on macOS (split on spaces) |
+| handle | `PLUGLY_TERMINAL_HANDLE`; with no `/proc`, best effort from `ps -E` on macOS (split on spaces) |
 | permission mode | `--dangerously-skip-permissions` or `--permission-mode bypassPermissions` on the cmdline, kept as `live.bypass`. With no `/proc` the argv is split on spaces, so a prompt that only names the flag would read as it: there no flag word is false, the flag word with the footer itself on one of the pane's bottom three lines (`⏵⏵ bypass permissions on`) is true, the flag word on an idle or busy pane with no footer is false, and anything else (a menu, an unread pane) keeps what was recorded for that pid, else stays unrecorded |
 | last write | the mtime of that session's transcript |
 | boot | `/proc/stat` btime, else `uptime -s`, else `sysctl -n kern.boottime` (macOS); `last -x` lines are kept as evidence |
@@ -62,7 +80,7 @@ Ledger paths are read too, not only the CLI's worktree list: a worktree one runt
 | ○ | idle | one process, a quiet pane, an older transcript | fine, nothing to do |
 | ? | waiting on you | a question menu under `health.stuck_minutes`; a `cm:blocked`, `cm:ask` or `cm:waiting-owner` first line, or `blocked-on-owner`; two copies of one session or worktree | a question menu is open: Which option? |
 | ⚠ | stuck | a usage limit (the usage-credits menu included), an API error, or a menu that has waited `health.stuck_minutes` | account limit on screen: Resets at 5pm; the check never answers it |
-| ✗ | stopped | the row should run (state not asleep, retired, done, teardown or queued) and no process holds it | stopped: the server restarted at 10:27 and this one did not come back; I will retry once |
+| ✗ | stopped | the row should run (state not asleep, retired, done, teardown, queued, parked or spawning) and no process holds it | stopped: the server restarted at 10:27 and this one did not come back; I will retry once |
 | z | asleep | state `asleep`, no process | put to sleep on purpose at 09:00; never resumed by the check or a reboot |
 | · | unknown | no ledger row; the host did not answer; the scan was incomplete; retired work came back | not in the ledger; not slept: branch not merged |
 
@@ -85,8 +103,8 @@ above); a daemon restart after it is `daemon restart`; a pane last seen on a lim
 | a worker whose comment first line is `cm:done` or `cm:retire` | not expected to run: never `stopped`, never resumed |
 | duplicate | alert; nothing touched (hard rule 4) |
 | stuck | alert at `health.stuck_minutes`; a usage-credits or limit menu is never answered |
-| `resume.lock` or a cutover lock held | no create and no kill this pass. While it acts, lane-health holds `resume.lock` itself (`resume.sh` and the cutover scripts accept a `lane-health` holder and stand down; no lock, no action), and every writing run holds a lock on its own record from before it reads it to after it writes it (`$CM_HOME/lane-health.lock` for `--all`, `<cache file>.lock` for each lead; a second run on the same record exits 4) |
-| a long pass | a resume or a sleep starts only while its worst case (verify, create, probes) still ends inside `health.run_budget_seconds` (540) from the start of the run; the rest, and any alert past it, waits for the next pass |
+| `resume.lock` held | no create and no kill this pass. While it acts, lane-health holds `resume.lock` itself (`resume.sh` accepts a `lane-health` holder and stands down; no lock, no action), and every writing run holds a lock on its own record from before it reads it to after it writes it (`$CM_HOME/lane-health.lock` for `--all`, `<cache file>.lock` for each lead; a second run on the same record exits 4) |
+| a long pass | a resume or a sleep starts only while its worst case still ends inside `health.run_budget_seconds` (540) from the start of the run; the rest, and any alert past it, waits for the next pass. The probes an action makes (one before the create or the kill, and one per poll of a resume's verify loop) run under `health.action_probe_seconds` (60, env `CM_HEALTH_ACTION_PROBE_S`, never above `probe_seconds`), and the worst case is built from it: resume = probe + binary lookup (the larger of 30 and `ssh_seconds`) + create (60) + verify (`verify_seconds`, plus the last round: poll, probe, a 30 s pane read) + 30; sleep = probe + pane read (30) + comment marked (60) + stop and close (60) + comment put back (60). A probe over that bound stops the action (fail closed: left alone, said in the meaning line) |
 | a host whose worktree comments could not be read (or `CM_HEALTH_NO_COMMENTS=1`) | a `cm:child` claim there may be unread, so a parentless worker (never a lead) is not resumed and no unknown is slept this pass; it says which host. Only a host that holds a live ledger worker or a lead counts, and the comments are read through the CLI even when ssh fails; a host gone for good goes in `health.ignore_hosts` |
 | an agent with no terminal (a headless `claude -p`) in the worktree, or on the session id | counted as a copy: the session is `unknown`, never resumed beside it, and it blocks a `wake` |
 | a host that did not answer, a process scan that was incomplete | `unknown`; nothing resumed or slept there, and the session keeps its last verdict, so a healthy session that stopped while its host was down is still resumed once the host is back. An incomplete scan of any host, or a host that answered but could not scan its processes at all (no `ps` or `lsof`), also stops every automatic resume and every `wake` this pass: a copy there cannot be ruled out. A host that did not answer does not (it is `unknown`, and `wake` notes it) |
@@ -143,5 +161,5 @@ own record of its children lives in `$CM_HOME/cache/lane-health-lead-<id>.json` 
 ## Env and tests
 
 `CM_NOW`, `CM_HEALTH_SETTLE_MIN`, `_STUCK_MIN`, `_RUNNING_S`, `_UNKNOWN_IDLE_MIN`, `_RESET_H`, `_VERIFY_S`, `_POLL_S`,
-`_SSH_S`, `_RUN_BUDGET_S`, `_CLOUD`, `_DAEMON_UNITS`, `CM_HEALTH_SEND`, `CM_HEALTH_AGENT_BIN`, `CM_HEALTH_NO_COMMENTS=1` (skip the
-comment read). Tests: `scripts/test/lane-health.sh` (stubbed orca, plugly, ssh and host tools over a fake `/proc`, and stubbed `ps`, `lsof` and `sysctl` over the same processes for a host with no `/proc`).
+`_SSH_S`, `_PROBE_S`, `_ACTION_PROBE_S`, `_RUN_BUDGET_S`, `_CLOUD`, `_DAEMON_UNITS`, `CM_HEALTH_SEND`, `CM_HEALTH_AGENT_BIN`, `CM_HEALTH_NO_COMMENTS=1` (skip the
+comment read). Tests: `scripts/test/lane-health.sh` (stubbed plugly, ssh and host tools over a fake `/proc`, and stubbed `ps`, `lsof` and `sysctl` over the same processes for a host with no `/proc`).

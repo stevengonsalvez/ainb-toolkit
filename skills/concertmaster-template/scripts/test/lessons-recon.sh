@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
-# lessons-recon.sh (test): the daily recon of the self-improvement loop, hermetic. Stub orca (synthetic lane-a,
+# lessons-recon.sh (test): the daily recon of the self-improvement loop, hermetic. Stub plugly (synthetic lane-a,
 # host-a), a temp CM_HOME, fixture journals, ledger and asks-seen, temp lessons-log and lessons-rejected files,
 # a fixed clock (CM_NOW). Covers every case of the spec's edge-case table:
 #   clustering across lanes and hosts, a ' | '-joined line, a single root-cause lesson, a lesson with no gap,
@@ -24,8 +24,8 @@ fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
 FX="$ROOT/fleet"; mkdir -p "$FX"
 BIN="$ROOT/bin"; mkdir -p "$BIN"
-# stub orca: host list is fixed; a worktree list is the file $FX/<env|local>.json, a missing file is an unreachable host
-cat > "$BIN/orca" <<STUB
+# stub plugly: host list is fixed; a worktree list is the file $FX/<env|local>.json, a missing file is an unreachable host
+cat > "$BIN/plugly" <<STUB
 #!/usr/bin/env bash
 env=""
 for ((i = 1; i <= \$#; i++)); do [ "\${!i}" = "--environment" ] && { j=\$((i + 1)); env="\${!j}"; }; done
@@ -34,16 +34,16 @@ case "\$1 \$2" in
   "worktree list") f="$FX/\${env:-local}.json"; [ -r "\$f" ] || { echo "host unreachable" >&2; exit 1; }; cat "\$f" ;;
 esac
 STUB
-chmod +x "$BIN/orca"
+chmod +x "$BIN/plugly"
 cat > "$ROOT/config.yaml" <<'CFG'
 schema: concertmaster.config/v1
 github: { org: Acme, main_repo: app }
-worktrees: { path_match: "/acme/", orca_repo: app, never_touch: [NEVERid] }
+worktrees: { path_match: "/acme/", plugly_repo: app, never_touch: [NEVERid] }
 CFG
-export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" ORCA_CLI_COMMAND="$BIN/orca" PATH="$BIN:$PATH"
+export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" PLUGLY_CLI_COMMAND="$BIN/plugly" PATH="$BIN:$PATH"
 export CM_NOW="2026-11-01T10:00:00Z"
 export CM_LESSONS_LOG="$ROOT/lessons-log.md" CM_LESSONS_REJECTED="$ROOT/lessons-rejected.md"
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_ORCA_REPO CM_NEVER_TOUCH CM_ASKS_SEEN CM_LESSONS_STAMP CM_LEDGER
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO CM_NEVER_TOUCH CM_ASKS_SEEN CM_LESSONS_STAMP CM_LEDGER
 mkdir -p "$CM_HOME"
 : > "$CM_LESSONS_LOG"; : > "$CM_LESSONS_REJECTED"
 R="$S/lessons-recon.sh"

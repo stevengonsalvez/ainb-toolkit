@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 # discover.sh: one read-only census of every configured-org worktree, session
-# and open PR across all Orca hosts. Prints ONE JSON document to stdout.
+# and open PR across all Plugly hosts. Prints ONE JSON document to stdout.
 #
 #   scripts/discover.sh [--no-prs] > discover.json
 #   scripts/discover.sh | scripts/classify.sh --table
 #
 # Sources, per tick:
-#   orca host list --json                        every host, never hardcoded
-#   orca worktree ps [--environment h] --json    per host, with a timeout
+#   plugly host list --json                        every host, never hardcoded
+#   plugly worktree ps [--environment h] --json    per host, with a timeout
 #   git worktree list --porcelain                local org checkouts only
 #                                                (catches git-only worktrees)
 #   gh pr list                                   open PRs + branch PR state
-#   orca terminal list [--environment h] --json  per reachable host, only when config
+#   plugly terminal list [--environment h] --json  per reachable host, only when config
 #                                                agents.forbidden is set (the forbidden-agent check)
 #
 # Filtered to repos of config github.org (github.exclude_repo_patterns left
 # out). The org repo list comes from `gh repo list $CM_ORG`, cached 24h in $CM_HOME/cache.
 # An unreachable host is reported as reachable=false, never as empty data.
-# If `orca host list` itself fails, the hosts named in the ledger are listed
+# If `plugly host list` itself fails, the hosts named in the ledger are listed
 # as reachable=false (only the local host is queried), so they never vanish.
 #
 # Terminals under config worktrees.path_match are listed in `terminals` with their
@@ -27,15 +27,15 @@
 # terminals"; classify reports it as an incomplete check.
 #
 # Git state (dirty, unpushed) is keyed by host + path. Local rows: git runs here. Remote rows:
-# one short-lived `orca terminal create --environment <host>` per host (hosts in parallel) runs
+# one short-lived `plugly terminal create --environment <host>` per host (hosts in parallel) runs
 # a one-line sh script that lists the repo's worktrees and prints raw facts; the terminal is
-# read until its end marker (CM_GIT_TIMEOUT, 30s) and closed by its exact handle. When Orca
+# read until its end marker (CM_GIT_TIMEOUT, 30s) and closed by its exact handle. When Plugly
 # cannot do it, ssh is tried (the ledger's hosts.<h>.hostname, else the host name). Only when
 # both fail is a remote row's git null, and `gitScope.hosts[]` names the host and both errors,
 # so classify reports unknown-git with the reason: a timeout is listed, never clean, never gone.
 # Untracked tool scratch (census.ignore_untracked) is counted in git.ignoredUntracked, not dirty.
 # Supabase stacks: per reachable host, `supabaseScope.hosts[]` = the running stacks (docker label
-# com.supabase.cli.project: project id, container count, bind mounts) and the project_id of every Orca
+# com.supabase.cli.project: project id, container count, bind mounts) and the project_id of every Plugly
 # worktree there; classify.sh turns it into orphan stacks. docker missing or silent, a failed ssh and a
 # cut-off worktree list are recorded, never read as "no stacks".
 # Known gap: git-only worktrees on remote hosts are not discovered (SKILL.md § Open config).
@@ -66,7 +66,7 @@ done
 [ -n "$CM_ORG" ] && [ -n "$CM_REPO" ] || {
   cm_warn "set github.org and github.main_repo in config.yaml (or CM_ORG, CM_REPO)"; exit 1; }
 
-ORCA="$(cm_cli)" || exit 2
+PLUGLY="$(cm_cli)" || exit 2
 HOST_TIMEOUT="${CM_HOST_TIMEOUT:-25}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-discover.XXXXXX")" || { cm_warn "discover: cannot create a temp dir"; exit 1; }
 trap 'rm -rf -- "${TMP:?}"' EXIT
@@ -84,7 +84,7 @@ trap 'rm -rf -- "${TMP:?}"' EXIT
 err() { jq -cn --arg where "$1" --arg msg "$2" '{where:$where, message:$msg}' >> "$TMP/errors.ndjson"; }
 
 # ---- remote git state ----------------------------------------------------------
-# Runs on the remote host (sh -c, one line: it is typed into an Orca terminal, so no single quote,
+# Runs on the remote host (sh -c, one line: it is typed into a Plugly terminal, so no single quote,
 # no tab, no "!" in it). For each repo path given it lists that repo's worktrees and prints raw
 # facts, one per line, behind a marker built at run time so the echoed command never matches it.
 # The filtering (census.ignore_untracked) happens here, on the concertmaster host, in cm_status_dirt.
@@ -96,9 +96,9 @@ case "$GIT_TIMEOUT" in ''|*[!0-9]*|0) GIT_TIMEOUT=30 ;; esac
 # sq <string>: single-quote it for a POSIX shell.
 sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
-# rgit_orca <host> <i> <root-tsv> <outfile>: git facts through a short-lived Orca terminal on the
+# rgit_plugly <host> <i> <root-tsv> <outfile>: git facts through a short-lived Plugly terminal on the
 # host. The terminal is always closed by its exact handle. Sets RGIT_ERR on failure.
-rgit_orca() {
+rgit_plugly() {
   local h="$1" i="$2" roots="$3" outf="$4" cmd path wid sel resp handle t deadline got=0 msg title stray
   local -a hsel
   cm_cli_host_into hsel "$h"
@@ -107,31 +107,31 @@ rgit_orca() {
   while IFS="$(printf '\t')" read -r path wid; do cmd="$cmd $(sq "$path")"; done < "$roots"
   IFS="$(printf '\t')" read -r path wid < "$roots"
   if [ -n "$wid" ]; then sel="id:$wid"; else sel="path:$path"; fi
-  resp="$(cm_timeout 20 "$ORCA" terminal create ${hsel[@]+"${hsel[@]}"} --worktree "$sel" --title "$title" --command "$cmd" --json </dev/null 2>"$TMP/rgit-$i.err" | "$HERE/jsanitize")"
+  resp="$(cm_timeout 20 "$PLUGLY" terminal create ${hsel[@]+"${hsel[@]}"} --worktree "$sel" --title "$title" --command "$cmd" --json </dev/null 2>"$TMP/rgit-$i.err" | "$HERE/jsanitize")"
   handle="$(printf '%s' "$resp" | jq -r '.result.terminal.handle // .result.handle // .result.startupTerminal.handle // empty' 2>/dev/null)"
   if [ -z "$handle" ]; then
     msg="$(printf '%s' "$resp" | jq -r '.error.message? // empty' 2>/dev/null)"
     RGIT_ERR="terminal create failed: ${msg:-$(head -c 160 "$TMP/rgit-$i.err" | tr '\n' ' ')}"
     # A create that timed out may still have made the terminal: close any carrying this run's unique title.
-    for stray in $(cm_timeout 15 "$ORCA" terminal list ${hsel[@]+"${hsel[@]}"} --json </dev/null 2>/dev/null | "$HERE/jsanitize" \
+    for stray in $(cm_timeout 15 "$PLUGLY" terminal list ${hsel[@]+"${hsel[@]}"} --json </dev/null 2>/dev/null | "$HERE/jsanitize" \
         | jq -r --arg t "$title" '.result.terminals[]? | select((.title // "") == $t) | .handle // empty' 2>/dev/null); do
-      cm_timeout 15 "$ORCA" terminal close --terminal "$stray" ${hsel[@]+"${hsel[@]}"} --json </dev/null >/dev/null 2>&1 \
-        || err "git census $h" "could not close terminal $stray; close it by hand ($ORCA terminal close --terminal $stray ${hsel[*]-})"
+      cm_timeout 15 "$PLUGLY" terminal close --terminal "$stray" ${hsel[@]+"${hsel[@]}"} --json </dev/null >/dev/null 2>&1 \
+        || err "git census $h" "could not close terminal $stray; close it by hand ($PLUGLY terminal close --terminal $stray ${hsel[*]-})"
     done
     return 1
   fi
   deadline=$((SECONDS + GIT_TIMEOUT))
   : > "$outf"
   while :; do
-    t="$(cm_timeout 15 "$ORCA" terminal read --terminal "$handle" ${hsel[@]+"${hsel[@]}"} --limit 5000 --json </dev/null 2>/dev/null | "$HERE/jsanitize" \
+    t="$(cm_timeout 15 "$PLUGLY" terminal read --terminal "$handle" ${hsel[@]+"${hsel[@]}"} --limit 5000 --json </dev/null 2>/dev/null | "$HERE/jsanitize" \
         | jq -r '(.result.terminal.tail // .result.tail // .result.text // .result.output // .result.screen // "") | if type == "array" then join("\n") else tostring end' 2>/dev/null)" || t=""
     printf '%s\n' "$t" | tr -d '\r' | sed -n 's/^[^@]*@@CMG@@ //p' > "$outf"
     if grep -qx 'END' "$outf"; then got=1; break; fi
     [ "$SECONDS" -lt "$deadline" ] || break
     sleep 1
   done
-  if ! cm_timeout 15 "$ORCA" terminal close --terminal "$handle" ${hsel[@]+"${hsel[@]}"} --json </dev/null >/dev/null 2>&1; then
-    err "git census $h" "could not close terminal $handle; close it by hand ($ORCA terminal close --terminal $handle ${hsel[*]-})"
+  if ! cm_timeout 15 "$PLUGLY" terminal close --terminal "$handle" ${hsel[@]+"${hsel[@]}"} --json </dev/null >/dev/null 2>&1; then
+    err "git census $h" "could not close terminal $handle; close it by hand ($PLUGLY terminal close --terminal $handle ${hsel[*]-})"
   fi
   if [ "$got" -ne 1 ]; then
     RGIT_ERR="timed out after ${GIT_TIMEOUT}s waiting for git output"
@@ -202,16 +202,16 @@ rgit_parse() {
   rm -f -- "${seen:?}"
 }
 
-# collect_remote_git <host> <i>: Orca first (it answers wherever the worktree list did), ssh when
+# collect_remote_git <host> <i>: Plugly first (it answers wherever the worktree list did), ssh when
 # that fails. Writes $TMP/rgit-<i>.ndjson and one scope line. Both failing is the only way a
 # remote row stays unknown-git, and the scope line says which failed and why.
 collect_remote_git() {
   local h="$1" i="$2" via="" e1="" e2="" roots paths raw
   roots="$TMP/roots-$i.tsv"; paths="$TMP/rpaths-$i.txt"; raw="$TMP/rgit-$i.raw"
   RGIT_ERR=""
-  if rgit_orca "$h" "$i" "$roots" "$raw"; then via=orca
+  if rgit_plugly "$h" "$i" "$roots" "$raw"; then via=plugly
   else
-    e1="orca terminal: $RGIT_ERR"; RGIT_ERR=""
+    e1="plugly terminal: $RGIT_ERR"; RGIT_ERR=""
     if rgit_ssh "$h" "$roots" "$raw"; then via=ssh; else e2="ssh: $RGIT_ERR"; fi
   fi
   if [ -n "$via" ]; then
@@ -239,15 +239,15 @@ if ! cm_file_fresh "$CACHE" 1440; then
   fi
 fi
 # name list without excluded repos (config github.exclude_repo_patterns),
-# keyed lowercase for matching Orca display names.
+# keyed lowercase for matching Plugly display names.
 jq -r '.[].name' "$CACHE" 2>/dev/null | while IFS= read -r n; do
   if [ -n "$n" ] && ! cm_repo_excluded "$n"; then printf '%s\n' "$n"; fi
 done | jq -R . | jq -sc . > "$TMP/org.json" 2>/dev/null || printf '[]\n' > "$TMP/org.json"
 
 # ---- hosts -------------------------------------------------------------------
-if ! cm_timeout "$HOST_TIMEOUT" "$ORCA" host list --json > "$TMP/hostlist.json" 2>"$TMP/hostlist.err" \
+if ! cm_timeout "$HOST_TIMEOUT" "$PLUGLY" host list --json > "$TMP/hostlist.json" 2>"$TMP/hostlist.err" \
    || ! jq -e '.ok == true' "$TMP/hostlist.json" >/dev/null 2>&1; then
-  err "orca host list" "$(head -c 300 "$TMP/hostlist.err")"
+  err "plugly host list" "$(head -c 300 "$TMP/hostlist.err")"
   # Query only the local host; every other host the ledger knows is listed
   # as unreachable so its workers are never assumed gone.
   printf '{"result":{"hosts":[{"kind":"local","name":"this machine","id":"local"}]}}\n' > "$TMP/hostlist.json"
@@ -257,8 +257,8 @@ if ! cm_timeout "$HOST_TIMEOUT" "$ORCA" host list --json > "$TMP/hostlist.json" 
     jq -c '(.hosts // {}) | to_entries[] | select(.key != "local")
            | {name: .key, kind: (.value.kind // "environment"),
               selector: (.value.selector // ("--environment " + .key)), reachable: false,
-              error: "orca host list failed; host taken from ledger, not queried",
-              orcaRowCount: null, truncated: null}' "$CM_HOME/ledger.json" >> "$TMP/hosts.ndjson" 2>/dev/null \
+              error: "plugly host list failed; host taken from ledger, not queried",
+              pluglyRowCount: null, truncated: null}' "$CM_HOME/ledger.json" >> "$TMP/hosts.ndjson" 2>/dev/null \
       || err "ledger" "could not read ledger hosts for fallback"
   else
     err "ledger" "no ledger: remote hosts unknown this run"
@@ -273,7 +273,7 @@ while IFS="$(printf '\t')" read -r kind name; do
   i=$((i + 1))
   if [ "$kind" = "local" ]; then hname="local"; else hname="$name"; fi
   cm_cli_host_into hsel "$hname"
-  set -- "$ORCA" worktree ps ${hsel[@]+"${hsel[@]}"} --limit 500 --json
+  set -- "$PLUGLY" worktree ps ${hsel[@]+"${hsel[@]}"} --limit 500 --json
   ps="$TMP/ps-$i.json"
   rc=0
   cm_timeout "$HOST_TIMEOUT" "$@" > "$ps" 2>"$TMP/ps-$i.err" || rc=$?
@@ -290,7 +290,7 @@ while IFS="$(printf '\t')" read -r kind name; do
     --argjson total "$( [ "$reachable" = true ] && jq '.result.totalCount // (.result.worktrees|length)' "$ps" || echo null)" \
     --argjson truncated "$( [ "$reachable" = true ] && jq '.result.truncated // false' "$ps" || echo null)" \
     '{name:$name, kind:$kind, selector:$selector, reachable:$reachable,
-      error:(if $error == "" then null else $error end), orcaRowCount:$total, truncated:$truncated}' >> "$TMP/hosts.ndjson"
+      error:(if $error == "" then null else $error end), pluglyRowCount:$total, truncated:$truncated}' >> "$TMP/hosts.ndjson"
   [ "$reachable" = true ] || continue
 
   # Terminals on this host, for the forbidden-agent check. A failed, cut-off or unparsable
@@ -299,7 +299,7 @@ while IFS="$(printf '\t')" read -r kind name; do
     if [ -z "$CM_PATH_MATCH" ]; then
       jq -cn --arg host "$hname" '{host:$host, ok:false, error:"worktrees.path_match unset"}' >> "$TMP/termhosts.ndjson"
     else
-      set -- "$ORCA" terminal list ${hsel[@]+"${hsel[@]}"} --limit 500 --json
+      set -- "$PLUGLY" terminal list ${hsel[@]+"${hsel[@]}"} --limit 500 --json
       tl="$TMP/term-$i.json"
       trc=0
       cm_timeout "$HOST_TIMEOUT" "$@" </dev/null 2>"$TMP/term-$i.err" | "$HERE/jsanitize" > "$tl" || trc=$?
@@ -324,7 +324,7 @@ while IFS="$(printf '\t')" read -r kind name; do
     fi
   fi
 
-  # Normalise rows; keep only configured-org repos (matched on Orca's repo
+  # Normalise rows; keep only configured-org repos (matched on Plugly's repo
   # display name, case-insensitive). Null-safe: remote rows often lack
   # lastOutputAt / createdAt.
   jq -c --arg host "$hname" --slurpfile org "$TMP/org.json" '
@@ -335,8 +335,8 @@ while IFS="$(printf '\t')" read -r kind name; do
     | select($keys | index($rk))
     | {
         host: $host,
-        source: "orca",
-        inOrca: true,
+        source: "plugly",
+        inPlugly: true,
         worktreeId: (.worktreeId // null),
         repoId: (.repoId // null),
         repo: $canon[$rk],
@@ -371,10 +371,10 @@ while IFS="$(printf '\t')" read -r kind name; do
         pr: null
       }' "$ps" >> "$TMP/rows.ndjson" 2>/dev/null || err "normalise $hname" "jq failed on worktree ps output"
 
-  # Running local Supabase stacks on this host, and the project_id in the config.toml of EVERY Orca
+  # Running local Supabase stacks on this host, and the project_id in the config.toml of EVERY Plugly
   # worktree on it (any repo, from the unfiltered worktree list), so classify can flag a stack no live
   # worktree names. Local: docker here. Remote: one bounded ssh (the git census above may have used
-  # an Orca terminal, but a docker read needs a plain shell). A failed read is ok:false, never "none".
+  # a Plugly terminal, but a docker read needs a plain shell). A failed read is ok:false, never "none".
   SB_P=()
   while IFS= read -r _sp; do [ -z "$_sp" ] || SB_P+=("$_sp"); done < <(jq -r '.result.worktrees[]? | .path // empty' "$ps" 2>/dev/null)
   _sbt=""
@@ -385,7 +385,7 @@ while IFS="$(printf '\t')" read -r kind name; do
   cm_sb_collect "$hname" "$kind" "$_sbt" "$(jq -r '((.result.truncated // false) or ((.result.totalCount // 0) > ((.result.worktrees // []) | length)))' "$ps" 2>/dev/null || echo false)" ${SB_P[@]+"${SB_P[@]}"} > "$TMP/sbscope-$i.ndjson" &
   SB_PIDS="$SB_PIDS $!"; SB_IDX="$SB_IDX $i"
 
-  # Remote git state, in the background (hosts answer in parallel). One repo path per Orca repo on
+  # Remote git state, in the background (hosts answer in parallel). One repo path per Plugly repo on
   # the host (its main checkout when listed); the remote enumerates the repo's worktrees itself.
   if [ "$kind" = "local" ]; then
     jq -cn --arg h "$hname" '{host:$h, ok:true, via:"local", error:null}' >> "$TMP/gitscope.ndjson"
@@ -437,7 +437,7 @@ git_state() {
       slug:(if $slug == "" then null else $slug end)}'
 }
 
-# Local Orca rows: git state per path, and the set of org repo checkouts.
+# Local Plugly rows: git state per path, and the set of org repo checkouts.
 jq -r 'select(.host == "local") | .path // empty' "$TMP/rows.ndjson" | sort -u > "$TMP/local-paths.txt"
 : > "$TMP/common.txt"
 while IFS= read -r p; do
@@ -459,10 +459,10 @@ sort -u -k1,1 "$TMP/common.txt" | while IFS="$(printf '\t')" read -r _common p; 
 done > "$TMP/gitlist.tsv"
 
 while IFS="$(printf '\t')" read -r repo wt head br kind; do
-  grep -qxF "$wt" "$TMP/local-paths.txt" && continue   # already an Orca row
+  grep -qxF "$wt" "$TMP/local-paths.txt" && continue   # already a Plugly row
   git_state "$wt" >> "$TMP/git.ndjson"
   jq -cn --arg repo "$repo" --arg path "$wt" --arg head "$head" --arg br "$br" --arg kind "$kind" '
-    {host:"local", source:"git", inOrca:false, worktreeId:null, repoId:null, repo:$repo,
+    {host:"local", source:"git", inPlugly:false, worktreeId:null, repoId:null, repo:$repo,
      path:$path, branch:(if $br == "" then null else $br end), displayName:($path | split("/") | last),
      isMainWorktree:($kind == "main"), isArchived:false, status:null, workspaceStatus:null,
      comment:"", liveTerminalCount:0, hasAttachedPty:false, parentWorktreeId:null,
@@ -475,7 +475,7 @@ MAIN_SLUG="$CM_ORG/$(jq -r --arg r "$CM_REPO" '[.[] | select(ascii_downcase == (
 printf '[]\n' > "$TMP/open.json"
 if [ "$WITH_PRS" -eq 1 ] && command -v gh >/dev/null 2>&1; then
   cm_timeout 60 gh pr list -R "$MAIN_SLUG" --state open --limit 300 \
-    --json number,title,author,headRefName,headRefOid,isDraft,createdAt,updatedAt,url \
+    --json number,title,author,headRefName,headRefOid,isDraft,createdAt,updatedAt,url,labels \
     > "$TMP/open.json" 2>"$TMP/open.err" || { err "gh pr list open" "$(head -c 200 "$TMP/open.err")"; printf '[]\n' > "$TMP/open.json"; }
 
   # Branch -> PR state, one bulk query per GitHub repo that has non-main
@@ -537,7 +537,8 @@ jq -n \
         | .pr = (if $r.branch == null or $r.isMainWorktree then null
                  else ($pr[$r.repo + "\u0000" + $r.branch] // null) end) ],
       prs: { open: [ $open[0][] | {number, title, isDraft, createdAt, updatedAt, url,
-                                   headRefName, headRefOid, author: (.author.login // null)} ] },
+                                   headRefName, headRefOid, author: (.author.login // null),
+                                   labels: [ (.labels // [])[]? | if type == "object" then (.name // empty) else tostring end ]} ] },
       terminals: $terms,
       gitScope: {hosts: $gitScope, ignoreUntracked: $ignoreUntracked},
       terminalScope: {enabled: ($forbidden != ""),

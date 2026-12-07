@@ -8,7 +8,7 @@
 # host the fleet reader cannot reach (UNREAD), a remote host hit (--environment used, handle re-resolved from the
 # worktree path), never_touch / shell tabs / out-of-scope paths skipped, a credential-shaped matched line withheld,
 # --json, a usage error, and read-only (no send, no close, no key).
-# Stub Orca, synthetic names (lane-a, host-a), a mktemp dir; touches nothing else.
+# Stub Plugly, synthetic names (lane-a, host-a), a mktemp dir; touches nothing else.
 #
 #   scripts/test/pane-stalls.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -22,7 +22,7 @@ pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
 FX="$ROOT/fx"; BIN="$ROOT/bin"; mkdir -p "$FX/panes" "$BIN"
-cat > "$BIN/orca" <<STUB
+cat > "$BIN/plugly" <<STUB
 #!/usr/bin/env bash
 FX="$FX"
 env=""; term=""
@@ -43,14 +43,14 @@ case "\$1 \$2" in
   *) echo "unexpected: \$*" >&2; exit 9 ;;
 esac
 STUB
-chmod +x "$BIN/orca"
+chmod +x "$BIN/plugly"
 cat > "$ROOT/config.yaml" <<'CFG'
 schema: concertmaster.config/v1
 github: { org: Acme, main_repo: app }
-worktrees: { path_match: "/acme/", orca_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
 CFG
-export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" ORCA_CLI_COMMAND="$BIN/orca" PATH="$BIN:$PATH"
-unset CM_ORG CM_REPO CM_PATH_MATCH CM_ORCA_REPO CM_NEVER_TOUCH CM_STALL_REGEX CM_STALL_LINES
+export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" PLUGLY_CLI_COMMAND="$BIN/plugly" PATH="$BIN:$PATH"
+unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO CM_NEVER_TOUCH CM_STALL_REGEX CM_STALL_LINES
 mkdir -p "$CM_HOME"
 X="$S/pane-stalls.sh"
 

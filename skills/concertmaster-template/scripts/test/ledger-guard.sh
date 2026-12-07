@@ -48,6 +48,19 @@ ledger "$OTHER" "{\"project\": \"Project-A\", $W}"
 guard "$OTHER"; RC=$?
 check "matching field (case-insensitive) is accepted at any path"  '[ "$RC" = 0 ]'
 
+# a project that is false or 0 is a present, wrong project, not "no field" (jq // read both as absent: the guard saw a legacy file)
+for pj in false 0 '[]' '{}' true; do
+  ledger "$OTHER" "{\"project\": $pj, $W}"
+  guard "$OTHER"; RC=$?
+  check "project $pj in a foreign dir: refused with exit 3, not read as an unstamped legacy file" '[ "$RC" = 3 ] && grep -q "belongs to project" "$ROOT/err"'
+done
+ledger "$MINE" "{\"project\": false, $W}"
+guard "$MINE"; RC=$?
+check "project false in this project's own dir: refused too" '[ "$RC" = 3 ]'
+ledger "$MINE" "{\"project\": \"project-a\", $W}"
+guard "$MINE"; RC=$?
+check "control: the matching project text is accepted" '[ "$RC" = 0 ]'
+
 # ---- the path --------------------------------------------------------------------------------------------
 ledger "$OTHER" "{$W}"
 guard "$OTHER"; RC=$?
@@ -104,12 +117,12 @@ check "classify.sh with a foreign ledger: exit 3, no output"       '[ "$RC" = 3 
 ledger "$MINE" "{\"project\": \"project-a\", $W}"
 OUT="$(CM_PROJECT_ID=project-a CM_HOME="$MINE" "$SCRIPTS/classify.sh" < "$ROOT/doc.json" 2>/dev/null)"; RC=$?
 check "classify.sh with this project's ledger runs"                '[ "$RC" = 0 ] && printf "%s" "$OUT" | jq -e ".schema == \"concertmaster.classify/v1\"" >/dev/null'
-# discover: the ledger is only read when `orca host list` fails; a foreign one is skipped, not read.
+# discover: the ledger is only read when `plugly host list` fails; a foreign one is skipped, not read.
 mkdir -p "$ROOT/bin"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$ROOT/bin/orca"; chmod +x "$ROOT/bin/orca"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$ROOT/bin/plugly"; chmod +x "$ROOT/bin/plugly"
 mkdir -p "$OTHER/cache"; printf '[{"name":"acme-app"}]\n' > "$OTHER/cache/org-repos.json"
 ledger "$OTHER" "{\"project\": \"project-b\", \"hosts\": {\"host-z\": {\"kind\": \"environment\"}}, $W}"
-DOC="$(CM_PROJECT_ID=project-a CM_HOME="$OTHER" ORCA_CLI_COMMAND="$ROOT/bin/orca" "$SCRIPTS/discover.sh" --no-prs 2>/dev/null)"
+DOC="$(CM_PROJECT_ID=project-a CM_HOME="$OTHER" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly" "$SCRIPTS/discover.sh" --no-prs 2>/dev/null)"
 check "discover.sh does not take hosts from a foreign ledger"      'printf "%s" "$DOC" | jq -e "[.hosts[].name] | index(\"host-z\") == null" >/dev/null'
 check "discover.sh records the refusal as an error row"            'printf "%s" "$DOC" | jq -e "[.errors[] | select(.where == \"ledger\" and (.message | test(\"not this project\"))) ] | length == 1" >/dev/null'
 

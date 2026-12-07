@@ -70,6 +70,27 @@ SRC="$(cd "$SRC" && pwd)"
 [ "$SRC" != "$TARGET" ] || die "source and target are the same directory" 2
 case "$TARGET/" in "$SRC"/*) die "target is inside the source tree" 2 ;; esac
 
+# Refuse before replacing scripts if the target config sets an incompatible cli (anything but plugly).
+if [ -f "$TARGET/config.yaml" ]; then
+  cfg_cli=""
+  if command -v yq >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    cfg_json="$(yq -o=json -I=0 '.' "$TARGET/config.yaml" 2>/dev/null)" \
+      || die "REFUSED: $TARGET/config.yaml could not be parsed (invalid YAML). fix it (then run scripts/config-check.sh) before syncing."
+    cfg_cli="$(printf '%s' "$cfg_json" | jq -r '.cli // empty | tostring' 2>/dev/null || true)"
+  else
+    cfg_cli="$(awk '/^cli:[[:space:]]*/ { sub(/^cli:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); gsub(/^["'\'']|["'\'']$/, ""); print; exit }' "$TARGET/config.yaml" 2>/dev/null || true)"
+  fi
+  if [ -n "$cfg_cli" ] && [ "$cfg_cli" != "plugly" ]; then
+    die "REFUSED: $TARGET/config.yaml sets unsupported cli: $cfg_cli (must be plugly or unset). migrate to cli: plugly before syncing."
+  fi
+  if [ -n "${cfg_json:-}" ]; then
+    # cm_plugly_repo reads only worktrees.plugly_repo: without it the synced scripts lose the repo scope (hard rule 13)
+    if ! printf '%s' "$cfg_json" | jq -e '(.worktrees.plugly_repo | type == "string" and test("\\S"))' >/dev/null 2>&1; then
+      die "REFUSED: $TARGET/config.yaml has no worktrees.plugly_repo. set worktrees.plugly_repo to the project repo name (then run scripts/config-check.sh) before syncing."
+    fi
+  fi
+fi
+
 # ---- what is the engine -----------------------------------------------------------
 # Directories copied whole, and the top-level files copied one by one. Everything else in the
 # source (and anything the project keeps beside them) is out of scope.

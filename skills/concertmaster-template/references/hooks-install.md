@@ -2,7 +2,7 @@
 
 Optional. Only useful when the project runs a telemetry sink (a
 mission-control style dashboard) and sets `cfg.telemetry.base_url`. The
-concertmaster works without it: the tick reads Orca directly. Nothing here is
+concertmaster works without it: the tick reads Plugly directly. Nothing here is
 installed by the template; installing is a separate, explicit step the owner
 approves per host.
 
@@ -100,12 +100,12 @@ every event it flushes (same recovery once the project id is set: plain
 
 ## Per host
 
-Fill one row per Orca host (`orca host list`) in the project's copy:
+Fill one row per Plugly host (`plugly host list`) in the project's copy:
 
 | host | how to get a shell | checkout to copy from | notes |
 |---|---|---|---|
-| `<home host>` | the concertmaster's own Orca terminal | `<path>` | |
-| `<remote host>` | `ssh <host>` or an Orca terminal on it | `<path>` | copy the token with `scp -p`, then `chmod 600` |
+| `<home host>` | the concertmaster's own Plugly terminal | `<path>` | |
+| `<remote host>` | `ssh <host>` or a Plugly terminal on it | `<path>` | copy the token with `scp -p`, then `chmod 600` |
 
 On hosts whose checkouts sit idle, `git -C <checkout> pull --ff-only` first.
 
@@ -138,3 +138,11 @@ jq --arg cmd '$HOME/.concertmaster/bin/mc-worker-hook.sh' '
 
 Queued lines in `~/.concertmaster/outbox.jsonl` are harmless and can be left or
 deleted.
+
+## The SendMessage guard
+
+`scripts/hooks/msg-guard-hook.sh` is a separate PreToolUse hook, installed by the snippet in
+`references/prompt-stalls.md` ("The SendMessage guard"). It needs two entries: PreToolUse with matcher
+`SendMessage` and PostToolUse with matcher `Agent|Task` (`Task` is the tool's legacy name). The PostToolUse `Agent` call records the subagent names this
+session spawned, and `SendMessage` to a plain name is allowed only for one of them. Without the PostToolUse entry
+every named subagent is denied.

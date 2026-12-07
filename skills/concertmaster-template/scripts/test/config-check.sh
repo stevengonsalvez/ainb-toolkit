@@ -31,7 +31,13 @@ doctor() {
 # variant <name> <sed expression>: the example config with one edit
 variant() { sed -e "$2" "$EXAMPLE" > "$ROOT/$1.yaml"; }
 
-doctor "config.example.yaml passes every check"                 "$EXAMPLE" 0 'config-check: 0 failed'
+# The example leaves backup.host empty on purpose (the owner picks the peer): a verbatim copy fails on it and on
+# nothing else. Every other case runs on the example with a peer set.
+doctor "config.example.yaml as shipped fails on backup.host"    "$EXAMPLE" 1 'FAIL backup.host is empty or missing: set it to the ssh alias of another host'
+doctor "...and on nothing else"                                 "$EXAMPLE" 1 'config-check: 1 failed'
+sed -e 's/^  host: "" /  host: backup-peer /' "$EXAMPLE" > "$ROOT/example.yaml"
+EXAMPLE="$ROOT/example.yaml"
+doctor "the example with a backup peer passes every check"      "$EXAMPLE" 0 'config-check: 0 failed'
 printf 'schema: concertmaster.config/v1\n' > "$ROOT/bare.yaml"
 doctor "a bare config is missing the required keys"             "$ROOT/bare.yaml" 1 'FAIL project.name'
 
@@ -43,6 +49,12 @@ variant bad-schema 's/concertmaster.config\/v1/other/'
 doctor "wrong schema fails"                                     "$ROOT/bad-schema.yaml" 1 'FAIL schema'
 variant no-self 's/^  self_name: .*/  self_gone: x/'
 doctor "missing worktrees.self_name fails"                      "$ROOT/no-self.yaml" 1 'FAIL worktrees.self_name'
+variant no-plugly-repo 's/^  plugly_repo: .*/  removed_repo_key: acme-app/'
+doctor "a config with no worktrees.plugly_repo fails"          "$ROOT/no-plugly-repo.yaml" 1 'FAIL worktrees.plugly_repo'
+variant empty-backup 's/^  host: backup-peer /  host: "" /'
+doctor "an empty backup.host fails and names the fix"           "$ROOT/empty-backup.yaml" 1 'FAIL backup.host is empty or missing: set it to the ssh alias of another host'
+variant no-backup '/^  host: backup-peer /d'
+doctor "a missing backup.host fails"                            "$ROOT/no-backup.yaml" 1 'FAIL backup.host is empty or missing'
 
 variant bad-window 's/^  deploy_windows: .*/  deploy_windows: ["25:99"]/'
 doctor "a deploy window that is not HH:MM fails"                "$ROOT/bad-window.yaml" 1 'FAIL schedule.deploy_windows'
@@ -50,18 +62,80 @@ variant bad-strategy 's/^  strategy: merge .*/  strategy: fast-forward/'
 doctor "an unknown merge.strategy fails"                        "$ROOT/bad-strategy.yaml" 1 'FAIL merge.strategy'
 variant bad-merge-cmd 's/^  command: .*/  command: "gh pr merge --merge"/'
 doctor "a merge.command without {pr} fails"                     "$ROOT/bad-merge-cmd.yaml" 1 'FAIL merge.command'
+variant bad-migdir 's/^  migrations_dir: .*/  migrations_dir: ..\/etc/'
+doctor "a deploy.migrations_dir with .. fails"                  "$ROOT/bad-migdir.yaml" 1 'FAIL deploy.migrations_dir'
+variant abs-migdir 's/^  migrations_dir: .*/  migrations_dir: \/var\/migrations/'
+doctor "an absolute deploy.migrations_dir fails"                "$ROOT/abs-migdir.yaml" 1 'FAIL deploy.migrations_dir'
+variant ok-migdir 's/^  migrations_dir: .*/  migrations_dir: db\/migrate/'
+doctor "a nested relative deploy.migrations_dir passes"         "$ROOT/ok-migdir.yaml" 0 'config-check: 0 failed'
+variant bad-capswf 's/^    - .github\/workflows\/deploy-staging.yml/    - ..\/deploy.yml/'
+doctor "a deploy.caps_workflows path with .. fails"              "$ROOT/bad-capswf.yaml" 1 'FAIL deploy.caps_workflows'
+variant dot-capswf 's/^    - .github\/workflows\/deploy-staging.yml/    - .\/deploy.yml/'
+doctor "a deploy.caps_workflows path with a . segment fails"     "$ROOT/dot-capswf.yaml" 1 'FAIL deploy.caps_workflows'
+variant bad-bases 's/^    bases: .*/    bases: []/'
+doctor "an empty merge.migration_check.bases fails"             "$ROOT/bad-bases.yaml" 1 'FAIL merge.migration_check.bases'
+variant bad-base-name 's/^    bases: .*/    bases: [main\/]/'
+doctor "a base branch with a trailing slash fails"              "$ROOT/bad-base-name.yaml" 1 'FAIL merge.migration_check.bases'
+variant two-bases 's/^    bases: .*/    bases: [main, release\/next]/'
+doctor "bases with a slash branch name pass"                    "$ROOT/two-bases.yaml" 0 'config-check: 0 failed'
 variant bad-adapter 's/^    adapter: wacli .*/    adapter: pigeon/'
 doctor "an unknown owner_digest adapter fails"                  "$ROOT/bad-adapter.yaml" 1 'FAIL messaging.owner_digest.adapter'
 variant bad-agent 's/{ name: ops-sweeper, standing: true,  spawn_at: 2, agent: claude/{ name: ops-sweeper, standing: true,  spawn_at: 2, agent: other/'
 doctor "a lane with an unknown agent fails"                     "$ROOT/bad-agent.yaml" 1 'FAIL lanes: each has'
+variant lane-issue 's/{ name: ops-sweeper, standing: true,/{ name: ops-sweeper, issue: 260, standing: true,/'
+doctor "a lane with an issue number passes"                     "$ROOT/lane-issue.yaml" 0 'config-check: 0 failed'
+variant bad-lane-issue 's/{ name: ops-sweeper, standing: true,/{ name: ops-sweeper, issue: "#260", standing: true,/'
+doctor "a lane issue that is not a number fails"                "$ROOT/bad-lane-issue.yaml" 1 'FAIL lanes: an issue is a whole number'
+variant bad-record-repo 's|^  record_repo: null .*|  record_repo: AcmeOrg/records|'
+doctor "a github.record_repo with an owner part fails"          "$ROOT/bad-record-repo.yaml" 1 'FAIL github.record_repo is a repo name'
 variant dup-lane 's/{ name: ops-sweeper,/{ name: dev-sweeper,/'
 doctor "a duplicate lane name fails"                            "$ROOT/dup-lane.yaml" 1 'FAIL lanes: names are unique'
 variant nt-lane 's/^  never_touch: \[\].*/  never_touch: [pr-sweeper]/'
 doctor "a never_touch name that is a lane name fails"           "$ROOT/nt-lane.yaml" 1 'FAIL no never_touch name is a lane name'
+doctor "the example schedule.stall_rungs_min is accepted"        "$EXAMPLE" 0 'ok   schedule.stall_rungs_min'
+variant no-stall-rungs '/^  stall_rungs_min: /d'
+doctor "an unset schedule.stall_rungs_min is fine (defaults)"   "$ROOT/no-stall-rungs.yaml" 0 'config-check: 0 failed'
+variant bad-stall-rungs 's/^  stall_rungs_min: .*/  stall_rungs_min: [60, 30, 90]/'
+doctor "stall_rungs_min out of order fails"                     "$ROOT/bad-stall-rungs.yaml" 1 'FAIL schedule.stall_rungs_min'
+variant short-stall-rungs 's/^  stall_rungs_min: .*/  stall_rungs_min: [30, 60]/'
+doctor "stall_rungs_min with two rungs fails"                   "$ROOT/short-stall-rungs.yaml" 1 'FAIL schedule.stall_rungs_min'
+variant good-delegated 's/^  delegated_classes: .*/  delegated_classes: ["store build", "play ?listing"]/'
+doctor "drive.delegated_classes with valid fragments passes"    "$ROOT/good-delegated.yaml" 0 'ok   drive.delegated_classes'
+variant bad-delegated 's/^  delegated_classes: .*/  delegated_classes: ["store build", "(unclosed"]/'
+doctor "a delegated class that is not a regex fails"            "$ROOT/bad-delegated.yaml" 1 'FAIL drive.delegated_classes'
+variant wild-delegated 's/^  delegated_classes: .*/  delegated_classes: ["store build", "ship.*"]/'
+doctor "a delegated class with a wildcard dot fails"             "$ROOT/wild-delegated.yaml" 1 'FAIL drive.delegated_classes'
+variant word-delegated 's/^  delegated_classes: .*/  delegated_classes: ["\\\\w+ build"]/'
+doctor "a delegated class with a word wildcard fails"            "$ROOT/word-delegated.yaml" 1 'FAIL drive.delegated_classes'
+variant empty-delegated 's/^  delegated_classes: .*/  delegated_classes: ["store build", "(beta)?"]/'
+doctor "a delegated class that matches the empty text fails"     "$ROOT/empty-delegated.yaml" 1 'FAIL drive.delegated_classes'
+variant class-delegated 's/^  delegated_classes: .*/  delegated_classes: ["beta go[ .-]?live", "over[ -]?the[ -]?air", "ota (release|bundle)"]/'
+doctor "a dot inside a bracket class is not a wildcard"          "$ROOT/class-delegated.yaml" 0 'ok   drive.delegated_classes'
+variant golive-delegated 's/^  delegated_classes: .*/  delegated_classes: ["go[ .-]?live"]/'
+doctor "one optional bracket class between literal text (go[ .-]?live) passes" "$ROOT/golive-delegated.yaml" 0 'ok   drive.delegated_classes'
+# a bracket class with a repeat, or a negated class, absorbs free words: "ship the store foo bar baz build to production"
+# ...and chained bracket classes (each one optional or not) and the any-character escapes \N \X \O \H \R
+for frag in 'store [a-z ]+' 'ship [^x]*' 'ship [^x]' 'store [a-z ]{0,40}' 'store([a-z ])*' 'store\\s+build' \
+            'store[a-z ]?[a-z ]?[a-z ]?build' 'store [a-z][a-z][a-z] build' 'store ([a-z ])?([a-z ])? build' \
+            'store \\N build' 'store \\X build' 'store \\O build' 'store \\H build' 'store \\R build'; do
+  yq ".drive.delegated_classes = [\"store build\", \"$frag\"]" "$EXAMPLE" > "$ROOT/rep-delegated.yaml"
+  doctor "a delegated class that can absorb free words fails ($frag)" "$ROOT/rep-delegated.yaml" 1 'FAIL drive.delegated_classes'
+done
 variant bad-outward 's/^  everything_else: draft_first.*/  everything_else: whenever/'
 doctor "an unknown outward_messages value fails"                "$ROOT/bad-outward.yaml" 1 'FAIL outward_messages'
 variant bad-since 's/^  since: .*/  since: "last week"/'
 doctor "unlinked_prs.since that is not a UTC time fails"        "$ROOT/bad-since.yaml" 1 'FAIL unlinked_prs.since'
+
+variant bad-cap 's/^  defaults: { role: general, maxWorkers: 4 }/  defaults: { role: general, maxWorkers: 0 }/'
+doctor "a hosts.defaults.maxWorkers of 0 fails"                 "$ROOT/bad-cap.yaml" 1 'FAIL hosts.defaults.maxWorkers'
+variant frac-cap 's/^    local: { role: general, maxWorkers: 6 }/    local: { role: general, maxWorkers: 2.5 }/'
+doctor "a hosts.per_host maxWorkers that is not whole fails"    "$ROOT/frac-cap.yaml" 1 'FAIL hosts.per_host: every maxWorkers'
+variant str-cap 's/^    local: { role: general, maxWorkers: 6 }/    local: { role: general, maxWorkers: many }/'
+doctor "a hosts.per_host maxWorkers that is a word fails"       "$ROOT/str-cap.yaml" 1 'FAIL hosts.per_host: every maxWorkers'
+variant bad-alias 's/^  ignore_hosts: \[\]/  host_aliases: { a: 7 }\n  ignore_hosts: []/'
+doctor "health.host_aliases with a number in it fails"          "$ROOT/bad-alias.yaml" 1 'FAIL health.host_aliases'
+variant good-alias 's/^  ignore_hosts: \[\]/  host_aliases: { a: [b, c] }\n  ignore_hosts: []/'
+doctor "health.host_aliases as a map of name lists passes"      "$ROOT/good-alias.yaml" 0 'config-check: 0 failed'
 
 variant bad-forbidden 's/^  forbidden_agents: \[\]/  forbidden_agents: codex/'
 doctor "automations.forbidden_agents that is not a list fails"  "$ROOT/bad-forbidden.yaml" 1 'FAIL automations.forbidden_agents'
@@ -122,6 +196,46 @@ if [ "$got" = "$ROOT/home/config.yaml" ]; then pass "\$CM_HOME/config.yaml is th
 printf 'schema: z\n' > "$ROOT/skill/config.yaml"
 got="$(pick CM_HOME="$ROOT/home")"
 if [ "$got" = "$ROOT/skill/scripts/../config.yaml" ]; then pass "config.yaml next to SKILL.md beats config.example.yaml and CM_HOME"; else fail "skill config preferred" "$got"; fi
+# health.host_aliases: a name must not be another host's key, hostname or alias (the probe's identity check and the stop
+# check before a sleep would take that machine for this host). Base: two hosts with a hostname each.
+yq '.hosts.per_host.host-a = {"role": "general", "hostname": "alpha"} | .hosts.per_host.host-b = {"role": "general", "hostname": "beta"}' "$EXAMPLE" > "$ROOT/ident-base.yaml"
+doctor "the base config with two distinct hostnames passes"      "$ROOT/ident-base.yaml" 0 'config-check: 0 failed'
+yq '.health.host_aliases.host-b = ["beta-alt"]' "$ROOT/ident-base.yaml" > "$ROOT/alias-ok.yaml"
+doctor "a host alias nobody else owns passes"                   "$ROOT/alias-ok.yaml" 0 'config-check: 0 failed'
+yq '.health.host_aliases.host-b = ["alpha"]' "$ROOT/ident-base.yaml" > "$ROOT/alias-hostname.yaml"
+doctor "an alias equal to another host's hostname fails"        "$ROOT/alias-hostname.yaml" 1 "FAIL no host name"
+yq '.health.host_aliases.host-b = ["HOST-A"]' "$ROOT/ident-base.yaml" > "$ROOT/alias-key.yaml"
+doctor "an alias equal to another host's key fails (case ignored)" "$ROOT/alias-key.yaml" 1 "FAIL no host name"
+yq '.health.host_aliases.host-a = ["vm-0-12"] | .health.host_aliases.host-b = ["vm-0-12"]' "$ROOT/ident-base.yaml" > "$ROOT/alias-twice.yaml"
+doctor "a name listed under two hosts fails"                    "$ROOT/alias-twice.yaml" 1 "FAIL no host name"
+yq '.health.host_aliases.host-b = ["host-b", "Host-B.example.net"]' "$ROOT/ident-base.yaml" > "$ROOT/alias-own.yaml"
+doctor "an alias equal to its own host's key is only redundant, it passes" "$ROOT/alias-own.yaml" 0 'config-check: 0 failed'
+yq '.hosts.per_host.host-a.hostname = "beta"' "$ROOT/ident-base.yaml" > "$ROOT/ident-hostnames.yaml"
+doctor "host-a.hostname equal to host-b's hostname fails"        "$ROOT/ident-hostnames.yaml" 1 "FAIL no host name .*beta"
+yq '.hosts.per_host.local.hostname = "box-main" | .health.host_aliases.host-b = ["box-main"]' "$ROOT/ident-base.yaml" > "$ROOT/ident-local.yaml"
+doctor "an alias equal to local's hostname fails"                "$ROOT/ident-local.yaml" 1 "FAIL no host name .*box-main"
+yq '.hosts.per_host.local.hostname = "box-main"' "$ROOT/ident-base.yaml" > "$ROOT/ident-local-ok.yaml"
+doctor "local's own hostname alone passes"                       "$ROOT/ident-local-ok.yaml" 0 'config-check: 0 failed'
+yq '.health.host_aliases.host-b = "beta-alt"' "$ROOT/ident-base.yaml" > "$ROOT/alias-notlist.yaml"
+doctor "an alias value that is not a list fails"                 "$ROOT/alias-notlist.yaml" 1 'FAIL health.host_aliases'
+# health.host_aliases has one shape (host -> names hostname -s answers as); fleet names of one machine are hosts.same_machine
+yq '.health.host_aliases = [["host-a", "host-b"]]' "$ROOT/ident-base.yaml" > "$ROOT/alias-listform.yaml"
+doctor "health.host_aliases as a list of name lists fails, pointing at hosts.same_machine" "$ROOT/alias-listform.yaml" 1 'FAIL health.host_aliases maps a host name to a list of host names (a list of name lists belongs in hosts.same_machine)'
+doctor "...and the identity check still reads the config (no 'unreadable')" "$ROOT/alias-listform.yaml" 1 'ok   no host name (key, hostname, alias, ledger hostname) belongs to two hosts'
+yq '.hosts.same_machine = [["host-a", "host-b"]]' "$ROOT/ident-base.yaml" > "$ROOT/same-ok.yaml"
+doctor "hosts.same_machine as a list of name lists passes"      "$ROOT/same-ok.yaml" 0 'ok   hosts.same_machine is a list of fleet name lists'
+yq '.hosts.same_machine = [["host-a"]]' "$ROOT/ident-base.yaml" > "$ROOT/same-one.yaml"
+doctor "a hosts.same_machine group of one name fails"           "$ROOT/same-one.yaml" 1 'FAIL hosts.same_machine'
+yq '.hosts.same_machine = {"host-a": ["host-b"]}' "$ROOT/ident-base.yaml" > "$ROOT/same-map.yaml"
+doctor "hosts.same_machine as a map fails"                      "$ROOT/same-map.yaml" 1 'FAIL hosts.same_machine'
+mkdir -p "$CM_HOME"
+printf '{"schema":"concertmaster.ledger/v1","workers":{},"hosts":{"host-b":{"hostname":"alpha"}}}\n' > "$CM_HOME/ledger.json"
+doctor "a ledger hosts.<h>.hostname equal to another host's hostname fails" "$ROOT/ident-base.yaml" 1 "FAIL no host name .*alpha"
+printf '{"schema":"concertmaster.ledger/v1","workers":{},"hosts":{"host-b":{"hostname":"beta"}}}\n' > "$CM_HOME/ledger.json"
+doctor "a ledger hostname that is its own host's name passes, with the ledger read" "$ROOT/ident-base.yaml" 0 'ledger hosts'
+rm -f "$CM_HOME/ledger.json"
+doctor "with no ledger the check says INFO and the config still passes" "$ROOT/ident-base.yaml" 0 'INFO host identity set: no ledger'
+
 printf 'schema: w\n' > "$ROOT/override.yaml"
 # shellcheck disable=SC2016
 got="$(env CM_CONFIG="$ROOT/override.yaml" CM_HOME="$ROOT/home" bash -c '. "$1"; cm_config_file' _ "$ROOT/skill/scripts/lib.sh" 2>/dev/null)"

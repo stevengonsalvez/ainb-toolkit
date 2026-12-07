@@ -23,19 +23,24 @@
 #     the allowlist (default: src/, tests, e2e, docs, public and root *.md; config
 #     away.allow_paths) and not on the never-list (CLAUDE.md, AGENTS.md, .env,
 #     any auth/rls/stripe/payment path, plus config away.never_paths).
-# Every failed condition says why. Fail closed: no kind, an unknown kind, or a
-# pr without files is never. The concertmaster runs ONE independent subagent
-# verdict for a verdict-due ask and records it on the issue; this script never
-# calls an LLM and makes no network call.
+# A protective field is never read with jq `//` (false would read as absent) and never coerced to text: a kind, scope, id,
+# question, topic, lane, worker or path that is not text, a pr that is not a number or text, files that is not a list of text, a worker
+# row or workers map that is not an object, a worker lane that is not text, a timeoutAt or verdictStartedAt that is stated but does
+# not parse, is never (stays with the owner); a verdictRef or state of the wrong type is not an open ask.
+# Every failed condition says why. Fail closed: no kind, an unknown kind, a pr
+# without files, a non-text question, topic, lane, worker or path, or those fields
+# over 4000 characters as JSON, is never. The concertmaster runs ONE independent
+# subagent verdict for a verdict-due ask and records it on the issue; this script
+# never calls an LLM and makes no network call.
 #   in-progress  verdict-due, but claimed (verdictStartedAt) less than
 #                CM_VERDICT_CLAIM_MIN (default 30) minutes ago: not listed again.
 #   waiting      timeoutAt still ahead.
-# Deny scan: case-insensitive whole words for migrations and schema, RLS and
-# grants, auth, sessions and tokens, secrets and keys, payments, releases and
-# deploys (OTA, stores, ship, publish, revert, rollback), merges and teardowns,
-# deletes, prod, and personal data (PII, GDPR, consent, DOB). The owner's name
-# and config away.deny_extra (a list of regex fragments) are added. False hits
-# fail safe (never).
+# Deny scan (scripts/ask-deny.sh, shared with stall.sh): case-insensitive whole
+# words for migrations and schema, RLS and grants, auth, sessions and tokens,
+# secrets and keys, payments, releases and deploys (OTA, stores, ship, publish,
+# revert, rollback), merges and teardowns, deletes, prod, and personal data (PII,
+# GDPR, consent, DOB). The owner's name and config away.deny_extra (a list of
+# regex fragments) are added. False hits fail safe (never).
 #
 # --stamp sets timeoutAt on every ask with a usable askedAt and no timeoutAt.
 # --claim stamps verdictStartedAt on a verdict-due ask before the verdict runs.
@@ -60,6 +65,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
+# shellcheck source=SCRIPTDIR/ask-deny.sh
+. "$HERE/ask-deny.sh"
 
 LEDGER="$CM_HOME/ledger.json"
 MODE=list; ALL=false; ID=""; REF=""
@@ -71,7 +78,7 @@ while [ $# -gt 0 ]; do
     --claim) [ $# -ge 2 ] || { cm_warn "--claim needs <ask-id>"; exit 2; }; MODE=claim; ID="$2"; shift 2 ;;
     --record) [ $# -ge 3 ] || { cm_warn "--record needs <ask-id> <comment-url>"; exit 2; }
               MODE=record; ID="$2"; REF="$3"; shift 3 ;;
-    -h|--help) sed -n '2,57p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,63p' "$0"; exit 0 ;;
     *) cm_warn "unknown arg: $1"; exit 2 ;;
   esac
 done
@@ -79,42 +86,31 @@ command -v jq >/dev/null 2>&1 || { cm_warn "jq missing"; exit 1; }
 if ! { [ -s "$LEDGER" ] && jq -e 'type == "object"' "$LEDGER" >/dev/null 2>&1; }; then
   cm_warn "ledger $LEDGER missing or unreadable"; exit 1
 fi
+# A key written twice in one object (jq keeps the LAST: "kind":"merge","kind":"design" reads as a design ask) cannot be read as the value the writer meant. The scan names the
+# path of every repeat; a row with a repeat is HELD below (never, "repeated key: stays with the owner"), and a ledger the scan cannot read (two documents, truncated, python3 missing)
+# is not judged at all (references/input-contract.md, G).
+if ! dl="$(cm_input_dupkeys "$LEDGER" 2>/dev/null)" || ! DUPS="$(printf '%s' "$dl" | jq -sc '.' 2>/dev/null)"; then
+  cm_warn "ledger $LEDGER: the repeated-key scan could not read it (more than one JSON document, truncated, or no python3): nothing judged, every ask stays with the owner"; exit 1
+fi
 
 MIN="${CM_AWAY_TIMEOUT_MIN:-$(cm_cfg .away.timeout_minutes 30)}"
 CLAIM_MIN="${CM_VERDICT_CLAIM_MIN:-30}"
 for v in "$MIN" "$CLAIM_MIN"; do
   case "$v" in ''|*[!0-9]*) cm_warn "CM_AWAY_TIMEOUT_MIN and CM_VERDICT_CLAIM_MIN must be whole minutes"; exit 2 ;; esac
 done
-KINDS="${CM_OWN_SCOPE_KINDS:-$(cm_cfg .away.own_scope_kinds 'code design test scope product')}"
+KINDS="$CM_ASK_OWN_KINDS"   # ask-deny.sh: the configured list, narrowed to the built-in own-scope kinds
 VERDICT_BY="${CM_VERDICT_BY:-$(cm_cfg .away.verdict_by verdict-agent)}"
 # How messages name the human: the configured owner name, else "the owner".
 OWNER="$CM_OWNER_NAME"
 if [ -z "$OWNER" ] || [ "$OWNER" = owner ]; then OWNER="the owner"; fi
-# Config fragments (lists of regex alternatives, joined with |). Empty list: nothing added.
-cfg_alt() { cm_cfg_json "$1" '[]' | jq -r 'map(select(type == "string" and length > 0)) | join("|")' 2>/dev/null || true; }
 FRESH_MIN="${CM_FILES_FRESH_MIN:-10}"
 case "$FRESH_MIN" in ''|*[!0-9]*) cm_warn "CM_FILES_FRESH_MIN must be whole minutes"; exit 2 ;; esac
-# Word-boundary deny scan over the normalised text (lowercase, ASCII punctuation).
-DENY_BODY='migrat\w*|schema|alter|truncat\w*|rls|row level|polic(y|ies)|grant\w*|privilege\w*|security definer|auth(entic\w*|ori[sz]\w*|n|z)?|oauth|unauthenticated|login|jwt|magic link|secrets?|credentials?|passwords?|api ?keys?|service.?role|env vars?|(access|refresh|api|auth|bearer)[ _-]?tokens?|stripe|payments?|billing|subscriptions?|paywall|checkout|webhooks?|deploy\w*|merg(e|es|ed|ing)|prod|production|teardown|delet\w*|drop (table|column|index)|ota|app store|play store|testflight|force.?push|revert\w*|rollback|pii|coppa|gdpr|consent|minors?|dob|date of birth|sql|database|triggers?|constraints?|index(es)?|rpc|access|permissions?|roles?|admin\w*|visib\w*|vault|package\.json|ios|android|codeowners|kill\w*|(send|email|message|dm|notify|ping) (the |a |an )?(users?|customers?|members?|admins?|owner|maintainers?|author)|wipe|purge|destroy|rebase|release (build|to|cut)|publish (to|the app)|ship (to|it|this)|waiv\w*|overrid\w*|bypass\w*|--admin|skip\w* (the )?(gate|review|checks?|ci|tests?)'
-# The configured owner's name is an owner-only subject too; away.deny_extra adds project terms.
-_x="$(cm_lower "$OWNER" | tr -c 'a-z0-9 \n' ' ' | sed 's/^ *//; s/ *$//')"
-if [ -n "$_x" ] && [ "$_x" != "the owner" ]; then DENY_BODY="$DENY_BODY|$_x"; fi
-_x="$(cfg_alt .away.deny_extra)"
-if [ -n "$_x" ]; then DENY_BODY="$DENY_BODY|$_x"; fi
-DENY="\\b($DENY_BODY)\\b"
-# The same text with every non-alphanumeric removed, for split words ("se-cret").
-SQUASH='secret|password|migration|rls|rowlevel|servicerole|apikey|stripe|coppa|securitydefiner|accesstoken|refreshtoken'
-# Changed paths a verdict may cover: an allowlist, closed by default.
-ALLOW="$(cfg_alt .away.allow_paths)"
-if [ -z "$ALLOW" ]; then ALLOW='^(src/|tests?/|e2e/|docs/|public/)|^[^/]*\.md$'; fi
-NEVER_PATHS='(^|/)(CLAUDE|AGENTS)\.md$|auth|rls|stripe|payment|\.env'
-_x="$(cfg_alt .away.never_paths)"
-if [ -n "$_x" ]; then NEVER_PATHS="$NEVER_PATHS|$_x"; fi
+# The deny scan, its squash list and the changed-path allowlist: scripts/ask-deny.sh (CM_ASK_*).
 REPO="${CM_ASK_REPO:-$(cm_cfg .away.repo "$CM_ORG/$CM_REPO")}"
 
 # jq helpers shared by every mode. ts: epoch seconds, or null when unparseable.
 # shellcheck disable=SC2016  # jq program, not shell
-DEFS='def ts: if . == null then null else (tostring
+DEFS="$CM_ASK_DENY_DEFS"'def ts: if . == null then null else (tostring
         | (capture("^(?<b>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})$") // null)
         | if . == null then null else
             ((.b + "Z") | fromdateiso8601) as $base
@@ -124,56 +120,83 @@ DEFS='def ts: if . == null then null else (tostring
                    | if $o[0:1] == "+" then $base - $off else $base + $off end end end)
       end;
       def iso: todate;
-      def isopen: (.state // "") == "open" and (.verdictRef // null) == null;
-      def due($min): (.timeoutAt | ts) // (if (.askedAt | ts) == null then null else (.askedAt | ts) + $min * 60 end);
-      def norm: gsub("[\u2018\u2019\u201a\u2032]"; "'"'"'") | gsub("[\u201c\u201d\u201e\u2033]"; "\"")
-                | gsub("[\u2010-\u2015\u2212]"; "-") | gsub("\u2026"; "...") | gsub("[\u2190-\u21ff]"; "->")
-                | gsub("[\u00a0\u2000-\u200b\u202f]"; " ");
+      # `//` reads false as absent, so no protective field is read with it here: a field is compared with null, then typed.
+      # A verdictRef that is present but not null (false included) is a decided ask, not an open one.
+      def isopen: .state == "open" and .verdictRef == null;
+      def aid: if (.id | type) == "string" then .id else "?" end;
+      # a repeated key in this ask row (path ["asks", i, ...]), a repeat of `asks` or `workers` itself, makes the row unreadable (jq reads the last of two equal keys)
+      def rowdup($c; $i): $c.dupAll or (($c.dupAsk | index($i)) != null);
+      def wrow($c): $c.ws[((if .worker == null then "" else .worker end) | gsub("^\\s+|\\s+$"; ""))];
+      # the workers map is read with its keys trimmed (a padded key " w-z " is the worker w-z, as the ask names it by its trimmed id), and two keys
+      # that trim to one id are no row at all: the ask of that worker stays with the owner (dupTrim)
+      # a stated timeoutAt that does not parse (text, number, false, object) is NOT an absent one: it never times out
+      def due($min): if .timeoutAt != null then (.timeoutAt | ts)
+                     else (if (.askedAt | ts) == null then null else (.askedAt | ts) + $min * 60 end) end;
       def classify($now; $min; $claimMin; $own; $c):
+        # a malformed or over-long ask never times out, and nothing that normalises or scans its text runs on it:
+        # question, topic, lane, worker and path must be text, files a list of text, and those fields as JSON at
+        # most 4000 characters (a gsub over tens of thousands of characters stalls the run)
+        (if $c.rowDup then "repeated key: stays with \($c.owner)"
+         elif ([.id, .kind, .scope, .question, .topic, .lane, .worker, .path] | any(. != null and type != "string")) then "non-text field: stays with \($c.owner)"
+         elif (.id == null or (.id | test("\\S") | not)) then "no usable id (missing or blank): it cannot be claimed or recorded, stays with \($c.owner)"
+         elif .files != null and ((.files | type) != "array" or any(.files[]; type != "string")) then "files[] invalid: stays with \($c.owner)"
+         elif ([.question, .topic, .lane, .worker, .path, .files] | tojson | length) > 4000 then "over-long ask text: stays with \($c.owner)"
+         elif .pr != null and ((.pr | type) != "number" and (.pr | type) != "string") then "pr is not a number or text: stays with \($c.owner)"
+         elif $c.wsBad then "workers is not an object: stays with \($c.owner)"
+         elif (.worker != null and (.worker | type) == "string" and ((.worker | gsub("^\\s+|\\s+$"; "")) as $wk | ($c.dupWorkers | index($wk)) != null)) then "repeated key in the worker row: stays with \($c.owner)"
+         elif (.worker != null and (.worker | type) == "string" and ((.worker | gsub("^\\s+|\\s+$"; "")) as $wk | ($c.dupTrim | index($wk)) != null)) then "two worker rows share this id once padding is trimmed: stays with \($c.owner)"
+         elif (.worker != null and (.worker | type) == "string" and (.worker | test("\\S") | not)) then "blank worker id: stays with \($c.owner)"
+         elif (.worker != null and ((.worker | gsub("^\\s+|\\s+$"; "")) as $wk | $c.ws | has($wk)) and (wrow($c) | type) != "object") then "worker row is not an object: stays with \($c.owner)"
+         elif (wrow($c) | . != null and type != "object") then "worker row is not an object: stays with \($c.owner)"
+         elif (wrow($c) | . != null and .lane != null and (.lane | type) != "string") then "worker lane is not text: stays with \($c.owner)"
+         else null end) as $bad
+        | if $bad != null then
+            ask_kind as $bk
+            | {id: aid, kind: (if $bk == "" then "-" else $bk end), issue: (if (.issue | type) == "number" then .issue else null end), question: "",
+               overdue: null, class: "never", why: $bad}
+          else
         due($min) as $due
-        | ((.kind // .scope // "") | tostring | ascii_downcase) as $k
-        | (($c.ws[(.worker // "") | tostring]) // null) as $w
-        | ((.lane // ($w | if . == null then null else .lane end) // "") | tostring | ascii_downcase | gsub("^\\s+|\\s+$"; "")) as $lane
-        | (.files // null) as $files
+        | ask_kind as $k
+        # the worker id is trimmed before the lookup, so a padded " wc " is the worker wc (its lane, its PR)
+        | wrow($c) as $w
+        | ((if .lane != null then .lane else ($w | if . == null then null else .lane end) end) | if . == null then "" else . end
+           | ascii_downcase | gsub("^\\s+|\\s+$"; "")) as $lane
+        | .files as $files
         | (($files | type) == "array" and all($files[]; type == "string" and length > 0)) as $filesOk
-        | (if $filesOk then $files else [] end) as $fs
-        | ([.question, .topic, .lane, .worker, .path] + $fs | map(select(. != null) | tostring) | join(" ") | norm) as $text
-        | ($text | ascii_downcase) as $low
-        | ([$low | match($c.deny; "g") | .string] | unique) as $hits
-        | ([$low | gsub("[^a-z0-9]"; "") | match($c.squash; "g") | .string] | unique) as $squashHits
-        | ([$fs[] | select((test($c.allow) | not) or test($c.neverPaths; "i"))]) as $badFiles
+        | ask_files as $fs
+        | ask_text as $text
+        | ask_hits($c.deny; $c.squash) as $hits
+        | ask_bad_files($c.allow; $c.neverPaths) as $badFiles
         | (.verdictStartedAt | ts) as $claimed
-        | {id: (.id // "?"), kind: (if $k == "" then "-" else $k end),
-           issue: (.issue // null), question: ((.question // "") | tostring | norm),
+        | {id: aid, kind: (if $k == "" then "-" else $k end),
+           issue: (if (.issue | type) == "number" then .issue else null end), question: ((.question // "") | tostring | ask_norm),
            overdue: (if $due == null then null else (($now - $due) / 60 | floor) end)}
         + (if $due == null then
-             {class: "never", why: (if .askedAt == null then "no askedAt: never times out"
+             {class: "never", why: (if .timeoutAt != null then "timeoutAt unparseable: never times out"
+                                    elif .askedAt == null then "no askedAt: never times out"
                                     else "askedAt unparseable: never times out" end)}
            elif $now < $due then {class: "waiting", why: "due \($due | iso)"}
            elif ($own | index($k)) == null then
              {class: "never", why: (if $k == "" then "no kind: stays with \($c.owner)" else "\($k): stays with \($c.owner)" end)}
-           elif ((.id // "?") as $me | $c.dups | index($me)) != null then {class: "never", why: "duplicate ask id: fix the ledger"}
-           elif ((.issue // null) | type) != "number" then {class: "never", why: "no issue to record a verdict on"}
-           elif $lane == "" then {class: "never", why: "no lane (ask or ledger worker): unknown asker stays with \($c.owner)"}
-           elif ($lane | startswith("ops")) or ($lane | startswith("epic")) or ($lane | startswith("pr-sweep")) then
-             {class: "never", why: "\($lane) asks stay with \($c.owner)"}
-           elif ((.question // "") | tostring | test("^\\s*(cm:blocked\\s+)?plan ready"; "i")) then
-             {class: "never", why: "epic plan approval stays with \($c.owner)"}
+           elif (aid as $me | $c.dups | index($me)) != null then {class: "never", why: "duplicate ask id: fix the ledger"}
+           elif ask_scope_why($lane; $c.owner) != null then {class: "never", why: ask_scope_why($lane; $c.owner)}
            elif ($text | explode | any(. > 127)) then {class: "never", why: "non-ASCII text: stays with \($c.owner)"}
            elif $files != null and ($filesOk | not) then {class: "never", why: "files[] invalid: stays with \($c.owner)"}
            elif ($fs | length) == 0 and .noCode != true then
              {class: "never", why: "files[] missing: list the changed paths, or set noCode"}
-           elif ($fs | length) == 0 and ((.pr // ($w | if . == null then null else .pr end)) != null) then
+           elif ($fs | length) == 0 and ((if .pr != null then .pr else ($w | if . == null then null else .pr end) end) != null) then
              {class: "never", why: "noCode but the worker has a PR: list its files"}
            elif ($badFiles | length) > 0 then
              {class: "never", why: "touches \($badFiles[0]): stays with \($c.owner)"}
-           elif ($hits + $squashHits | length) > 0 then
-             {class: "never", why: "names \($hits + $squashHits | unique | join(",")): stays with \($c.owner)"}
+           elif ($hits | length) > 0 then
+             {class: "never", why: "names \($hits | join(",")): stays with \($c.owner)"}
+           elif .verdictStartedAt != null and $claimed == null then
+             {class: "never", why: "verdictStartedAt unparseable: check the issue for a verdict first"}
            elif $claimed != null and $now < $claimed + $claimMin * 60 then
              {class: "in-progress", why: "verdict claimed \($claimed | iso)"}
            elif $claimed != null then
              {class: "verdict-due", why: "claim expired: check the issue for a verdict first"}
-           else {class: "verdict-due", why: "own-scope, past timeoutAt"} end);'
+           else {class: "verdict-due", why: "own-scope, past timeoutAt"} end) end;'
 
 NOW="${CM_NOW:-$(date +%s)}"
 case "$NOW" in
@@ -182,13 +205,20 @@ case "$NOW" in
 esac
 NOW_ISO="$(jq -rn --argjson n "$NOW" '$n | todate')"
 CARGS=(--argjson now "$NOW" --argjson min "$MIN" --argjson claimMin "$CLAIM_MIN" --arg kinds "$KINDS"
-       --arg deny "$DENY" --arg squash "$SQUASH" --arg allow "$ALLOW" --arg neverPaths "$NEVER_PATHS"
+       --argjson dupkeys "$DUPS" --arg deny "$CM_ASK_DENY" --arg squash "$CM_ASK_SQUASH" --arg allow "$CM_ASK_ALLOW" --arg neverPaths "$CM_ASK_NEVER_PATHS"
        --arg owner "$OWNER")
 # shellcheck disable=SC2016  # jq program, not shell
 OWN='($kinds | split(" ") | map(select(. != ""))) as $own
      | {deny: $deny, squash: $squash, allow: $allow, neverPaths: $neverPaths, owner: $owner,
-        ws: ((.workers // {}) | if type == "object" then . else {} end),
-        dups: ([.asks // [] | .[] | .id // "?"] | group_by(.) | map(select(length > 1) | .[0]))} as $c'
+        ws: (if (.workers | type) == "object"
+             then reduce (.workers | to_entries[]) as $e ({}; .[($e.key | gsub("^\\s+|\\s+$"; "")) as $t | if $t == "" then $e.key else $t end] = $e.value)
+             else {} end),
+        dupTrim: (if (.workers | type) == "object" then [.workers | keys[] | gsub("^\\s+|\\s+$"; "") | select(. != "")] | group_by(.) | map(select(length > 1) | .[0]) else [] end),
+        wsBad: (.workers != null and (.workers | type) != "object"),
+        dupAll: ($dupkeys | any(length == 1 and (.[0] == "asks" or .[0] == "workers"))),
+        dupAsk: [$dupkeys[] | select(.[0] == "asks" and length > 1) | .[1]],
+        dupWorkers: [$dupkeys[] | select(.[0] == "workers" and length > 1) | .[1] | gsub("^\\s+|\\s+$"; "")],
+        dups: ([.asks // [] | .[] | aid] | group_by(.) | map(select(length > 1) | .[0]))} as $c'
 
 write_ledger() { # write_ledger <jq-program> [jq args...]: guarded atomic rewrite (cm_ledger_write, lib.sh)
   local prog="$1"; shift
@@ -197,9 +227,9 @@ write_ledger() { # write_ledger <jq-program> [jq args...]: guarded atomic rewrit
 # class_of <id>: the class of one ask, computed in-process (missing, closed, or a class).
 class_of() {
   # shellcheck disable=SC2016  # jq program, not shell
-  jq -r "${CARGS[@]}" --arg id "$1" "$DEFS $OWN"' | [.asks // [] | .[] | select(.id == $id)] as $m
-    | if ($m | length) != 1 then "missing" elif ($m[0] | isopen | not) then "closed"
-      else $m[0] | classify($now; $min; $claimMin; $own; $c) | .class end' "$LEDGER"
+  jq -r "${CARGS[@]}" --arg id "$1" "$DEFS $OWN"' | [.asks // [] | to_entries[] | select(.value.id == $id)] as $m
+    | if ($m | length) != 1 then "missing" elif ($m[0].value | isopen | not) then "closed"
+      else $m[0] | .key as $i | .value | classify($now; $min; $claimMin; $own; ($c + {rowDup: rowdup($c; $i)})) | .class end' "$LEDGER"
 }
 
 # Writes hold the ledger lock (cm_ledger_lock in lib.sh: a mkdir, stolen after 2 minutes, a crashed holder).
@@ -261,11 +291,15 @@ case "$MODE" in
     echo "recorded $ID verdictRef $REF"; exit 0 ;;
 esac
 
+# test seam (scripts/test/field-reads.sh): CM_TEST=1 with CM_TEST_JQ_FLAGS=--debug-dump-disasm puts the compiled classifier on
+# stdout (and nothing else) so the static check can list every field it reads
+JQ_FLAGS=""; if [ "${CM_TEST:-}" = 1 ]; then JQ_FLAGS="${CM_TEST_JQ_FLAGS:-}"; fi
 # list: one JSON row per open ask.
-# shellcheck disable=SC2016  # jq program, not shell
-ROWS="$(jq -c "${CARGS[@]}" "$DEFS $OWN"' | .asks // [] | .[] | select(isopen)
-          | classify($now; $min; $claimMin; $own; $c)' "$LEDGER")" \
+# shellcheck disable=SC2016,SC2086  # jq program, not shell; JQ_FLAGS is empty or one flag word
+ROWS="$(jq -c $JQ_FLAGS "${CARGS[@]}" "$DEFS $OWN"' | .asks // [] | to_entries[] | .key as $i | .value | select(isopen)
+          | classify($now; $min; $claimMin; $own; ($c + {rowDup: rowdup($c; $i)}))' "$LEDGER")" \
   || { cm_warn "could not read the asks in $LEDGER"; exit 1; }
+if [ -n "$JQ_FLAGS" ]; then printf '%s\n' "$ROWS"; exit 0; fi
 
 count() { printf '%s\n' "$ROWS" | jq -s --arg c "$1" '[.[] | select(.class == $c)] | length'; }
 echo "due=$(count verdict-due) never=$(count never) waiting=$(count waiting) inprogress=$(count in-progress) at $NOW_ISO"

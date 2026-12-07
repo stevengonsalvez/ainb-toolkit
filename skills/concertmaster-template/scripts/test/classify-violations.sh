@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # classify-violations.sh: tests for the forbidden-agent census (config agents.forbidden, here
-# [codex]). Runs discover.sh against a STUBBED orca (two hosts, local and host-b), pipes it
+# [codex]). Runs discover.sh against a STUBBED plugly (two hosts, local and host-b), pipes it
 # through classify.sh, and checks that a forbidden-agent terminal under worktrees.path_match
 # becomes a VIOLATION row (agent, host, worktree, handle, title) and a claude, shell or
 # out-of-scope one does not. Also checks the incomplete-check paths: an offline host, a host
 # whose terminal list fails or is cut off, a discover document with no terminal data, and any
 # reachable remote host (terminal-only scan) must never read as "no violations"; a local-only
 # fleet stays complete; and an empty agents.forbidden turns the census off.
-# Touches nothing outside a mktemp dir. No real orca, no network.
+# Touches nothing outside a mktemp dir. No real plugly, no network.
 #
 #   scripts/test/classify-violations.sh         # exit 0 when every case passes
 set -uo pipefail
@@ -24,9 +24,9 @@ export CM_HOME="$ROOT/home" STUB_DIR="$ROOT/stub"
 mkdir -p "$CM_HOME/cache" "$STUB_DIR"
 printf '[{"name":"acme-app","isArchived":false}]\n' > "$CM_HOME/cache/org-repos.json"   # fresh: no gh call
 
-# Stub orca. Local and host-b each have worktrees and a terminal list from files in $STUB_DIR;
+# Stub plugly. Local and host-b each have worktrees and a terminal list from files in $STUB_DIR;
 # a host listed in $STUB_DIR/term-fail answers `terminal list` with an error.
-cat > "$ROOT/orca-stub" <<'S'
+cat > "$ROOT/plugly-stub" <<'S'
 #!/usr/bin/env bash
 host=local
 args=("$@")
@@ -45,10 +45,10 @@ case "$1 $2" in
   *) echo "stub: unhandled $*" >&2; exit 2 ;;
 esac
 S
-chmod +x "$ROOT/orca-stub"
-export ORCA_CLI_COMMAND="$ROOT/orca-stub"
+chmod +x "$ROOT/plugly-stub"
+export PLUGLY_CLI_COMMAND="$ROOT/plugly-stub"
 
-wtrow() { # wtrow <path>: a minimal Orca worktree row of the org repo
+wtrow() { # wtrow <path>: a minimal Plugly worktree row of the org repo
   jq -cn --arg p "$1" '{path: $p, repo: "acme-app", branch: "refs/heads/x", displayName: ($p | split("/") | last), agents: [], liveTerminalCount: 1}'
 }
 for h in local host-b; do
@@ -91,7 +91,7 @@ check "claude terminals give no violation row" test "$(q '[.violations[] | selec
 check "a shell terminal gives no violation row" test "$(q '[.violations[] | select(.handle == "t_local_shell")] | length')" = 0
 check "codex terminal outside path_match gives no violation row" \
   test "$(q '[.violations[] | select(.handle == "t_local_other")] | length')" = 0
-# A remote host is scanned by Orca terminal only: the check is incomplete even though its terminal list
+# A remote host is scanned by Plugly terminal only: the check is incomplete even though its terminal list
 # succeeded, and the detected violations are still reported.
 check "remote host, terminal list ok: check incomplete" test "$(q '.violationCheck.complete')" = false
 check "remote host, terminal list ok: exactly one gap, naming the remote host, terminal-only" \
