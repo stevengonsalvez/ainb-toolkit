@@ -42,7 +42,6 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
-cm_cli >/dev/null || exit 2
 # shellcheck source=SCRIPTDIR/fleet-read.sh
 . "$HERE/fleet-read.sh"
 # shellcheck source=SCRIPTDIR/secret-shape.sh
@@ -98,6 +97,8 @@ if [ "$DUE" -eq 1 ]; then
   if [ "$age_s" -lt 0 ] || [ "$age_s" -ge 86400 ]; then echo "due: last run ${stamp_ts}"; exit 0; fi
   echo "not due: last run ${stamp_ts}, $((age_s / 3600))h ago"; exit 1
 fi
+# the fleet CLI is needed from here on, not by the --due gate (the tick runs it without checking the CLI)
+cm_cli >/dev/null || exit 2
 
 # Window start.
 if [ -n "$SINCE_ARG" ]; then
