@@ -7,7 +7,7 @@
 #   scripts/test/followups-escalate.sh            # exit 0 when every case passes
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER
+unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 FU="$HERE/../followups.sh"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-fu-escalate.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }

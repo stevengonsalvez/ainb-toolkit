@@ -18,6 +18,8 @@ unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm" STUB_DIR="$STUB" PATH="$ROOT/bin:$PATH"
 cp "$HERE/fixtures/config.test.yaml" "$ROOT/config.yaml"
 export CM_CONFIG="$ROOT/config.yaml"
+# The fixture declares no github.only_repos: only a test run (CM_TEST=1) may match repos without one.
+export CM_TEST=1
 L="$ROOT/cm/ledger.json"
 
 # gh stub: `gh pr list -R <repo> --state merged|open ...` answers from $STUB/<state>.json; `gh run list`

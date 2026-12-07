@@ -20,7 +20,9 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-ledgerguard.XXXXXX")" || { echo "cannot cr
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 export CM_CONFIG="$HERE/fixtures/config.test.yaml"
-unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER CM_PROJECT_ID
+# The fixture declares no github.only_repos: only a test run (CM_TEST=1) may match repos without one.
+export CM_TEST=1
+unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER CM_PROJECT_ID
 export HOME="$ROOT/home"
 MINE="$HOME/.concertmaster"            # project-a's default state dir (no state_dir in the test config)
 OTHER="$HOME/.concertmaster-project-b" # the other project's state dir on the same host

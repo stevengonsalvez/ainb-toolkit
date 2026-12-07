@@ -8,7 +8,10 @@
 set -uo pipefail
 HOOK="$(cd "$(dirname "$0")/../hooks" && pwd)/rm-guard-hook.sh"
 fail=0
-export CM_CONFIG=/nonexistent CM_PATH_MATCH="/acme-app/" CM_ORG=acme
+# Hermetic config: CM_CONFIG=/nonexistent would fall through to the project config.yaml next to scripts/.
+CM_CONFIG="$(cd "$(dirname "$0")" && pwd)/fixtures/config.test.yaml"
+export CM_CONFIG CM_PATH_MATCH="/acme-app/" CM_ORG=acme CM_TEST=1
+unset CM_ONLY_REPOS CM_EXCLUDE_REPOS
 CWD="${CWD:-/home/user/plugly/workspaces/acme-app/lane}"
 run() { jq -n --arg c "$1" --arg w "$CWD" '{tool_name:"Bash",cwd:$w,tool_input:{command:$c}}' | "$HOOK"; }
 want() { # $1 = deny|allow, $2 = command

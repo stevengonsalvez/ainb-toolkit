@@ -8,7 +8,9 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export CM_CONFIG="$HERE/fixtures/config.test.yaml"
-unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER
+# The fixture declares no github.only_repos: only a test run (CM_TEST=1) may match repos without one.
+export CM_TEST=1
+unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER
 FU="$HERE/../followups.sh"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-followups.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
