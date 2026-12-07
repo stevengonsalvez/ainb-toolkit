@@ -83,6 +83,13 @@ check "no ledger yet: nothing to judge"                            '[ "$RC" = 0 
 PID="" guard "$OTHER"; RC=$?
 check "no project id configured: no judgement (legacy configs)"    '[ "$RC" = 0 ]'
 check "CM_LEDGER pointing at a foreign file is judged"             '(CM_PROJECT_ID=project-a CM_HOME="$MINE" CM_LEDGER="$OTHER/ledger.json" "$GUARD" 2>/dev/null; [ $? = 3 ])'
+ledger "$MINE" "{\"project\": \"project-a\", $W}"
+check "CM_LEDGER naming a valid ledger other than CM_HOME/ledger.json: refused, the other steps read CM_HOME's"  '(CM_PROJECT_ID=project-a CM_HOME="$OTHER" CM_LEDGER="$MINE/ledger.json" "$GUARD" 2>"$ROOT/err"; [ $? = 3 ]) && grep -q "read by every tick step" "$ROOT/err"'
+ln -sf "$MINE/ledger.json" "$ROOT/mine-link.json"
+check "CM_LEDGER a symlink to CM_HOME/ledger.json: refused (a write would replace the link)"  '(CM_PROJECT_ID=project-a CM_HOME="$MINE" CM_LEDGER="$ROOT/mine-link.json" "$GUARD" 2>/dev/null; [ $? = 3 ])'
+mkdir -p "$ROOT/linkhome"; ln -sf "$MINE/ledger.json" "$ROOT/linkhome/ledger.json"
+check "CM_HOME/ledger.json itself a symlink: refused"  '(CM_PROJECT_ID=project-a CM_HOME="$ROOT/linkhome" "$GUARD" 2>/dev/null; [ $? = 3 ])'
+check "CM_LEDGER naming CM_HOME/ledger.json itself: accepted"  '(CM_PROJECT_ID=project-a CM_HOME="$MINE" CM_LEDGER="$MINE/ledger.json" "$GUARD" 2>/dev/null)'
 cat > "$ROOT/withid.yaml" <<'Y'
 schema: concertmaster.config/v1
 project: { name: Acme, id: project-a }
