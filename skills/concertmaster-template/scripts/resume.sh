@@ -11,7 +11,7 @@
 # background or with a 600000 ms Bash timeout. Rows are streamed to stderr as
 # they are decided; the table is printed at the end. CM_RESUME_BUDGET_S (540)
 # caps the acting time: a row only starts when its worst case (CM_RESUME_ROW_MAX_S,
-# derived from the timeouts, 385 s by default) still fits, the rest are `deferred`.
+# derived from the timeouts, 385 s by default, plus CM_CLOSE_DEAD_TIMEOUT_S (20) on Plugly) still fits, the rest are `deferred`.
 #
 # Per roster row (procedure and safety rules: references/resume.md):
 #   host unreachable            offline    skip, retry next tick
@@ -50,6 +50,11 @@
 # agent. The process backstop is local only. The roster is rewritten from the ledger on every run (roster.sh) so a row the tick just retired is never
 # resumed; no readable ledger: the roster is used as is. One acting run at a time per CM_HOME (lock dir).
 #
+# On the Plugly CLI, `terminal close --worktree <sel> --dead` runs right AFTER the resume terminal was created (never before: a
+# failed create must leave the lane as it was): it closes the saved tabs whose PTY died in the restart, so "resume" tabs stop
+# piling up. It fails open: an old CLI without --dead, an error, unreadable output or a hang (CM_CLOSE_DEAD_TIMEOUT_S, 20) is
+# logged and the resume goes on; `skippedAsleep` is logged as such.
+#
 # Env: CM_HOME, CM_HOST_TIMEOUT (25s), CM_TERM_WAIT_MS (60000), CM_RESUME_BUDGET_S,
 # CM_RESUME_ROW_MAX_S, CM_TEST=1 with CM_TEST_CLAUDE_CWDS_CMD (tests only: replaces the process check).
 # Exit 0 when every row is live, resumed or offline; 3 when any row needs attention
@@ -72,7 +77,7 @@ while [ $# -gt 0 ]; do
     --path) need "$1" "${2:-}"; F_PATH="$2"; shift ;;
     --host) need "$1" "${2:-}"; F_HOST="$2"; shift ;;
     --worktree-id) need "$1" "${2:-}"; F_WID="$2"; shift ;;
-    -h|--help) sed -n '2,59p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,64p' "$0"; exit 0 ;;
     *) cm_warn "resume.sh: unknown arg: $1"; exit 2 ;;
   esac
   shift
@@ -84,8 +89,10 @@ PLUGLY="$(cm_cli)" || exit 2
 HOST_TIMEOUT="${CM_HOST_TIMEOUT:-25}"
 WAIT_MS="${CM_TERM_WAIT_MS:-60000}"
 BUDGET="${CM_RESUME_BUDGET_S:-540}"
-# worst case of one row: re-check, create, two waits (each + 15s margin), read, send
-ROW_MAX="${CM_RESUME_ROW_MAX_S:-$((HOST_TIMEOUT + 60 + 3 * WAIT_MS / 1000 + 30 + 30 + 60))}"
+# the Plugly close-dead call after the create (CM_CLOSE_DEAD_TIMEOUT_S)
+CLOSE_S=0; [ "$CM_CLI_KIND" != plugly ] || CLOSE_S="${CM_CLOSE_DEAD_TIMEOUT_S:-20}"
+# worst case of one row: re-check, create, close dead (Plugly), two waits (each + 15s margin), read, send
+ROW_MAX="${CM_RESUME_ROW_MAX_S:-$((HOST_TIMEOUT + 60 + CLOSE_S + 3 * WAIT_MS / 1000 + 30 + 30 + 60))}"
 RETRY_MIN="${CM_RESUME_RETRY_MIN:-30}"
 ROSTER="$CM_HOME/roster.yaml"
 LEDGER="$CM_HOME/ledger.json"
@@ -399,6 +406,24 @@ emit() {
 MENU_RE='enter to select|enter to confirm|esc to cancel|arrow keys|tab/arrow'
 CLAUDE_RE='claude code|\? for shortcuts|esc to interrupt|shift\+tab|bypass permissions|accept edits|auto-accept'
 
+# close_dead <selector> [host args...]: Plugly only. Close the worktree's saved tabs that hold no live PTY, once the resume
+# terminal exists (never before: a failed create must leave the lane as it was). Always returns 0: every failure is logged,
+# never fatal. Only stdout is parsed, so stderr noise cannot turn a good close into a failure.
+close_dead() {
+  local sel="$1" out; shift
+  [ "$CM_CLI_KIND" = plugly ] || return 0
+  out="$(cm_timeout "$CLOSE_S" "$PLUGLY" terminal close --worktree "$sel" --dead "$@" --json </dev/null 2>/dev/null)" \
+    || { printf 'resume: close --dead failed in %s (old CLI, error or timeout), continuing\n' "$sel" >&2; return 0; }
+  if [ "$(printf '%s' "$out" | jq -r '.result.skippedAsleep' 2>/dev/null)" = true ]; then
+    printf 'resume: close --dead skipped in %s: workspace asleep or holding resume records (kept %s)\n' "$sel" "$(printf '%s' "$out" | jq -r '.result.kept // "?"')" >&2
+  elif printf '%s' "$out" | jq -e '.result.closed | numbers' >/dev/null 2>&1; then
+    printf 'resume: closed %s dead tab(s) in %s (kept %s)\n' "$(printf '%s' "$out" | jq -r '.result.closed')" "$sel" "$(printf '%s' "$out" | jq -r '.result.kept // "?"')" >&2
+  else
+    printf 'resume: close --dead gave no usable result in %s, continuing\n' "$sel" >&2
+  fi
+  return 0
+}
+
 # resume_dead <row-json> <host> <wt-json>: sets RES_STATUS and RES_ACTION
 resume_dead() {
   local row="$1" host="$2" wt="$3" rtf path cur state wid sel h out attempt opath wkey wait_ok screen text bottom nudge short ms model cmd cur_s state_s why wt2 ok_chars jname jlane jtail
@@ -473,6 +498,7 @@ resume_dead() {
   if [ -z "$h" ]; then
     RES_STATUS=failed; RES_ACTION="claude --continue did not start; re-census, then respawn with a handover"; return
   fi
+  close_dead "$sel" ${envargs[@]+"${envargs[@]}"}
   wait_ok=0
   for ms in "$WAIT_MS" $((WAIT_MS * 2)); do
     out="$(cm_timeout $((ms / 1000 + 15)) "$PLUGLY" terminal wait --terminal "$h" --for tui-idle --timeout-ms "$ms" ${envargs[@]+"${envargs[@]}"} --json </dev/null 2>/dev/null)"
