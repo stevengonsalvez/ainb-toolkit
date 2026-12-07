@@ -605,6 +605,17 @@ cm_ledger_guard() {
 # cm_ledger_path: the ledger file. CM_LEDGER (a path) overrides $CM_HOME/ledger.json.
 cm_ledger_path() { printf '%s\n' "${CM_LEDGER:-$CM_HOME/ledger.json}"; }
 
+# cm_ledger_conflict: 0 when CM_LEDGER names another file than $CM_HOME/ledger.json, or when the ledger file itself is a
+# symlink (a write renames a new file over it, which replaces the link), 1 otherwise. The scheduled tick steps read
+# $CM_HOME/ledger.json only, so such a CM_LEDGER cannot be guarded for all of them. A symlinked directory is fine.
+# readlink -f prints nothing when a parent directory is missing (a fresh install): the path text is compared then.
+_cm_resolved() { readlink -f -- "$1" 2>/dev/null | grep . || printf '%s\n' "$1"; }
+cm_ledger_conflict() {
+  [ -L "$CM_HOME/ledger.json" ] && return 0
+  [ -n "${CM_LEDGER:-}" ] || return 1
+  [ -L "$CM_LEDGER" ] || [ "$(_cm_resolved "$CM_LEDGER")" != "$(_cm_resolved "$CM_HOME/ledger.json")" ]
+}
+
 # cm_ledger_bak_dir: the backup ring, next to the ledger ($CM_HOME/ledger.bak). CM_LEDGER_BAK overrides.
 cm_ledger_bak_dir() { printf '%s\n' "${CM_LEDGER_BAK:-$(dirname "$(cm_ledger_path)")/ledger.bak}"; }
 
@@ -776,9 +787,10 @@ _cm_ledger_write_locked() {
     rm -f -- "$tmp"; cm_warn "ledger write refused: $reason: ledger untouched"; return 1
   fi
 
-  # (b) not under half the old size. Only an existing ledger has a size to compare with.
+  # (b) not under half the old size. Only an existing ledger has a size to compare with. CM_LEDGER_SHRINK_OK=1 (a writer
+  # that only rewrites text fields and drops no worker, comment-fold.sh) skips it: long comments replaced by short ones shrink the file.
   new_size="$(wc -c < "$tmp" | tr -d ' ')"
-  if [ "$old_size" -gt 0 ] && [ $((new_size * 2)) -lt "$old_size" ]; then
+  if [ "$old_size" -gt 0 ] && [ "${CM_LEDGER_SHRINK_OK:-}" != 1 ] && [ $((new_size * 2)) -lt "$old_size" ]; then
     rm -f -- "$tmp"
     cm_warn "ledger write refused: the new ledger is $new_size bytes, under half of the current $old_size: ledger untouched"; return 1
   fi

@@ -105,7 +105,6 @@
 #
 # Timestamps are epoch ms; any of them may be null on remote rows.
 
-def live_states: ["working", "waiting", "permission", "blocked", "running"];
 
 # Epoch-ms values before 2020 are placeholders (Plugly reports 0 or tiny values
 # on never-opened main checkouts); treat them as unknown.

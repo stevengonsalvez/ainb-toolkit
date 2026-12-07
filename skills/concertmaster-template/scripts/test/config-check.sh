@@ -41,6 +41,26 @@ doctor "the example with a backup peer passes every check"      "$EXAMPLE" 0 'co
 printf 'schema: concertmaster.config/v1\n' > "$ROOT/bare.yaml"
 doctor "a bare config is missing the required keys"             "$ROOT/bare.yaml" 1 'FAIL project.name'
 
+# tick block (scripts/tick-runner.sh): every optional check has a negative case
+variant tick-every 's/^  every_min: 20 /  every_min: 7 /'
+doctor "tick.every_min outside the installer's values fails"    "$ROOT/tick-every.yaml" 1 'FAIL tick.every_min'
+variant tick-timeout 's/^  step_timeout_s: 620 /  step_timeout_s: 0 /'
+doctor "tick.step_timeout_s of 0 fails"                         "$ROOT/tick-timeout.yaml" 1 'FAIL tick.step_timeout_s'
+variant tick-timeout-frac 's/^  step_timeout_s: 620 /  step_timeout_s: 0.5 /'
+doctor "tick.step_timeout_s of 0.5 fails (a fraction is not a whole second)" "$ROOT/tick-timeout-frac.yaml" 1 'FAIL tick.step_timeout_s'
+variant tick-step-frac 's/{ name: abrupt,/{ name: abrupt, timeout_s: 0.5,/'
+doctor "a step timeout_s of 0.5 fails"                          "$ROOT/tick-step-frac.yaml" 1 'FAIL tick.steps'
+variant tick-name-nl 's/{ name: abrupt,/{ name: "abrupt\\n",/'
+doctor "a step name with a trailing newline fails"             "$ROOT/tick-name-nl.yaml" 1 'FAIL tick.steps'
+FPS="$ROOT/fakeps"; mkdir -p "$FPS"; printf '#!/usr/bin/env bash\necho "-"\n' > "$FPS/ps"; chmod +x "$FPS/ps"
+PATH="$FPS:$PATH" doctor "config-check does not depend on the host's ps (the runner and installer check it)" "$EXAMPLE" 0 'config-check: 0 failed'
+variant tick-dup 's/{ name: abrupt,/{ name: waiting,/'
+doctor "a duplicate tick step name fails"                       "$ROOT/tick-dup.yaml" 1 'FAIL tick.steps'
+variant tick-onfail 's/on_fail: stop/on_fail: explode/'
+doctor "an unknown on_fail fails"                               "$ROOT/tick-onfail.yaml" 1 'FAIL tick.steps'
+variant tick-needs 's/needs: \[discover, classify\]/needs: [nosuchstep]/'
+doctor "needs naming no earlier step fails"                     "$ROOT/tick-needs.yaml" 1 'FAIL tick.steps'
+
 variant no-org '/^  org: AcmeOrg/d'
 doctor "missing github.org fails"                               "$ROOT/no-org.yaml" 1 'FAIL github.org'
 variant no-main '/^  main_repo: /d'

@@ -92,7 +92,7 @@ SCOPE="$(printf '%s' "$CM_CFG_JSON" | jq -c --arg repo "$PLUGLY_REPO" '{repo: $r
   | select(.repo | type == "string" and length > 0)' 2>/dev/null || true)"
 [ -n "$SCOPE" ] || SCOPE=null
 
-OUT="$(jq -L "$HERE" --argjson scope "$SCOPE" --argjson stuckMin "${CM_STUCK_MIN:-45}" --argjson forbidden "$FORBIDDEN" --argjson own "$OWN" --arg ownErr "$OWN_ERR" "${LEDGER_ARGS[@]}" -f <(printf 'include "claims";\n%s\n' "$CM_JQ_STATE_DEFS"; cat "$HERE/classify.jq"))"
+OUT="$(jq -L "$HERE" --argjson scope "$SCOPE" --argjson stuckMin "${CM_STUCK_MIN:-45}" --argjson forbidden "$FORBIDDEN" --argjson own "$OWN" --arg ownErr "$OWN_ERR" "${LEDGER_ARGS[@]}" -f <(printf 'include "claims";\ninclude "live-states";\n%s\n' "$CM_JQ_STATE_DEFS"; cat "$HERE/classify.jq"))"
 
 if [ "$MODE" = json ]; then
   printf '%s\n' "$OUT"
