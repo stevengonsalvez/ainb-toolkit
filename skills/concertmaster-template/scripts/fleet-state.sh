@@ -18,6 +18,8 @@
 #         freeze that is present but not {state: "on"|"off"} (ON, "on ", true, a bare "on", an object with no state, a list) or
 #         a ledger that cannot be read is never read as off: with no --freeze flag the line is published as freeze=on and
 #         the script says so (exit 0); an explicit --freeze is kept.
+#         One writer at a time: write takes $CM_HOME/fleet-state.lock (flock(1); a write without flock is refused)
+#         for 60 s around read, build, set and read-back, and drops it before --push.
 #         The line goes last, so a leading cm:merge-ready stays first. --push (a freeze flipping to on): one
 #         `plugly terminal send` to every lane whose name matches fleet_state.push_match (default `-sweeper`, so
 #         pr-sweeper is included) and that has a Claude terminal. Freeze-off needs
@@ -89,16 +91,16 @@ STATE_JQ='include "comment-segs";
 # ---- own worktree comment (selector active unless --worktree) -----------------------------------
 own_comment() { # <selector> -> prints the comment text; dies when unreadable
   local wsel="$1" out
-  out="$(cm_timeout "${CM_HOST_TIMEOUT:-30}" "$PLUGLY" worktree show --worktree "$wsel" --json </dev/null 2>"$TMP/show.err")" \
+  out="$(cm_timeout "${CM_HOST_TIMEOUT:-30}" "$PLUGLY" worktree show --worktree "$wsel" --json </dev/null 8>&- 2>"$TMP/show.err")" \
     || die "plugly worktree show $wsel failed: $(head -c 160 "$TMP/show.err")"
   printf '%s' "$out" | jq -er 'if .ok == true and (.result.worktree | type == "object") then (.result.worktree.comment // "" | if type == "string" then . else "" end) else error("not a worktree") end' 2>/dev/null \
     || die "plugly worktree show $wsel: not a worktree response"
 }
 own_name() { # <selector>
-  cm_timeout "${CM_HOST_TIMEOUT:-30}" "$PLUGLY" worktree show --worktree "$1" --json </dev/null 2>/dev/null | jq -r '.result.worktree.displayName // empty'
+  cm_timeout "${CM_HOST_TIMEOUT:-30}" "$PLUGLY" worktree show --worktree "$1" --json </dev/null 8>&- 2>/dev/null | jq -r '.result.worktree.displayName // empty'
 }
 set_comment() { # <selector> <text>
-  cm_timeout "${CM_HOST_TIMEOUT:-30}" "$PLUGLY" worktree set --worktree "$1" --comment "$2" --json </dev/null >"$TMP/set.out" 2>"$TMP/set.err" \
+  cm_timeout "${CM_HOST_TIMEOUT:-30}" "$PLUGLY" worktree set --worktree "$1" --comment "$2" --json </dev/null 8>&- >"$TMP/set.out" 2>"$TMP/set.err" \
     || die "plugly worktree set $1 failed: $(head -c 160 "$TMP/set.err")"
   jq -e '.ok != false' "$TMP/set.out" >/dev/null 2>&1 || die "plugly worktree set $1 was refused: $(head -c 160 "$TMP/set.out")"
 }
@@ -125,6 +127,15 @@ cmd_validate() {
   echo "valid"
 }
 
+# take_write_lock / release_write_lock: one comment writer at a time per project (see cmd_write). One protocol only,
+# flock(1) on $CM_HOME/fleet-state.lock, the same as the tick runner's: a second kind of lock would not exclude the first.
+take_write_lock() {
+  command -v flock >/dev/null 2>&1 || die "flock(1) is required to write the cm:state line (util-linux; macOS: brew install flock): nothing written"
+  mkdir -p "$CM_HOME" || return 1
+  exec 8>"$CM_HOME/fleet-state.lock" && flock -w 60 8
+}
+release_write_lock() { exec 8>&-; }
+
 # ---- write ------------------------------------------------------------------------------------
 cmd_write() {
   local freeze="" window="" prod="" push=0 dry=0 wsel="${CM_STATE_WORKTREE:-active}" tname cur prev lf lw lp old new
@@ -141,6 +152,10 @@ cmd_write() {
     shift
   done
   case "$freeze" in ''|on|off) ;; *) die "--freeze must be on or off" 2 ;; esac
+  # The comment is replaced whole, so the scheduled tick and the agent's turn must not interleave read and set:
+  # one lock per project covers the read, the build, the set and the read-back: flock(1) only (a write without it is
+  # refused, never unlocked). It gives up after 60 s.
+  if [ "$dry" -eq 0 ]; then take_write_lock || die "cannot take the fleet-state write lock in $CM_HOME (another write holds it): nothing written"; fi
   for v in "$window" "$prod"; do
     case "$v" in *[[:space:]\|]*) die "window and prod are single tokens (no space or pipe): '$v'" 2 ;; esac
   done
@@ -193,6 +208,7 @@ cmd_write() {
   local back; back="$(own_comment "$wsel")" || exit 1
   printf '%s' "$back" | jq -Rs -L "$HERE" --arg at "$NOW" --arg f "$freeze" "$STATE_JQ"' states | any(.[]; .valid and .at == $at and .freeze == $f)' | grep -q true \
     || die "read back after the write: the cm:state line is not in the comment"
+  release_write_lock
   echo "fleet-state: wrote freeze=$freeze window=$window prod=$prod at=$NOW"
   if [ "$push" -eq 1 ] && [ "$freeze" = on ]; then push_freeze "$window"; fi
   return 0
