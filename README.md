@@ -300,24 +300,23 @@ tool's home dir. Sections in the manifest:
 | `--report` (report from last audit) | Every full run writes `REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md` and `findings.json`; read those |
 | `fix`, `fix critical` (apply verified patches) | No equivalent: source inspection is read-only. Apply fixes yourself from the report |
 
-Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill, because the new install symlinks into that path. Move the old directory aside, then reinstall by one of two routes.
+Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill until it is replaced. Keep a dated backup outside `skills/` first (a copy inside `skills/` would load as a second `security-audit`). The install below replaces the old directory with a symlink itself, so nothing is left without the skill if it fails. Do not rerun the full `node bootstrap.js` for this: on a home install it rewrites `~/.claude/CLAUDE.md` and can overwrite custom instructions.
 
-Route 1, npx channel. An old generated `~/.claude/setup-external.sh` does not contain the replacement, so regenerate it first. Run bootstrap from the updated checkout, select the external dependencies when prompted, then run the new script:
+Route 1, pinned npx install. Run this exact command (it is the `security-audit` `install:` line in `external-dependencies.yaml`, pinned to commit `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8`), from any directory:
 
 ```bash
-mv ~/.claude/skills/security-audit ~/.claude/skills/security-audit.old
-node bootstrap.js --tool=claude-code-4.5   # select the external dependencies when prompted
-bash ~/.claude/setup-external.sh
+cp -a ~/.claude/skills/security-audit ~/security-audit.old-$(date +%Y%m%d)
+npx skills add 'https://github.com/cloudflare/security-audit-skill#c1c8a8c1471069fb0e188eeaff69b8e8db6564a8' --skill security-audit -g -y -a claude-code codex github-copilot antigravity gemini-cli
 ```
 
-Route 2, apm channel. Plain `apm install` is project scope and does not restore a global skill. Use the global path: `scripts/fleet-install.sh` copies `apm/apm.yml` to `~/.apm/apm.yml` (backing up a different existing one) and runs `apm install -g`. It needs `apm`, `yq` and `jq`; `--plugins none` skips the plugin step:
+Route 2, apm channel. Plain `apm install` is project scope and does not restore a global skill. Run `scripts/fleet-install.sh` from the root of this checkout: it copies `apm/apm.yml` to `~/.apm/apm.yml` (backing up a different existing one) and runs `apm install -g`. It needs `apm`, `yq` and `jq`; `--plugins none` skips the plugin step:
 
 ```bash
-mv ~/.claude/skills/security-audit ~/.claude/skills/security-audit.old
+cp -a ~/.claude/skills/security-audit ~/security-audit.old-$(date +%Y%m%d)
 scripts/fleet-install.sh --plugins none
 ```
 
-Either way, check the result:
+Either way, check the result. It must no longer be the old real directory; if it still is, delete it (the dated backup holds the copy) and rerun the route:
 
 ```bash
 ls -l ~/.claude/skills/security-audit   # route 1: a symlink to ~/.agents/skills/security-audit; route 2: apm's deployed copy
