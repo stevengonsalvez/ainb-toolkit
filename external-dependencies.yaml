@@ -892,7 +892,7 @@ npx-skills:
 
   - name: security-audit
     repo: cloudflare/security-audit-skill
-    install: "npx skills add https://github.com/cloudflare/security-audit-skill --skill security-audit -g -y -a claude-code codex github-copilot antigravity gemini-cli"
+    install: "npx skills add 'https://github.com/cloudflare/security-audit-skill#c1c8a8c1471069fb0e188eeaff69b8e8db6564a8' --skill security-audit -g -y -a claude-code codex github-copilot antigravity gemini-cli"
     version: "c1c8a8c"
     purpose: "Multi-phase security audit: reconnaissance, coverage-led hunting, adversarial candidate validation, schema-validated findings, independent verification, target-neutral report"
     features:
@@ -905,7 +905,9 @@ npx-skills:
       Replaced the toolkit's own skills/security-audit (a single-file red/blue/auditor
       pipeline imported 2026-03-11 from ECC research with no upstream link), removed 2026-11-19.
       Same /security-audit trigger name. Installs globally to ~/.agents/skills/security-audit
-      and symlinks into ~/.claude/skills. Pinned by commit in apm/apm.yml; re-pin to upgrade.
+      and symlinks into ~/.claude/skills. Pinned to commit c1c8a8c1471069fb0e188eeaff69b8e8db6564a8 in both channels: the `#<sha>` suffix on
+      the install URL above (npx skills honours it; a bogus ref fails) and apm/apm.yml. Re-pin both to
+      upgrade. Removed /security-audit --quick, --scope, --report and fix: see the README migration note.
     docs: "https://github.com/cloudflare/security-audit-skill"
 
   - name: summarize
