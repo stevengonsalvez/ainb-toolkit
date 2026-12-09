@@ -312,7 +312,7 @@ if [ -d "$SK" ] && [ ! -L "$SK" ]; then
   cp -a "$SK" "$BK" \
     && diff -r --no-dereference "$SK" "$BK" \
     && diff <(meta "$SK") <(meta "$BK") \
-    && echo "backup OK: $BK" || echo "backup FAILED: stop here"
+    && touch "$BK.verified" && echo "backup OK: $BK" || echo "backup FAILED: stop here"
 else
   echo "no real old directory at $SK (absent, or already a symlink): skip the backup"
 fi
@@ -328,25 +328,25 @@ npx skills add 'https://github.com/cloudflare/security-audit-skill#c1c8a8c147106
 
 **apm instead of npx:** plain `apm install` is project scope and does not restore a global skill. After step 1, move the old directory aside with `mv "$SK" ~/security-audit.moved-$(date +%Y%m%d-%H%M%S)`, then run `scripts/fleet-install.sh --plugins none` from the root of this checkout (it needs `apm`, `yq` and `jq`, copies `apm/apm.yml` to `~/.apm/apm.yml` and runs `apm install -g`). If it fails, fix the cause and rerun only `scripts/fleet-install.sh --plugins none`, never the step 1 block. That script can exit 0 even when `apm install -g` failed, so the next check is required.
 
-**3. Check the new skill before calling the migration done.** It looks for two markers from the pinned upstream `SKILL.md` that the old bundled skill lacks; a missing file or any `grep` error counts as failure:
+**3. Check the new skill before calling the migration done.** It needs `SKILL.md` and the shipped `validate-findings.cjs` to be regular files (symlinks to regular files pass; a FIFO or other special file fails before `grep` can block on it), then looks for two markers from the pinned upstream `SKILL.md` that the old bundled skill lacks. A missing file or any `grep` error counts as failure:
 
 ```bash
-if grep -qF 'validate-findings.cjs' "${SK:?set SK as in step 1}/SKILL.md" && grep -qF 'validate-coverage-ledger.cjs' "$SK/SKILL.md"; then
+if [ -f "${SK:?set SK as in step 1}/SKILL.md" ] && [ -f "$SK/validate-findings.cjs" ] && grep -qF 'validate-findings.cjs' "$SK/SKILL.md" && grep -qF 'validate-coverage-ledger.cjs' "$SK/SKILL.md"; then
   echo "new skill in place"
 else
   echo "new skill NOT in place (missing, unreadable or still the old skill)"
 fi
 ```
 
-**Recovery:** if step 3 does not print `new skill in place`, restore the backup. Set `SK` and `BK` as in step 1 (the backup path from then). Nothing is moved unless a non-empty backup exists. The `mv` moves any existing path aside, including a dangling symlink; `cp -a` runs only once the path is absent, so a failed `mv` never nests the backup inside a leftover directory, and a failed copy is reported separately:
+**Recovery:** if step 3 does not print `new skill in place`, restore the backup. Set `SK` and `BK` as in step 1 (the backup path from then). Nothing is moved unless a non-empty backup with its `$BK.verified` stamp (written by step 1, next to the backup) exists. The `mv` moves any existing path aside, including a dangling symlink; `cp -a` runs only once the path is absent, so a failed `mv` never nests the backup inside a leftover directory, and a failed copy is reported separately:
 
 ```bash
 SK=${SK:?set SK as in step 1}; BK=${BK:?set BK to the step 1 backup path}
-if [ -d "$BK" ] && [ -n "$(ls -A "$BK")" ]; then
+if [ -d "$BK" ] && [ -n "$(ls -A "$BK")" ] && [ -f "$BK.verified" ]; then
   { [ ! -e "$SK" ] && [ ! -L "$SK" ]; } || mv "$SK" ~/security-audit.failed-$(date +%Y%m%d-%H%M%S)
   { [ ! -e "$SK" ] && [ ! -L "$SK" ]; } && { cp -a "$BK" "$SK" || echo "restore copy FAILED"; } || echo "path still present: not restoring"
 else
-  echo "no backup at $BK: nothing moved"
+  echo "no verified backup at $BK (needs a non-empty directory and $BK.verified): nothing moved"
 fi
 ```
 
