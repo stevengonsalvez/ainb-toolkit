@@ -232,7 +232,7 @@ the shared `general-rules/` also live at the repo root.
 <details>
 <summary><b>Security & Observability</b> (6)</summary>
 
-`security-audit` · `security-scan` · `sentry-cli` · `posthog-replay-analysis` · `claude-langfuse` · `langfuse-setup`
+`security-audit` (external, Cloudflare) · `security-scan` · `sentry-cli` · `posthog-replay-analysis` · `claude-langfuse` · `langfuse-setup`
 </details>
 
 <details>
@@ -288,6 +288,25 @@ tool's home dir. Sections in the manifest:
 1. `node bootstrap.js --tool=X`: writes tool-specific files to `~/.TOOL/` and generates `~/.TOOL/setup-external.sh`
 2. `bash ~/.TOOL/setup-external.sh`: executes the external-install commands (git clones, npx installs, plugin marketplace adds)
 3. `--verify`: checks every applicable manifest entry has its `SKILL.md` at the expected path, reports per-tool parity and orphans
+
+### Migrating `security-audit` (bundled to external)
+
+`security-audit` is no longer bundled in `skills/`. It is Cloudflare's [security-audit-skill](https://github.com/cloudflare/security-audit-skill), pinned to one commit and installed through `external-dependencies.yaml` and `apm/apm.yml`. The `/security-audit` trigger is unchanged; the old single-file red/blue/auditor behaviour is not.
+
+| Removed | Now |
+|---|---|
+| `--quick` (secrets + OWASP top 10) | Ask for the `quick` profile in the request (`standard` is the default, `deep` is available) |
+| `--scope auth\|api\|data\|infra` | Name the paths or area in the request (recorded as `scope_paths`) |
+| `--report` (report from last audit) | Every full run writes `REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md` and `findings.json`; read those |
+| `fix`, `fix critical` (apply verified patches) | No equivalent: source inspection is read-only. Apply fixes yourself from the report |
+
+Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill, because the new install symlinks into that path. Move the old directory aside, then reinstall:
+
+```bash
+mv ~/.claude/skills/security-audit ~/.claude/skills/security-audit.old
+bash ~/.TOOL/setup-external.sh   # or: apm install
+ls -l ~/.claude/skills/security-audit   # should now be a symlink to ~/.agents/skills/security-audit
+```
 
 ---
 
