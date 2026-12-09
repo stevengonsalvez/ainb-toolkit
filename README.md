@@ -232,7 +232,7 @@ the shared `general-rules/` also live at the repo root.
 <details>
 <summary><b>Security & Observability</b> (6)</summary>
 
-`security-audit` · `security-scan` · `sentry-cli` · `posthog-replay-analysis` · `claude-langfuse` · `langfuse-setup`
+`security-audit` (external, Cloudflare) · `security-scan` · `sentry-cli` · `posthog-replay-analysis` · `claude-langfuse` · `langfuse-setup`
 </details>
 
 <details>
@@ -288,6 +288,67 @@ tool's home dir. Sections in the manifest:
 1. `node bootstrap.js --tool=X`: writes tool-specific files to `~/.TOOL/` and generates `~/.TOOL/setup-external.sh`
 2. `bash ~/.TOOL/setup-external.sh`: executes the external-install commands (git clones, npx installs, plugin marketplace adds)
 3. `--verify`: checks every applicable manifest entry has its `SKILL.md` at the expected path, reports per-tool parity and orphans
+
+### Migrating `security-audit` (bundled to external)
+
+`security-audit` is no longer bundled in `skills/`. It is Cloudflare's [security-audit-skill](https://github.com/cloudflare/security-audit-skill), pinned to one commit and installed through `external-dependencies.yaml` and `apm/apm.yml`. The `/security-audit` trigger is unchanged; the old single-file red/blue/auditor behaviour is not.
+
+| Removed | Now |
+|---|---|
+| `--quick` (secrets + OWASP top 10) | Ask for the `quick` profile in the request (`standard` unless you ask otherwise; `deep` is available) |
+| `--scope auth\|api\|data\|infra` | Name the paths or area in the request (recorded as `scope_paths`) |
+| `--report` (report from last audit) | Every full run writes `REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md` and `findings.json`; read those |
+| `fix`, `fix critical` (apply verified patches) | No equivalent: source inspection is read-only. Apply fixes yourself from the report |
+
+Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill until it is replaced, and the install replaces it with no backup of its own. Do not rerun the full `node bootstrap.js` for this: on a home install it rewrites `~/.claude/CLAUDE.md` and can overwrite custom instructions. The blocks below need bash or zsh (process substitution) and GNU `find` (`-printf`) and `diff` (`--no-dereference`).
+
+**1. Back up once, outside `skills/`** (a copy inside `skills/` would load as a second `security-audit`):
+
+```bash
+SK=~/.claude/skills/security-audit
+BK=~/security-audit.old-$(date +%Y%m%d-%H%M%S)
+meta() { find "$1" -printf '%m %u %g %y %l %P\n' | sort; }
+if [ -d "$SK" ] && [ ! -L "$SK" ]; then
+  cp -a "$SK" "$BK" \
+    && diff -r --no-dereference "$SK" "$BK" \
+    && diff <(meta "$SK") <(meta "$BK") \
+    && touch "$BK.verified" && echo "backup OK: $BK" || echo "backup FAILED: stop here"
+else
+  echo "no real old directory at $SK (absent, or already a symlink): skip the backup"
+fi
+```
+
+Continue only after `backup OK` or the skip message. `diff -r` proves file contents match; `meta` proves relative paths, modes, owners, types and link targets match (no sizes, totals or times). It does not prove ACLs or extended attributes.
+
+**2. Install the pinned skill** (the `security-audit` `install:` line in `external-dependencies.yaml`, commit `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8`):
+
+```bash
+npx skills add 'https://github.com/cloudflare/security-audit-skill#c1c8a8c1471069fb0e188eeaff69b8e8db6564a8' --skill security-audit -g -y -a claude-code codex github-copilot antigravity gemini-cli
+```
+
+**apm instead of npx:** plain `apm install` is project scope and does not restore a global skill. After step 1, move the old directory aside with `mv "$SK" ~/security-audit.moved-$(date +%Y%m%d-%H%M%S)`, then run `scripts/fleet-install.sh --plugins none` from the root of this checkout (it needs `apm`, `yq` and `jq`, copies `apm/apm.yml` to `~/.apm/apm.yml` and runs `apm install -g`). If it fails, fix the cause and rerun only `scripts/fleet-install.sh --plugins none`, never the step 1 block. That script can exit 0 even when `apm install -g` failed, so the next check is required.
+
+**3. Check the new skill before calling the migration done.** It needs `SKILL.md` and the shipped `validate-findings.cjs` to be regular files (symlinks to regular files pass; a FIFO or other special file fails before `grep` can block on it), then looks for two markers from the pinned upstream `SKILL.md` that the old bundled skill lacks. A missing file or any `grep` error counts as failure:
+
+```bash
+if [ -f "${SK:?set SK as in step 1}/SKILL.md" ] && [ -f "$SK/validate-findings.cjs" ] && grep -qF 'validate-findings.cjs' "$SK/SKILL.md" && grep -qF 'validate-coverage-ledger.cjs' "$SK/SKILL.md"; then
+  echo "new skill in place"
+else
+  echo "new skill NOT in place (missing, unreadable or still the old skill)"
+fi
+```
+
+**Recovery:** if step 3 does not print `new skill in place`, restore the backup. Set `SK` and `BK` as in step 1 (the backup path from then). Nothing is moved unless a non-empty backup with its `$BK.verified` stamp (written by step 1, next to the backup) exists. The `mv` moves any existing path aside, including a dangling symlink; `cp -a` runs only once the path is absent, so a failed `mv` never nests the backup inside a leftover directory, and a failed copy is reported separately:
+
+```bash
+SK=${SK:?set SK as in step 1}; BK=${BK:?set BK to the step 1 backup path}
+if [ -d "$BK" ] && [ -n "$(ls -A "$BK")" ] && [ -f "$BK.verified" ]; then
+  { [ ! -e "$SK" ] && [ ! -L "$SK" ]; } || mv "$SK" ~/security-audit.failed-$(date +%Y%m%d-%H%M%S)
+  { [ ! -e "$SK" ] && [ ! -L "$SK" ]; } && { cp -a "$BK" "$SK" || echo "restore copy FAILED"; } || echo "path still present: not restoring"
+else
+  echo "no verified backup at $BK (needs a non-empty directory and $BK.verified): nothing moved"
+fi
+```
 
 ---
 
