@@ -300,24 +300,25 @@ tool's home dir. Sections in the manifest:
 | `--report` (report from last audit) | Every full run writes `REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md` and `findings.json`; read those |
 | `fix`, `fix critical` (apply verified patches) | No equivalent: source inspection is read-only. Apply fixes yourself from the report |
 
-Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill until it is replaced, and the install replaces it with no backup of its own. Do not rerun the full `node bootstrap.js` for this: on a home install it rewrites `~/.claude/CLAUDE.md` and can overwrite custom instructions. The blocks below need bash or zsh (process substitution) and a `diff` that supports `--no-dereference` (GNU diffutils).
+Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill until it is replaced, and the install replaces it with no backup of its own. Do not rerun the full `node bootstrap.js` for this: on a home install it rewrites `~/.claude/CLAUDE.md` and can overwrite custom instructions. The blocks below need bash or zsh (process substitution) and GNU `find` (`-printf`) and `diff` (`--no-dereference`).
 
 **1. Back up once, outside `skills/`** (a copy inside `skills/` would load as a second `security-audit`):
 
 ```bash
 SK=~/.claude/skills/security-audit
 BK=~/security-audit.old-$(date +%Y%m%d-%H%M%S)
+meta() { find "$1" -printf '%m %u %g %y %l %P\n' | sort; }
 if [ -d "$SK" ] && [ ! -L "$SK" ]; then
   cp -a "$SK" "$BK" \
     && diff -r --no-dereference "$SK" "$BK" \
-    && diff <(cd "$SK" && ls -lRAn) <(cd "$BK" && ls -lRAn) \
+    && diff <(meta "$SK") <(meta "$BK") \
     && echo "backup OK: $BK" || echo "backup FAILED: stop here"
 else
   echo "no real old directory at $SK (absent, or already a symlink): skip the backup"
 fi
 ```
 
-Continue only after `backup OK` or the skip message. `cp -a` keeps modes, times and inner links; `diff` proves file contents match and `ls -lRAn` proves names, modes, owners, sizes, link targets and times (to the minute) match. It does not prove ACLs or extended attributes.
+Continue only after `backup OK` or the skip message. `diff -r` proves file contents match; `meta` proves relative paths, modes, owners, types and link targets match (no sizes, totals or times). It does not prove ACLs or extended attributes.
 
 **2. Install the pinned skill** (the `security-audit` `install:` line in `external-dependencies.yaml`, commit `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8`):
 
@@ -327,17 +328,26 @@ npx skills add 'https://github.com/cloudflare/security-audit-skill#c1c8a8c147106
 
 **apm instead of npx:** plain `apm install` is project scope and does not restore a global skill. After step 1, move the old directory aside with `mv "$SK" ~/security-audit.moved-$(date +%Y%m%d-%H%M%S)`, then run `scripts/fleet-install.sh --plugins none` from the root of this checkout (it needs `apm`, `yq` and `jq`, copies `apm/apm.yml` to `~/.apm/apm.yml` and runs `apm install -g`). If it fails, fix the cause and rerun only `scripts/fleet-install.sh --plugins none`, never the step 1 block. That script can exit 0 even when `apm install -g` failed, so the next check is required.
 
-**3. Check the new skill before calling the migration done** (works for both installers; with no backup, `$BK/SKILL.md` is absent and the second test still passes):
+**3. Check the new skill before calling the migration done.** It looks for two markers from the pinned upstream `SKILL.md` that the old bundled skill lacks; a missing file or any `grep` error counts as failure:
 
 ```bash
-test -f "$SK/SKILL.md" && ! cmp -s "$SK/SKILL.md" "$BK/SKILL.md" && echo "new skill in place"
+if grep -qF 'validate-findings.cjs' "${SK:?set SK as in step 1}/SKILL.md" && grep -qF 'validate-coverage-ledger.cjs' "$SK/SKILL.md"; then
+  echo "new skill in place"
+else
+  echo "new skill NOT in place (missing, unreadable or still the old skill)"
+fi
 ```
 
-**Recovery:** if step 3 does not print `new skill in place`, or the skill is broken, restore the verified backup (set `SK` and `BK` as in step 1, using the backup path from then). The first line moves any existing path aside, including a dangling symlink; the second copies only if the path is now absent, so a failed `mv` never makes `cp -a` copy the backup inside a leftover directory:
+**Recovery:** if step 3 does not print `new skill in place`, restore the backup. Set `SK` and `BK` as in step 1 (the backup path from then). Nothing is moved unless a non-empty backup exists. The `mv` moves any existing path aside, including a dangling symlink; `cp -a` runs only once the path is absent, so a failed `mv` never nests the backup inside a leftover directory, and a failed copy is reported separately:
 
 ```bash
-{ [ ! -e "$SK" ] && [ ! -L "$SK" ]; } || mv "$SK" ~/security-audit.failed-$(date +%Y%m%d-%H%M%S)
-{ [ ! -e "$SK" ] && [ ! -L "$SK" ]; } && cp -a "$BK" "$SK" || echo "path still present: not restoring"
+SK=${SK:?set SK as in step 1}; BK=${BK:?set BK to the step 1 backup path}
+if [ -d "$BK" ] && [ -n "$(ls -A "$BK")" ]; then
+  { [ ! -e "$SK" ] && [ ! -L "$SK" ]; } || mv "$SK" ~/security-audit.failed-$(date +%Y%m%d-%H%M%S)
+  { [ ! -e "$SK" ] && [ ! -L "$SK" ]; } && { cp -a "$BK" "$SK" || echo "restore copy FAILED"; } || echo "path still present: not restoring"
+else
+  echo "no backup at $BK: nothing moved"
+fi
 ```
 
 ---
