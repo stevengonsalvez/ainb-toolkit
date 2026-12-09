@@ -295,17 +295,32 @@ tool's home dir. Sections in the manifest:
 
 | Removed | Now |
 |---|---|
-| `--quick` (secrets + OWASP top 10) | Ask for the `quick` profile in the request (`standard` is the default, `deep` is available) |
+| `--quick` (secrets + OWASP top 10) | Ask for the `quick` profile in the request (`standard` unless you ask otherwise; `deep` is available) |
 | `--scope auth\|api\|data\|infra` | Name the paths or area in the request (recorded as `scope_paths`) |
 | `--report` (report from last audit) | Every full run writes `REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md` and `findings.json`; read those |
 | `fix`, `fix critical` (apply verified patches) | No equivalent: source inspection is read-only. Apply fixes yourself from the report |
 
-Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill, because the new install symlinks into that path. Move the old directory aside, then reinstall:
+Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill, because the new install symlinks into that path. Move the old directory aside, then reinstall by one of two routes.
+
+Route 1, npx channel. An old generated `~/.claude/setup-external.sh` does not contain the replacement, so regenerate it first. Run bootstrap from the updated checkout, select the external dependencies when prompted, then run the new script:
 
 ```bash
 mv ~/.claude/skills/security-audit ~/.claude/skills/security-audit.old
-bash ~/.TOOL/setup-external.sh   # or: apm install
-ls -l ~/.claude/skills/security-audit   # should now be a symlink to ~/.agents/skills/security-audit
+node bootstrap.js --tool=claude-code-4.5   # select the external dependencies when prompted
+bash ~/.claude/setup-external.sh
+```
+
+Route 2, apm channel. Plain `apm install` is project scope and does not restore a global skill. Use the global path: `scripts/fleet-install.sh` copies `apm/apm.yml` to `~/.apm/apm.yml` (backing up a different existing one) and runs `apm install -g`. It needs `apm`, `yq` and `jq`; `--plugins none` skips the plugin step:
+
+```bash
+mv ~/.claude/skills/security-audit ~/.claude/skills/security-audit.old
+scripts/fleet-install.sh --plugins none
+```
+
+Either way, check the result:
+
+```bash
+ls -l ~/.claude/skills/security-audit   # route 1: a symlink to ~/.agents/skills/security-audit; route 2: apm's deployed copy
 ```
 
 ---
