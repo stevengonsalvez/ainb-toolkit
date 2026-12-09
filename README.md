@@ -300,32 +300,37 @@ tool's home dir. Sections in the manifest:
 | `--report` (report from last audit) | Every full run writes `REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md` and `findings.json`; read those |
 | `fix`, `fix critical` (apply verified patches) | No equivalent: source inspection is read-only. Apply fixes yourself from the report |
 
-Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill until it is replaced. Take a verified, time-stamped backup outside `skills/` first (a copy inside `skills/` would load as a second `security-audit`); the install replaces the old directory with no backup of its own. If the new install is unusable, restore the backup (below). Do not rerun the full `node bootstrap.js` for this: on a home install it rewrites `~/.claude/CLAUDE.md` and can overwrite custom instructions.
+Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill until it is replaced, and the install replaces it with no backup of its own. Do not rerun the full `node bootstrap.js` for this: on a home install it rewrites `~/.claude/CLAUDE.md` and can overwrite custom instructions.
 
-Route 1, pinned npx install. The install line is the `security-audit` `install:` entry in `external-dependencies.yaml`, pinned to commit `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8`. It only runs if the backup copied and matches:
+**1. Back up once, outside `skills/`** (a copy inside `skills/` would load as a second `security-audit`):
 
 ```bash
 BK=~/security-audit.old-$(date +%Y%m%d-%H%M%S)
-cp -aL ~/.claude/skills/security-audit "$BK" && diff -r ~/.claude/skills/security-audit "$BK" && \
+cp -aL ~/.claude/skills/security-audit "$BK"
+diff -r ~/.claude/skills/security-audit "$BK"
+```
+
+`diff` exits 0 when the copy is identical, 1 when it differs and 2 or more on an error. Continue only on 0; on anything else, stop and fix the backup first. If `cp` reports that the path does not exist, there is no old skill to migrate: skip this step.
+
+**2. Install the pinned skill** (the `security-audit` `install:` line in `external-dependencies.yaml`, commit `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8`):
+
+```bash
 npx skills add 'https://github.com/cloudflare/security-audit-skill#c1c8a8c1471069fb0e188eeaff69b8e8db6564a8' --skill security-audit -g -y -a claude-code codex github-copilot antigravity gemini-cli
 ls -l ~/.claude/skills/security-audit   # a symlink to ~/.agents/skills/security-audit
 ```
 
-Route 2, apm channel. Plain `apm install` is project scope and does not restore a global skill. Run `scripts/fleet-install.sh` from the root of this checkout: it copies `apm/apm.yml` to `~/.apm/apm.yml` (backing up a different existing one) and runs `apm install -g`. It needs `apm`, `yq` and `jq`; `--plugins none` skips the plugin step. Same backup gate, then check that apm replaced the old copy:
+**apm instead of npx:** plain `apm install` is project scope and does not restore a global skill. After step 1, move the old directory aside with `mv ~/.claude/skills/security-audit ~/security-audit.moved-$(date +%Y%m%d-%H%M%S)`, then run `scripts/fleet-install.sh --plugins none` from the root of this checkout (it needs `apm`, `yq` and `jq`, copies `apm/apm.yml` to `~/.apm/apm.yml` and runs `apm install -g`). If it fails, fix the cause and rerun only `scripts/fleet-install.sh`, never the step 1 block.
+
+**Recovery:** if the skill is missing or broken afterwards, restore the verified backup. First check whether the path exists, which also shows a dangling symlink:
 
 ```bash
-BK=~/security-audit.old-$(date +%Y%m%d-%H%M%S)
-cp -aL ~/.claude/skills/security-audit "$BK" && diff -r ~/.claude/skills/security-audit "$BK" && \
-scripts/fleet-install.sh --plugins none
-diff -rq "$BK" ~/.claude/skills/security-audit   # differences listed = replaced; no output = apm left the old copy
+ls -ld ~/.claude/skills/security-audit
 ```
 
-No output from that last `diff` means apm left the old copy: move it aside (`mv ~/.claude/skills/security-audit ~/security-audit.stale`) and rerun.
-
-To restore the backup if the new install is unusable (set `BK` to the backup path you made):
+If it prints anything, move that aside with a timestamped name (`mv ~/.claude/skills/security-audit ~/security-audit.failed-$(date +%Y%m%d-%H%M%S)`). Then copy the backup back, setting `BK` to the backup path from step 1 if this is a new shell:
 
 ```bash
-mv ~/.claude/skills/security-audit ~/security-audit.failed && cp -a "$BK" ~/.claude/skills/security-audit
+cp -a "$BK" ~/.claude/skills/security-audit
 ```
 
 ---
