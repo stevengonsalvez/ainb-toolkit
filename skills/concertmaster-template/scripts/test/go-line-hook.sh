@@ -54,6 +54,16 @@ want allow "$ROOT/badre.yaml" 'gh issue comment 99 --body "go"'
 out="$(CM_GO_LINE_THREAD=7 CM_GO_LINE_PATTERN='^go$' run "$ROOT/nothread.yaml" Bash 'gh pr comment 7 --body "go"')"
 [ -n "$out" ] && echo "ok   deny: env thread and pattern win over the config" || { echo "FAIL env override"; fail=1; }
 [ -z "$(printf 'not json' | CM_CONFIG="$ON" "$HOOK" 2>/dev/null)" ] && echo "ok   garbage input allowed" || { echo "FAIL garbage"; fail=1; }
+# fail closed (round 3 lesson): no jq, and no cwd, for a command that posts a comment
+mkdir -p "$ROOT/nojq"; for t in bash env cat grep sed tr dirname basename printf git head awk sort wc date id mktemp rm mkdir yq; do p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$ROOT/nojq/$t"; done
+nojq() { jq -n --arg c "$1" --arg w "$CWD" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$w,tool_input:{command:$c}}' | CM_CONFIG="$ON" env PATH="$ROOT/nojq" bash "$HOOK" 2>"$ROOT/err.txt"; echo "rc=$?"; }
+[ "$(nojq 'gh issue comment 5 --body "hello"')" = "rc=2" ] && grep -q "jq is not installed" "$ROOT/err.txt" && echo "ok   deny: no jq, a comment command (cannot read the config)" || { echo "FAIL no jq comment command"; fail=1; }
+[ "$(nojq 'scripts/cm-post.sh comment acme-app 5 "x"')" = "rc=2" ] && echo "ok   deny: no jq, a cm-post.sh comment" || { echo "FAIL no jq cm-post"; fail=1; }
+[ "$(nojq 'ls -la')" = "rc=0" ] && echo "ok   allow: no jq, a command that posts nothing" || { echo "FAIL no jq unrelated"; fail=1; }
+nocwd="$(jq -n '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"gh issue comment 99 --body \"go\""}}' | CM_CONFIG="$ON" "$HOOK" 2>"$ROOT/err2.txt"; echo "rc=$?")"
+[ "$nocwd" = "rc=2" ] && grep -q "no cwd" "$ROOT/err2.txt" && echo "ok   deny: a go line on the approval thread with no cwd (cannot be placed)" || { echo "FAIL no cwd: $nocwd"; fail=1; }
+nocwd2="$(jq -n '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"gh issue comment 5 --body \"hello\""}}' | CM_CONFIG="$ON" "$HOOK" 2>/dev/null; echo "rc=$?")"
+[ "$nocwd2" = "rc=0" ] && echo "ok   allow: no cwd but not a go line" || { echo "FAIL no cwd other: $nocwd2"; fail=1; }
 out="$(run "$ON" Bash 'gh issue comment 99 --body "go"')"
 printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'acme-app#99' && echo "ok   the refusal names the thread" || { echo "FAIL refusal text"; fail=1; }
 exit $fail

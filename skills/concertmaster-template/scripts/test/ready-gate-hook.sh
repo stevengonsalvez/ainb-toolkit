@@ -60,6 +60,15 @@ want allow "$P" 'gh pr ready 12'
 want deny  "$S" 'gh pr ready 12'
 out="$(CM_READY_HOOK_STEP=other run "$S" Bash 'gh pr ready 12')"
 [ -z "$out" ] && echo "ok   allow: env CM_READY_HOOK_STEP=other beats the config" || { echo "FAIL env step"; fail=1; }
+echo "--- fails closed: no jq, no cwd"
+mkdir -p "$ROOT/nojq"; for t in bash env cat grep sed tr dirname basename printf git head awk sort wc date id mktemp rm mkdir yq; do p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$ROOT/nojq/$t"; done
+nojq() { jq -n --arg c "$1" --arg w "$CWD" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$w,tool_input:{command:$c}}' | CM_CONFIG="$P" env PATH="$ROOT/nojq" bash "$HOOK" 2>"$ROOT/err.txt"; echo "rc=$?"; }
+receipt cutover true 10
+[ "$(nojq 'gh pr ready 12')" = "rc=2" ] && grep -q "jq is not installed" "$ROOT/err.txt" && echo "ok   deny: no jq, gh pr ready (even with a fresh receipt: it cannot be checked)" || { echo "FAIL no jq ready"; fail=1; }
+[ "$(nojq 'gh api graphql -f query=mutation{markPullRequestReadyForReview}')" = "rc=2" ] && echo "ok   deny: no jq, the ready mutation" || { echo "FAIL no jq mutation"; fail=1; }
+[ "$(nojq 'gh pr ready 12 --undo')" = "rc=0" ] && [ "$(nojq 'gh pr view 12')" = "rc=0" ] && echo "ok   allow: no jq, --undo and an unrelated command" || { echo "FAIL no jq allow"; fail=1; }
+nocwd="$(jq -n '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"gh pr ready 12"}}' | CM_CONFIG="$P" "$HOOK" 2>"$ROOT/err2.txt"; echo "rc=$?")"
+[ "$nocwd" = "rc=2" ] && grep -q "no cwd" "$ROOT/err2.txt" && echo "ok   deny: gh pr ready with no cwd (cannot be placed), even with a fresh receipt" || { echo "FAIL no cwd: $nocwd"; fail=1; }
 echo "--- fails closed, garbage"
 mkdir -p "$ROOT/bare/scripts/hooks"; cp "$SCRIPTS/lib.sh" "$ROOT/bare/scripts/"; cp "$SCRIPTS/hooks/ready-gate-hook.sh" "$ROOT/bare/scripts/hooks/"
 want deny  "$P" 'gh pr ready 12' Bash "" "$ROOT/bare/scripts/hooks/ready-gate-hook.sh"
