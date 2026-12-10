@@ -32,6 +32,8 @@ ci_gate, review_verdict) `{repo}` and `{head}` are never filled at spawn time, a
 | `{{org}}` | `github.org` |
 | `{{repo}}` | `github.main_repo` (or the repo the owner handed) |
 | `{{owner}}` | `project.owner.name` |
+| `{{time_box_min}}`, `{{wait_cap_min}}` | `brief_limits.time_box_min`, `brief_limits.wait_cap_min` (defaults 90 and 20) |
+| `{{lane_leave}}` | `lane_leave`: the leave classes, joined as `a, b, c` |
 | `{{owner_id}}` | `project.owner.id` |
 | `{{project}}` | `project.name` |
 | `{{terminology_lines}}` | `terminology.rules`, one line each: `User-facing copy says "<use>", never "<never>".` (empty list: drop the line) |
@@ -75,6 +77,36 @@ plugly worktree set --worktree active --comment "cm:<state> <detail>" --json
 
 Every `plugly` snippet in a brief runs on the worker's own host: resolve the CLI the same way
 (`$PLUGLY_CLI_COMMAND`, else `plugly`).
+
+## Lane leave
+
+A lane acts without asking the concertmaster in four classes and reports after, in its worktree comment (`cm:running`
+line with what it did). The list is `lane_leave` in the config; a class not listed is not granted.
+
+```text
+┌─────────────────────────────┐        ┌───────────────────────────────┐
+│ the four classes            │ act,   │ stays with the concertmaster  │
+│ local-read  fixture-read    │ report │ anything that writes to       │
+│ ci-read     draft-pr        │ after  │ production, spends, deletes,  │
+└─────────────────────────────┘        │ merges, deploys, or has no    │
+                                       │ rollback                      │
+                                       └───────────────────────────────┘
+```
+
+| class | what the lane may do without asking |
+|---|---|
+| `local-read` | reads in its own checkout, and runs that use stubs or fixtures only, never a live service |
+| `fixture-read` | reads of test fixtures and recorded data that stand in for production; never production data itself |
+| `ci-read` | read-only CI runs and log reads that run off production (no deploy step, no secret from production, no write to a shared system) |
+| `draft-pr` | opening a pull request as a DRAFT; never marking it ready, never merging it |
+
+Stays with the concertmaster, whatever the class: marking a pull request ready (it needs a clean pre-flight, see the
+ready gate), merging, any deploy, anything that touches production data or its credentials, spending money or quota
+beyond the lane's own budget, deleting anything, a store submission, and any action with no rollback. A lane that is
+unsure whether an action is inside a class treats it as outside and asks (`cm:ask`; the owner is paged only by the
+concertmaster, through `scripts/owner-ask.sh`).
+
+Every brief carries the leave as one line: `Leave without asking, report after: {{lane_leave}}. Everything else: ask.`
 
 ## Remote targets (a worktree on another host)
 

@@ -406,6 +406,20 @@ post:
   # A list; [] turns the check off. Default (this key unset): the em-dash. Env CM_POST_BANNED (one character per line) wins.
   banned_chars: ["\u2014"]
 
+# What a lane may do WITHOUT asking the concertmaster, reporting after in its worktree comment (references/lanes.md
+# § Lane leave). Four classes; delete a line to take that leave away. Everything else stays with the concertmaster.
+lane_leave:
+  - local-read          # local reads and stub runs
+  - fixture-read        # test-fixture reads off production
+  - ci-read             # read-only CI runs off production
+  - draft-pr            # opening draft pull requests
+
+# Limits every brief carries (references/lanes.md common footer): a time box for the whole task and a cap on any one wait.
+# They fill {{time_box_min}} and {{wait_cap_min}}.
+brief_limits:
+  time_box_min: 90
+  wait_cap_min: 20
+
 # What may leave the concertmaster without a human OK.
 outward_messages:
   owner_digest: autonomous
