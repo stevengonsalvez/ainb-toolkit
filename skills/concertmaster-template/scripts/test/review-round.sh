@@ -102,6 +102,56 @@ check "a lock held by a running pid is waited for, then refused (exit 1) with th
 rm -f "$F.lock/pid"; rmdir "$F.lock"
 check "a normal start writes its pid while it runs and leaves no lock behind" '"$R" acme-app 64 "$(h 1)" --round 1 >/dev/null && [ ! -e "$F.lock" ]'
 
+echo "--- round 3: the lock holds the pid while a start runs; two starts that both find a dead lock cannot both pass the cap"
+export CM_TEST=1
+# the script under test, or a mutant of it: its copy keeps the test hooks (CM_REVIEW_HOLD_S, CM_REVIEW_STALE_PAUSE_S)
+mutant() { # $1 = name, $2 = sed expression: a copy of review-round.sh with one fix reverted, next to lib.sh
+  mkdir -p "$ROOT/mut-$1/scripts"; cp "$SCRIPTS/lib.sh" "$ROOT/mut-$1/scripts/"
+  sed -e "$2" "$SCRIPTS/review-round.sh" > "$ROOT/mut-$1/scripts/review-round.sh"; chmod +x "$ROOT/mut-$1/scripts/review-round.sh"
+  cmp -s "$SCRIPTS/review-round.sh" "$ROOT/mut-$1/scripts/review-round.sh" && echo "mutant $1 changed nothing" >&2
+  printf '%s' "$ROOT/mut-$1/scripts/review-round.sh"
+}
+# pid_read <script> <pr>: start a round that HOLDS the lock for 3 s; read the pid out of the lock directory meanwhile.
+# Prints "<pid in the lock> <pid of the start>"
+pid_read() {
+  local bg seen="" i
+  rm -rf "${F:?}.lock"
+  CM_REVIEW_HOLD_S=3 "$1" acme-app "$2" "$(h 1)" --round 1 >/dev/null 2>&1 &
+  bg=$!
+  for i in $(seq 1 40); do seen="$(head -n 1 "$F.lock/pid" 2>/dev/null)"; [ -n "$seen" ] && break; sleep 0.1; done
+  wait "$bg" 2>/dev/null
+  printf '%s %s' "${seen:-none}" "$bg"
+}
+OUT="$(pid_read "$R" 80)"
+check "while a start runs, the lock's pid file holds that start's own pid" '[ "${OUT% *}" = "${OUT#* }" ] && [ "${OUT% *}" != none ]'
+check "...and the lock is gone once the start has finished" '[ ! -e "$F.lock" ]'
+MUT_NOPID="$(mutant nopid '/printf .%s\\n. "\$\$" > "\$prep\/pid"/d')"
+OUT="$(pid_read "$MUT_NOPID" 81)"
+check "that test FAILS on a copy where the pid is never written (so it guards the pid write)" '[ "${OUT% *}" != "${OUT#* }" ]'
+rm -rf "${F:?}.lock"
+
+# race <script> <pr>: two rounds already recorded, a lock left by a dead start; P1 sees it dead and pauses 2 s before breaking it,
+# P2 breaks it and takes the lock for 3 s. Prints how many rounds were recorded for the two new heads (the cap allows one).
+race() {
+  local dead before
+  rm -rf "${F:?}.lock"
+  "$1" acme-app "$2" "$(h 1)" --round 1 >/dev/null 2>&1; "$1" acme-app "$2" "$(h 2)" --round 2 >/dev/null 2>&1
+  dead="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$dead" > "$F.lock/pid"
+  before="$(lines)"
+  CM_REVIEW_STALE_PAUSE_S=2 CM_REVIEW_LOCK_TRIES=80 "$1" acme-app "$2" "$(h 3)" --round 3 >/dev/null 2>&1 &
+  local p1=$!
+  sleep 0.5
+  CM_REVIEW_HOLD_S=3 CM_REVIEW_LOCK_TRIES=80 "$1" acme-app "$2" "$(h 4)" --round 3 >/dev/null 2>&1 &
+  local p2=$!
+  wait "$p1" 2>/dev/null; wait "$p2" 2>/dev/null
+  echo $(( $(lines) - before ))
+}
+check "two starts that both find a dead lock, with ONE round left under the cap: exactly one round is recorded" '[ "$(race "$R" 82)" = 1 ]'
+check "...and no lock or renamed-aside lock is left behind" '[ ! -e "$F.lock" ] && [ -z "$(ls -d "$F".lock.* 2>/dev/null)" ]'
+MUT_STALE="$(mutant stale 's|^  mv -- "\$LOCKDIR" "\$aside" 2>/dev/null \|\| return 0$|  rm -f "$LOCKDIR/pid"; rmdir "$LOCKDIR" 2>/dev/null; return 0|')"
+check "that test FAILS on a copy that breaks a stale lock by deleting it (the old behaviour): both starts run and the cap is passed" '[ "$(race "$MUT_STALE" 83)" = 2 ]'
+rm -rf "${F:?}.lock"; unset CM_TEST
+
 echo "--- bad input"
 N3="$(lines)"
 "$R" "bad repo" 1 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
