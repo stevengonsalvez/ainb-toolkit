@@ -178,18 +178,34 @@ running fleet is each fleet's own step, after its own cutover.
 
 ## The go-line hook and the ready-gate hook
 
-Two more PreToolUse hooks with matcher `Bash`. Both read a command with `scripts/hooks/cmd-parse.py` (python3, standard library only)
-and both FAIL CLOSED: a command they cannot read, a payload that does not parse, no `jq`, no `python3`, or a missing piece of the
-install, denies a command that can post a comment or call a pull request ready (exit 2, the reason on stderr). Other commands pass.
+Two more PreToolUse hooks with matcher `Bash`. Both follow ONE rule: **readable or denied**. They de-quote the command text (quotes and
+backslashes removed) and, if it holds `gh` together with their trigger (a comment, a comments path, `graphql`, `addComment`, or `ready`
+and the ready mutation; `cm-post.sh` with `comment` for the go-line hook), the command is their business. It then passes only when
+`scripts/hooks/cmd-parse.py` (python3, standard library only, executes nothing) reads it as ONE simple command whose first word is exactly
+`gh` (or the path of `cm-post.sh`): no environment prefix, no wrapper (`env`, `command`, `timeout`...), no quoted command or subcommand
+word, no comment character, no glob character (`* ? [ ~`) in an unquoted word, no operator, pipe, redirection or here-document, and every
+flag in a form the reader knows (`--flag value`, `--flag=value`, attached short flags such as `-fbody=x`). Anything else is DENIED (exit 2,
+the reason on stderr) with a pointer to `scripts/cm-post.sh`. So is a payload that does not parse, no `jq`, no `python3`, or a missing
+`lib.sh`, `cmd-parse.py` or `ready-gate.sh`. A command that merely mentions the words in another program (`echo "gh pr ready"`) is denied
+too: that is the price of a rule that does not depend on spelling.
 
 - `scripts/hooks/go-line-hook.sh`: a comment on the approval thread (`go_line.thread`), or one that cannot be shown to be another thread,
   passes only with a body that is readable inline in the command and is not a go line (`go_line.pattern`). A body from a file, stdin, a
-  here-document, a variable or an editor, and a GraphQL comment, are denied with a pointer to `scripts/cm-post.sh comment`, which
-  reads and checks the body and refuses a go line on the thread. Another number or another repository passes. Off while either config
-  key is empty. Test: `scripts/test/go-line-hook.sh`.
+  here-document, a variable or an editor, and a GraphQL comment or a GraphQL call that reads its query from a file or stdin, are denied.
+  Another number (compared as an integer: `099` is `99`) or another repository (`-R [HOST/]OWNER/REPO` or a URL; another host is another
+  repository) passes. An empty `CM_GO_LINE_THREAD` or `CM_GO_LINE_PATTERN` falls back to the config. Off while either config key is empty.
+  Without `jq` only a command that can post is denied. Test: `scripts/test/go-line-hook.sh`.
 - `scripts/hooks/ready-gate-hook.sh`: refuses `gh pr ready` unless that pull request has a fresh clean receipt at its current head
-  (`scripts/ready-gate.sh --check`; the step in `ready_gate.hook_step`, else any step). It reads the head with `gh`, so the hook needs
-  `gh` on its PATH and a longer timeout. Test: `scripts/test/ready-gate-hook.sh`.
+  (`scripts/ready-gate.sh --check`; the step in `ready_gate.hook_step`, else any step). The last `--undo` wins. It reads the head from `gh`
+  ONCE (8 s) and hands it to each check, so its `gh` time stays under its limit; the install sets the limits to 10 s and 20 s, and a hook
+  that times out is not a denial. Test: `scripts/test/ready-gate-hook.sh`.
+
+### The accepted limit
+
+A hook reads the command line it is given. A script file, an alias, a different HTTP client, a ready call built inside another program,
+or a repository resolved from another remote is outside what it can see. The hooks stop drift and mistakes; they are not a wall. The
+guards that do not depend on spelling are inside the helper: the receipt check in `scripts/cm-post.sh ready` and the go-line check in
+`scripts/cm-post.sh comment`. Do not chase another spelling in the hooks; fix the rule or use the helper.
 
 Install per host; idempotent, keeps every other hook. The ready-gate hook needs `ready-gate.sh`, `parity.sh` and `cmd-parse.py` beside it:
 ```bash
