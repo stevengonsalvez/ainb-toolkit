@@ -18,9 +18,10 @@ command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm"
 mkdir -p "$HOME" "$CM_HOME" "$ROOT/bin"
-GHLOG="$ROOT/gh.log"; CLILOG="$ROOT/cli.log"; BODYLOG="$ROOT/body.log"
+GHLOG="$ROOT/gh.log"; CLILOG="$ROOT/cli.log"; BODYLOG="$ROOT/body.log"; HEAD1="$(printf '1%.0s' $(seq 1 40))"; HEAD2="$(printf '2%.0s' $(seq 1 40))"
 cat > "$ROOT/bin/gh" <<STUB
 #!/usr/bin/env bash
+case "\$*" in "api repos/AcmeOrg/acme-app/pulls/"*" --jq .head.sha") echo "\${STUB_HEAD:-$HEAD1}"; exit 0 ;; esac
 printf '%s\n' "\$*" >> "$GHLOG"
 for a in "\$@"; do case "\$a" in body=@*) { cat "\${a#body=@}"; printf '\n--END--\n'; } >> "$BODYLOG" ;; esac; done
 [ -z "\${STUB_GH_FAIL:-}" ] || { echo "HTTP 500" >&2; exit 1; }
@@ -89,8 +90,10 @@ check "a body with ;, backticks, $( ), a pipe and a newline is posted whole but 
 printf '#!/usr/bin/env bash\necho "{\\"id\\": \\"not-a-number\\"}"\n' > "$ROOT/bin/gh2"; chmod +x "$ROOT/bin/gh2"
 : > "$CLILOG"
 OLDPATH="$PATH"; mkdir -p "$ROOT/bin2"; cp "$ROOT/bin/gh2" "$ROOT/bin2/gh"; ln -sf "$ROOT/bin/plugly-stub" "$ROOT/bin2/plugly-stub"
-PATH="$ROOT/bin2:$OLDPATH" "$P" comment acme-app 31 "x" --send lane-handle >/dev/null 2>&1
-check "a comment id that is not a number is replaced by the word unknown in the pointer" 'grep -q "post acme-app#31 comment unknown --enter" "$CLILOG"'
+PATH="$ROOT/bin2:$OLDPATH" "$P" comment acme-app 31 "x" --send lane-handle >/dev/null 2>&1; RC=$?
+check "a comment id that is not a number sends NOTHING to the terminal (exit 1), and the audit line says id=unknown sent=refused" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && tail -n 1 "$LOG" | grep -q "acme-app#31 id=unknown sent=refused$"'
+PATH="$ROOT/bin2:$OLDPATH" "$P" comment acme-app 32 "x" >/dev/null 2>&1; RC=$?
+check "without --send an unreadable id is ALSO a non-zero exit (the post stays, id=unknown in the audit line)" '[ "$RC" = 1 ] && tail -n 1 "$LOG" | grep -q "acme-app#32 id=unknown sent=none$"'
 
 echo "--- a malformed ban list refuses; the audit line; a symlinked audit file; the timeout"
 G1="$(calls "$GHLOG")"
@@ -155,6 +158,65 @@ TOK="ghp_$(printf 'a%.0s' $(seq 1 36))"   # built at run time: no token-shaped l
 "$P" post acme-app 17 "text" >/dev/null 2>&1; F=$?
 check "a credential-shaped text exits 3; an excluded repo, a bad repo, a bad number, an empty text and a wrong subcommand exit 2" '[ "$A" = 3 ] && [ "$B" = 2 ] && [ "$C" = 2 ] && [ "$D" = 2 ] && [ "$E" = 2 ] && [ "$F" = 2 ]'
 check "none of them reached gh" '[ "$(calls "$GHLOG")" = "$G0" ]'
+
+echo "--- ready: no ready call without a fresh clean receipt"
+RCP="$CM_HOME/receipts"; mkdir -p "$RCP"
+receipt() { # $1 = step, $2 = clean (true|false), $3 = age in seconds, $4 = pull request number (default 20), $5 = head (default HEAD1)
+  local n="${4:-20}" h="${5:-$HEAD1}"
+  jq -n --arg s "$1" --argjson c "$2" --argjson at "$(( $(date +%s) - $3 ))" --arg k "acmeorg/acme-app#$n" --arg h "$h" \
+    '{version: 1, step: $s, key: $k, head: $h, at: $at, clean: $c, checks: [{name: "c", ok: $c}], parity: {ok: $c, lines: []}}' > "$RCP/$1.acmeorg_acme-app_$n.json"
+}
+: > "$GHLOG"; : > "$CLILOG"; L0="$(calls "$LOG")"
+"$P" ready acme-app 20 --step cutover "ready for review" --send lane-handle >/dev/null 2>&1; A=$?
+check "no receipt: exit 2, nothing posted, nothing sent, no state line" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ] && [ "$(calls "$LOG")" = "$L0" ]'
+receipt cutover false 10
+OUT="$("$P" ready acme-app 20 --step cutover "ready for review" 2>&1)"; A=$?
+check "a red receipt: exit 2, nothing posted, the reason says red" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && printf "%s" "$OUT" | grep -q "is red"'
+receipt cutover true 7200
+"$P" ready acme-app 20 --step cutover "ready for review" >/dev/null 2>&1; A=$?
+check "a clean but stale receipt (2 hours): exit 2, nothing posted" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+receipt other true 10
+"$P" ready acme-app 20 --step cutover "ready for review" >/dev/null 2>&1; A=$?
+check "a clean receipt for another step does not count" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+receipt cutover true 10
+"$P" ready acme-app 20 --step cutover "ready for review, gates green" >/dev/null 2>&1; A=$?
+check "a fresh clean receipt: posted with the prefix, one state line of kind ready" '[ "$A" = 0 ] && [ "$(calls "$GHLOG")" = 1 ] && grep -qx "\[cm\] ready for review, gates green" "$BODYLOG" && tail -n 1 "$LOG" | grep -Eq " ready acme-app#20 id=4242 sent=none$"'
+"$P" ready acme-app 20 "no step given" >/dev/null 2>&1; A=$?
+"$P" comment acme-app 20 --step cutover "a comment with a step" >/dev/null 2>&1; B=$?
+check "ready without --step and comment with --step are both exit 2" '[ "$A" = 2 ] && [ "$B" = 2 ]'
+receipt cutover true 10
+"$P" ready acme-app 20 --step cutover "banned $EM text" >/dev/null 2>&1; A=$?
+check "a fresh receipt does not bypass the banned-character check" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 1 ]'
+
+echo "--- a receipt is bound to its pull request and head"
+rm -f "$RCP"/*.json; receipt cutover true 10 21; G6="$(calls "$GHLOG")"
+"$P" ready acme-app 20 --step cutover "ready" >/dev/null 2>&1; A=$?
+check "a clean fresh receipt for ANOTHER pull request (#21) does not let #20 through" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G6" ]'
+rm -f "$RCP"/*.json; receipt cutover true 10 20 "$HEAD2"
+"$P" ready acme-app 20 --step cutover "ready" >/dev/null 2>&1; A=$?
+check "a clean fresh receipt for an OLDER head does not let the current head through" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G6" ]'
+rm -f "$RCP"/*.json; receipt cutover true 10 20
+STUB_HEAD="$HEAD2" "$P" ready acme-app 20 --step cutover "ready" >/dev/null 2>&1; A=$?
+check "the head moved on after the receipt: refused" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G6" ]'
+rm -f "$RCP"/*.json; printf '{"step":"cutover","at":%s,"clean":true}' "$(date +%s)" > "$RCP/cutover.acmeorg_acme-app_20.json"
+"$P" ready acme-app 20 --step cutover "ready" >/dev/null 2>&1; A=$?
+check "a hand-written receipt {step, at, clean: true} does not let it through" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G6" ]'
+rm -f "$RCP"/*.json; receipt cutover true 10 20
+"$P" ready acme-app 20 --step cutover "ready, matching receipt" >/dev/null 2>&1; A=$?
+check "a receipt for this repo, number and head lets it through" '[ "$A" = 0 ] && [ "$(calls "$GHLOG")" = $((G6 + 1)) ]'
+
+echo "--- the go line is the owner's act"
+G0="$(calls "$GHLOG")"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\ngo_line:\n  thread: "acme-app#99"\n  pattern: "^(go|approved)([ .!]|$)"\n'; } > "$ROOT/go.yaml"
+CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "go" >/dev/null 2>&1; A=$?
+CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "  Approved. ship it" >/dev/null 2>&1; B=$?
+check "a go line on the approval thread is refused (any case, padded): exit 2, nothing posted" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$(calls "$GHLOG")" = "$G0" ]'
+CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "status: gates green, waiting for the owner's go" >/dev/null 2>&1; A=$?
+CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 98 "go" >/dev/null 2>&1; B=$?
+check "status text on the thread and a go on another thread are posted" '[ "$A" = 0 ] && [ "$B" = 0 ] && [ "$(calls "$GHLOG")" = $((G0 + 2)) ]'
+G7="$(calls "$GHLOG")"
+CM_GO_LINE_THREAD= CM_GO_LINE_PATTERN= CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "go" >/dev/null 2>&1; A=$?
+check "an EMPTY CM_GO_LINE_THREAD and CM_GO_LINE_PATTERN in the environment fall back to the config: a go line is still refused" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G7" ]'
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

@@ -1,0 +1,13 @@
+# preflight/<step>.yaml: the checks scripts/ready-gate.sh <step> runs before a ready call for that step.
+# Copy this file to preflight/<step>.yaml (for example preflight/cutover.yaml) and replace the checks.
+#
+# Each check is a READ-ONLY command and the output it must print. The check is clean when the command exits 0 and its
+# trimmed standard output equals `expect` exactly, or matches the extended regex `expect_re`. Nothing a check prints is
+# stored: the receipt keeps only the check name and whether it passed.
+checks:
+  - name: example-always-true
+    cmd: "echo ready"
+    expect: "ready"
+  # - name: staging-health
+  #   cmd: "curl -fsS https://staging.example.test/health"
+  #   expect_re: '^ok'
