@@ -14,7 +14,8 @@
 # still runs. The concertmaster never passes it, so its posts always carry the prefix the watcher looks for.
 #
 # Order, and what stops it:
-#   0. ready only: a fresh clean receipt for --step, else exit 2
+#   0. ready only: a fresh clean receipt for --step, for THIS repo, number and the pull request's current head (read from gh, not
+#      supplied), else exit 2
 #   1. the repo is one of this project's (github.only_repos, exclude globs): else exit 2
 #   2. banned characters (post.banned_chars; default: the em-dash): any one in the text: exit 2, nothing posted, nothing sent.
 #      A ban list that is not a list of text (a malformed value) refuses the post; it never switches the check off
@@ -28,7 +29,8 @@
 #   7. with --send, one FIXED-FORMAT pointer goes to the lane terminal through the fleet CLI:
 #      `post <repo>#<n> comment <id>`. It is built only from the validated repo name, the number and the numeric
 #      comment id: never the comment text, never any free text, and never the prefix (configurable text). If gh gave no numeric
-#      comment id nothing is sent at all (exit 1, `sent=refused` in the audit line): the post stays, the pointer would have nothing to point at A terminal that sits at a shell prompt therefore has
+#      comment id nothing is sent at all and the exit is 1 with or without --send (`id=unknown` in the audit line, `sent=refused` with --send):
+#      the post stays, the pointer would have nothing to point at A terminal that sits at a shell prompt therefore has
 #      nothing to execute. The lane reads the comment itself. A failed send keeps the post and exits 1
 #
 # Config: post.own_prefix (default "[cm] "), post.banned_chars (a list of text; [] turns the check off; env CM_POST_BANNED,
@@ -67,7 +69,7 @@ done
 TMO="${CM_GH_TIMEOUT:-60}"; [[ $TMO =~ ^[1-9][0-9]*$ ]] || die "CM_GH_TIMEOUT must be a positive whole number of seconds, got '$TMO'" 2
 if [ "$kind" = ready ]; then
   [ -n "$step" ] || die "usage: ready needs --step <step>" 2
-  verdict="$("$HERE/ready-gate.sh" --check "$step" 2>&1)" || die "refused: no ready call. $verdict" 2
+  verdict="$("$HERE/ready-gate.sh" --check "$step" --repo "$repo" --pr "$num" 2>&1)" || die "refused: no ready call. $verdict" 2
 else
   [ -z "$step" ] || die "usage: --step is only for ready" 2
 fi
@@ -123,10 +125,11 @@ cid="$(printf '%s' "$resp" | jq -r '.id // empty' 2>/dev/null)"
 
 # 7. send a fixed-format pointer, never the text (a failure here still leaves the audit line to be written)
 sent=none; rc=0
-if [ -n "$handle" ] && [ "$cid" = unknown ]; then
-  # the comment was posted but gh gave no usable id: there is nothing valid to point at, so nothing is typed into the terminal
-  sent=refused; rc=1
-  cm_warn "cm-post: posted, but the comment id could not be read, so no pointer was sent to $handle"
+if [ "$cid" = unknown ]; then
+  # the comment was posted but gh gave no usable id: the post stays, the exit is non-zero with or without --send (the caller cannot
+  # trust the record), and with --send there is nothing valid to point at, so nothing is typed into the terminal
+  rc=1; [ -z "$handle" ] || sent=refused
+  cm_warn "cm-post: posted, but the comment id could not be read${handle:+, so no pointer was sent to $handle}"
 elif [ -n "$handle" ]; then
   sent=failed; rc=1
   PLUGLY="$(cm_cli)" || PLUGLY=""

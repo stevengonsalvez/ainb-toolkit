@@ -18,9 +18,10 @@ command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm"
 mkdir -p "$HOME" "$CM_HOME" "$ROOT/bin"
-GHLOG="$ROOT/gh.log"; CLILOG="$ROOT/cli.log"; BODYLOG="$ROOT/body.log"
+GHLOG="$ROOT/gh.log"; CLILOG="$ROOT/cli.log"; BODYLOG="$ROOT/body.log"; HEAD1="$(printf '1%.0s' $(seq 1 40))"; HEAD2="$(printf '2%.0s' $(seq 1 40))"
 cat > "$ROOT/bin/gh" <<STUB
 #!/usr/bin/env bash
+case "\$*" in "api repos/AcmeOrg/acme-app/pulls/"*" --jq .head.sha") echo "\${STUB_HEAD:-$HEAD1}"; exit 0 ;; esac
 printf '%s\n' "\$*" >> "$GHLOG"
 for a in "\$@"; do case "\$a" in body=@*) { cat "\${a#body=@}"; printf '\n--END--\n'; } >> "$BODYLOG" ;; esac; done
 [ -z "\${STUB_GH_FAIL:-}" ] || { echo "HTTP 500" >&2; exit 1; }
@@ -92,7 +93,7 @@ OLDPATH="$PATH"; mkdir -p "$ROOT/bin2"; cp "$ROOT/bin/gh2" "$ROOT/bin2/gh"; ln -
 PATH="$ROOT/bin2:$OLDPATH" "$P" comment acme-app 31 "x" --send lane-handle >/dev/null 2>&1; RC=$?
 check "a comment id that is not a number sends NOTHING to the terminal (exit 1), and the audit line says id=unknown sent=refused" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && tail -n 1 "$LOG" | grep -q "acme-app#31 id=unknown sent=refused$"'
 PATH="$ROOT/bin2:$OLDPATH" "$P" comment acme-app 32 "x" >/dev/null 2>&1; RC=$?
-check "without --send an unreadable id is not an error: exit 0, id=unknown in the audit line" '[ "$RC" = 0 ] && tail -n 1 "$LOG" | grep -q "acme-app#32 id=unknown sent=none$"'
+check "without --send an unreadable id is ALSO a non-zero exit (the post stays, id=unknown in the audit line)" '[ "$RC" = 1 ] && tail -n 1 "$LOG" | grep -q "acme-app#32 id=unknown sent=none$"'
 
 echo "--- a malformed ban list refuses; the audit line; a symlinked audit file; the timeout"
 G1="$(calls "$GHLOG")"
@@ -160,8 +161,10 @@ check "none of them reached gh" '[ "$(calls "$GHLOG")" = "$G0" ]'
 
 echo "--- ready: no ready call without a fresh clean receipt"
 RCP="$CM_HOME/receipts"; mkdir -p "$RCP"
-receipt() { # $1 = step, $2 = clean (true|false), $3 = age in seconds
-  jq -n --arg s "$1" --argjson c "$2" --argjson at "$(( $(date +%s) - $3 ))" '{step: $s, at: $at, clean: $c, checks: [], parity: {ok: $c, lines: []}}' > "$RCP/$1.json"
+receipt() { # $1 = step, $2 = clean (true|false), $3 = age in seconds, $4 = pull request number (default 20), $5 = head (default HEAD1)
+  local n="${4:-20}" h="${5:-$HEAD1}"
+  jq -n --arg s "$1" --argjson c "$2" --argjson at "$(( $(date +%s) - $3 ))" --arg k "acmeorg/acme-app#$n" --arg h "$h" \
+    '{version: 1, step: $s, key: $k, head: $h, at: $at, clean: $c, checks: [{name: "c", ok: $c}], parity: {ok: $c, lines: []}}' > "$RCP/$1.acmeorg_acme-app_$n.json"
 }
 : > "$GHLOG"; : > "$CLILOG"; L0="$(calls "$LOG")"
 "$P" ready acme-app 20 --step cutover "ready for review" --send lane-handle >/dev/null 2>&1; A=$?
@@ -184,6 +187,23 @@ check "ready without --step and comment with --step are both exit 2" '[ "$A" = 2
 receipt cutover true 10
 "$P" ready acme-app 20 --step cutover "banned $EM text" >/dev/null 2>&1; A=$?
 check "a fresh receipt does not bypass the banned-character check" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 1 ]'
+
+echo "--- a receipt is bound to its pull request and head"
+rm -f "$RCP"/*.json; receipt cutover true 10 21; G6="$(calls "$GHLOG")"
+"$P" ready acme-app 20 --step cutover "ready" >/dev/null 2>&1; A=$?
+check "a clean fresh receipt for ANOTHER pull request (#21) does not let #20 through" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G6" ]'
+rm -f "$RCP"/*.json; receipt cutover true 10 20 "$HEAD2"
+"$P" ready acme-app 20 --step cutover "ready" >/dev/null 2>&1; A=$?
+check "a clean fresh receipt for an OLDER head does not let the current head through" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G6" ]'
+rm -f "$RCP"/*.json; receipt cutover true 10 20
+STUB_HEAD="$HEAD2" "$P" ready acme-app 20 --step cutover "ready" >/dev/null 2>&1; A=$?
+check "the head moved on after the receipt: refused" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G6" ]'
+rm -f "$RCP"/*.json; printf '{"step":"cutover","at":%s,"clean":true}' "$(date +%s)" > "$RCP/cutover.acmeorg_acme-app_20.json"
+"$P" ready acme-app 20 --step cutover "ready" >/dev/null 2>&1; A=$?
+check "a hand-written receipt {step, at, clean: true} does not let it through" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G6" ]'
+rm -f "$RCP"/*.json; receipt cutover true 10 20
+"$P" ready acme-app 20 --step cutover "ready, matching receipt" >/dev/null 2>&1; A=$?
+check "a receipt for this repo, number and head lets it through" '[ "$A" = 0 ] && [ "$(calls "$GHLOG")" = $((G6 + 1)) ]'
 
 echo "--- the go line is the owner's act"
 G0="$(calls "$GHLOG")"
