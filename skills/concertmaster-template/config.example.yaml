@@ -404,7 +404,8 @@ post:
   own_prefix: "[cm] "              # [script] put on every comment cm-post.sh posts; the watcher skips comments that start with it
   # Characters that must never reach a post: the check runs before any call, and a hit refuses with nothing posted.
   # A list; [] turns the check off. Default (this key unset): the em-dash. Env CM_POST_BANNED (one character per line) wins.
-  banned_chars: ["\u2014"]
+  # Left unset here because a round trip through yq turns the escape into the literal character, which config-check refuses.
+  # Example of a list that adds a character: banned_chars: ["\u2014", "\u2192"]
 
 # What a lane may do WITHOUT asking the concertmaster, reporting after in its worktree comment (references/lanes.md
 # § Lane leave). Four classes; delete a line to take that leave away. Everything else stays with the concertmaster.
