@@ -73,6 +73,22 @@ except ValueError:
 if not toks: done("empty")
 if any(re.fullmatch(r"[;&|<>()]", t) for t in toks) or unquoted_has(cmd.strip(), "\n"):
     done("an operator, pipe, redirection, here-document or more than one command")
+def quote_shape_ok(tok):
+    """A quote may open at the start of a word or right after an = (key="value", --flag="value") and must close at the END of the
+    word. A quote that opens or closes anywhere else makes the shell's word differ from the text, so it is not guessed at."""
+    q = ""; start = -1
+    for i, c in enumerate(tok):
+        if q:
+            if c == "\\" and q == '"': continue
+            if c == q:
+                if i != len(tok) - 1: return False
+                q = ""
+        elif c in "'\"":
+            if i != 0 and tok[i - 1] != "=": return False
+            q = c
+    return not q
+if not all(quote_shape_ok(t) for t in toks):
+    done("a quote that opens or closes in the middle of a word (the shell's word could differ from the text; quote the whole word)")
 if any(t.startswith("#") for t in toks):
     done("a comment character")
 if any(unquoted_has(t, "*?[~") for t in toks):
@@ -91,12 +107,13 @@ def unquote(t):
     return t, bool(re.fullmatch(r"[A-Za-z0-9._,:/@%+=#!^-]+", t))
 
 first = toks[0]
+NOTGH = "the first word is not exactly gh or the path of cm-post.sh (an environment prefix, a wrapper, another program or a quoted command word); a commit message that names the command goes in a file: git commit -F <file>"
 if first == "gh":
     out["prog"] = "gh"
 elif re.fullmatch(r"(\./|/)?([A-Za-z0-9._/-]*/)?cm-post\.sh", first):
     out["prog"] = "cm-post"
 else:
-    done("the first word is not exactly gh or the path of cm-post.sh (an environment prefix, a wrapper, another program or a quoted command word)")
+    done(NOTGH)
 
 if out["prog"] == "cm-post":
     args = toks[1:]
@@ -133,7 +150,8 @@ def parse_flags(args, spec):
                 if len(t) > 2: bad = bad or "combined short flags: " + t
                 flags.append((c, "true")); i += 1
             elif len(t) > 2:
-                flags.append((c, t[2:])); i += 1
+                v = t[2:]
+                flags.append((c, v[1:] if v.startswith("=") else v)); i += 1   # -b=go and -bgo both mean go
             elif i + 1 < len(args):
                 flags.append((c, args[i + 1])); i += 2
             else:
@@ -150,6 +168,11 @@ API_SPEC = {"long": {"method": "val", "field": "val", "raw-field": "val", "input
                      "silent": "bool", "include": "bool", "hostname": "val", "cache": "val", "slurp": "bool", "template": "val",
                      "verbose": "bool"}, "short": {"X": "val", "f": "val", "F": "val", "q": "val", "H": "val", "i": "bool", "t": "val"}}
 
+def norm_host(h):
+    """github.com and every *.github.com host (www.github.com, api.github.com) are the default host; any other host is another one."""
+    h = h.lower()
+    return "" if (h == "github.com" or h.endswith(".github.com")) else h
+
 def parse_repo(v):
     """(host, owner, repo) from [HOST/]OWNER/REPO or a URL; None when it is not readable."""
     lit, ok = unquote(v)
@@ -159,7 +182,7 @@ def parse_repo(v):
     parts = lit.split("/")
     if len(parts) == 2 and all(re.fullmatch(r"[A-Za-z0-9._-]+", p) for p in parts): return "", parts[0], parts[1]
     if len(parts) == 3 and re.fullmatch(r"[A-Za-z0-9.-]+", parts[0]) and all(re.fullmatch(r"[A-Za-z0-9._-]+", p) for p in parts[1:]):
-        return ("" if parts[0].lower() == "github.com" else parts[0]), parts[1], parts[2]
+        return norm_host(parts[0]), parts[1], parts[2]
     return None
 
 def set_repo(v):
@@ -178,7 +201,7 @@ def target(word):
         out["number"] = int_str(lit); return
     m = re.fullmatch(r"https://([A-Za-z0-9.-]+)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/(?:issues|pull)/([0-9]+)(?:#.*)?", lit) if ok else None
     if m:
-        out["host"] = "" if m.group(1).lower() == "github.com" else m.group(1)
+        out["host"] = norm_host(m.group(1))
         out["owner"], out["repo"], out["number"] = m.group(2), m.group(3), int_str(m.group(4)); return
     out["unknown"] = True
 
@@ -246,11 +269,12 @@ elif words and words[0] == "api":
     path_tok = words[1] if len(words) > 1 else (pos.pop(0) if pos else "")
     if pos: done("more than one path")
     path = unquote(path_tok)[0] if path_tok else ""
-    posts = False; body = {"kind": "none", "text": ""}; query = "none"
+    posts = False; body = {"kind": "none", "text": ""}; query = "none"; has_input = False; input_val = ""
     for n, v in flags:
         if n in ("X", "method"):
             if unquote(v)[0].upper() in ("POST", "PUT", "PATCH", "DELETE"): posts = True
         elif n == "input":
+            has_input = True; input_val = unquote(v)[0]
             posts = True; body = {"kind": "stdin" if unquote(v)[0] == "-" else "file", "text": ""}
             query = "stdin" if unquote(v)[0] == "-" else "file"
         elif n in ("f", "raw-field", "F", "field"):
@@ -272,6 +296,10 @@ elif words and words[0] == "api":
             if key == "query":
                 # a query that starts with @ is read from a file (@-: stdin) whichever flag carried it: refuse to guess
                 query = ("stdin" if lit == "@-" else "file") if lit.startswith("@") else kind_here
+    if has_input:
+        # --input carries the real body: fields beside it only become query parameters, so they must not decide what the body is
+        body = {"kind": "stdin" if input_val == "-" else "file", "text": ""}
+        if path == "graphql": query = body["kind"]
     out["posts"] = posts; out["body"] = body
     if path == "graphql":
         out["kind"] = "graphql"; out["query"] = query
