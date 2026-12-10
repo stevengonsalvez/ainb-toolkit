@@ -47,7 +47,10 @@ case "\$1 \$2" in
   "worktree list")
     if [ -z "\$env" ]; then
       for f in "\$FX"/own/*.comment; do n="\$(basename "\$f" .comment)"; jq -cn --arg n "\$n" --rawfile c "\$f" '{path:("/w/acme/"+\$n), displayName:\$n, comment:(\$c | sub("\\n\$";""))}'; done | jq -sc '{ok:true,result:{worktrees:.}}'
-    else f="\$FX/\$env.json"; [ -r "\$f" ] || { echo "host unreachable" >&2; exit 1; }; cat "\$f"; fi ;;
+    else f="\$FX/\$env.json"
+      # <host>.fail-once: that host's NEXT list fails once (a transient miss), then it answers again
+      if [ -e "\$FX/\$env.fail-once" ]; then mv -f "\$FX/\$env.fail-once" "\$FX/\$env.failed"; echo "host unreachable" >&2; exit 1; fi
+      [ -r "\$f" ] || { echo "host unreachable" >&2; exit 1; }; cat "\$f"; fi ;;
   "worktree show") f="\$FX/own/\$name.comment"; [ -r "\$f" ] || { echo "no such worktree" >&2; exit 1; }
      jq -cn --arg n "\$name" --rawfile c "\$f" '{ok:true,result:{worktree:{displayName:\$n, path:("/w/acme/"+\$n), comment:(\$c | sub("\\n\$";""))}}}' ;;
   "worktree set") [ ! -e "\$FX/set-fails" ] || { echo '{"ok":false}'; exit 0; }
@@ -63,7 +66,7 @@ github: { org: Acme, main_repo: app }
 worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
 CFG
 export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" PLUGLY_CLI_COMMAND="$BIN/plugly" PATH="$BIN:$PATH"
-export CM_NOW="2026-11-01T10:00:00Z"
+export CM_NOW="2026-11-01T10:00:00Z" CM_FLEET_RETRY_S=0  # no wait before the one retry of an unread pinned host
 unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO CM_NEVER_TOUCH CM_LEDGER CM_STATE_STALE_MIN CM_STATE_WORKTREE
 mkdir -p "$CM_HOME"
 F="$S/fleet-state.sh"
@@ -291,6 +294,14 @@ OUT="$(CM_SELF_HOST=local "$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'cm:state missing' <<<"$OUT" && pass "pinned self_host=local: the fake on host-a is ignored, the real comment has no line: BLOCK (missing)" || fail "m6 pinned local" "rc=$RC $OUT"
 OUT="$(CM_SELF_HOST=host-b "$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "pinned self_host=host-b (unreachable): BLOCK host-unread, the fresh line on host-a is not used" || fail "m6 unread" "rc=$RC $OUT"
+# m6b: the pinned host misses ONE read and answers the retry: its fresh freeze=off line is used (GO); two misses still block
+jq -cn --arg c "$(st off 2026-11-01T15:00Z v1.4.58 2026-11-01T09:58:00Z)" '{ok:true,result:{worktrees:[{path:"/w/acme/concertmaster",displayName:"concertmaster",comment:$c}]}}' > "$FX/host-b.json"
+touch "$FX/host-b.fail-once"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && [ -e "$FX/host-b.failed" ] && pass "pinned self_host=host-b misses one read: retried once, GO on its fresh line" || fail "m6b retry" "rc=$RC $OUT"
+mv -f "$FX/host-b.json" "$FX/host-b.json.off"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "pinned self_host=host-b unread on the retry too: BLOCK host-unread" || fail "m6b two misses" "rc=$RC $OUT"
 setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:58:00Z)"
 jq -cn --arg c "$(st on 2026-11-01T15:00Z v1.4.58 2026-11-01T09:59:00Z)" '{ok:true,result:{worktrees:[{path:"/w/acme/concertmaster",displayName:"concertmaster",comment:$c}]}}' > "$FX/host-a.json"
 OUT="$(CM_SELF_HOST=local "$F" check --worktree name:lane-a 2>&1)"; RC=$?

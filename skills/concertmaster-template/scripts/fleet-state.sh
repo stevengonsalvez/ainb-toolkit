@@ -28,7 +28,8 @@
 #         fresh|stale|missing|invalid|future|ambiguous|host-unread. An unreachable host is listed, never read as "no line".
 #         ambiguous = more than one worktree answers to self_name, or more than one cm:state segment (valid or damaged)
 #         is in the comment: the newest is never trusted, the gate blocks. With worktrees.self_host (and self_path) set
-#         only that host's worktree answers, and the gate blocks (host-unread) while that host cannot be read.
+#         only that host's worktree answers, and the gate blocks (host-unread) while that host cannot be read. A pinned
+#         host that misses one read is read once more after CM_FLEET_RETRY_S seconds (default 10) before host-unread.
 # check   what a lead or sweeper runs each tick before any merge ask or deploy. Exit 0: may go on. Exit 1: must not.
 #           fresh, freeze=on                  exit 1 (a fresh freeze is never overridden)
 #           fresh, freeze=off                 exit 0
@@ -258,6 +259,14 @@ resolve() {
   # a path without a host would pin nothing: refuse the half pin, the gate blocks (exit 1)
   if [ -n "$selfpath" ] && [ -z "$selfhost" ]; then die "worktrees.self_path needs worktrees.self_host (a path alone pins nothing)"; fi
   mkdir -p "$TMP/res"; cm_fleet_worktrees "$TMP/res"
+  # A pinned host that did not answer is read ONCE more after CM_FLEET_RETRY_S (default 10) seconds: one transient miss must not
+  # block every merge for a whole tick. A second miss stays host-unread (the gate blocks), and nothing from the first read is kept.
+  if [ -n "$selfhost" ] && ! jq -e --arg h "$selfhost" 'select(.host == $h)' "$TMP/res/hosts.ndjson" >/dev/null 2>&1 \
+     && [ -n "$(jq -c --arg h "$selfhost" 'select(.host == $h)' "$TMP/res/unreach.ndjson" 2>/dev/null)" ]; then
+    sleep "${CM_FLEET_RETRY_S:-10}"
+    mkdir -p "$TMP/res.retry"; cm_fleet_worktrees "$TMP/res.retry"
+    mv -f "$TMP/res.retry/hosts.ndjson" "$TMP/res/hosts.ndjson"; mv -f "$TMP/res.retry/unreach.ndjson" "$TMP/res/unreach.ndjson"
+  fi
   : > "$TMP/res/found.ndjson"
   while IFS= read -r row; do
     [ -n "$row" ] || continue
