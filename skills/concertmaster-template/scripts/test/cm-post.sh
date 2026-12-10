@@ -18,10 +18,11 @@ command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm"
 mkdir -p "$HOME" "$CM_HOME" "$ROOT/bin"
-GHLOG="$ROOT/gh.log"; CLILOG="$ROOT/cli.log"
+GHLOG="$ROOT/gh.log"; CLILOG="$ROOT/cli.log"; BODYLOG="$ROOT/body.log"
 cat > "$ROOT/bin/gh" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$GHLOG"
+for a in "\$@"; do case "\$a" in body=@*) { cat "\${a#body=@}"; printf '\n--END--\n'; } >> "$BODYLOG" ;; esac; done
 [ -z "\${STUB_GH_FAIL:-}" ] || { echo "HTTP 500" >&2; exit 1; }
 printf '{"id":4242,"html_url":"https://example.test/c/4242"}\n'
 STUB
@@ -62,12 +63,12 @@ check "an empty list turns the check off" 'CM_CONFIG="$ROOT/off.yaml" "$P" comme
 
 echo "--- a clean post"
 OUT="$("$P" comment acme-app 12 "gates green at the head, ready for review" 2>&1)"; RC=$?
-check "exit 0, one gh call to the issue comments endpoint with the prefix on the body" '[ "$RC" = 0 ] && [ "$(calls "$GHLOG")" = 1 ] && grep -q "api -X POST repos/AcmeOrg/acme-app/issues/12/comments -f body=\[cm\] gates green at the head, ready for review" "$GHLOG"'
+check "exit 0, one gh call to the issue comments endpoint, the prefixed body read from a file and NOT on the command line" '[ "$RC" = 0 ] && [ "$(calls "$GHLOG")" = 1 ] && grep -q "^api -X POST repos/AcmeOrg/acme-app/issues/12/comments -F body=@" "$GHLOG" && ! grep -q "gates green" "$GHLOG" && grep -qx "\[cm\] gates green at the head, ready for review" "$BODYLOG"'
 check "no CLI call without --send" '[ "$(calls "$CLILOG")" = 0 ]'
 check "one state line: time, repo#number, comment id, sent=none" '[ "$(calls "$LOG")" = 1 ] && grep -Eq "^[0-9T:Z-]+ comment acme-app#12 id=4242 sent=none$" "$LOG"'
 : > "$GHLOG"
 OUT="$(printf 'line one\nline two\n' | "$P" comment acme-app 13 - --send lane-handle 2>&1)"; RC=$?
-check "stdin text with --send: posted and one terminal send of the first line with the prefix" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && grep -q "^terminal send --terminal lane-handle --text \[cm\] acme-app#13 posted: line one --enter" "$CLILOG"'
+check "stdin text with --send: posted, and one terminal send of the fixed pointer (repo, number, comment id), not the text" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && grep -q "^terminal send --terminal lane-handle --text \[cm\] post acme-app#13 comment 4242 --enter" "$CLILOG" && ! grep -q "line one\|line two" "$CLILOG"'
 check "the state line says sent=lane-handle" 'tail -n 1 "$LOG" | grep -q "acme-app#13 id=4242 sent=lane-handle$"'
 : > "$CLILOG"
 "$P" comment acme-app 14 "remote note" --send lane-handle --host box2 >/dev/null 2>&1
@@ -79,6 +80,45 @@ STUB_GH_FAIL=1 "$P" comment acme-app 15 "will not post" --send lane-handle >/dev
 check "a failed gh post exits 1, sends nothing, logs nothing" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && [ "$(calls "$LOG")" = "$L0" ]'
 OUT="$(STUB_CLI_FAIL=1 "$P" comment acme-app 16 "posted but not sent" --send lane-handle 2>&1)"; RC=$?
 check "a failed send after a good post exits 1 and the state line says sent=failed" '[ "$RC" = 1 ] && tail -n 1 "$LOG" | grep -q "acme-app#16 id=4242 sent=failed$"'
+
+echo "--- the relay carries a fixed pointer, never text (a lane at a shell prompt would run it)"
+: > "$CLILOG"; : > "$BODYLOG"
+EVIL=$'run; `touch /tmp/pwned` $(id) | sh\nsecond line && rm -rf x'
+"$P" comment acme-app 30 "$EVIL" --send lane-handle >/dev/null 2>&1; RC=$?
+check "a body with ;, backticks, $( ), a pipe and a newline is posted whole but never reaches the relay command" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && [ "$(cat "$CLILOG")" = "terminal send --terminal lane-handle --text [cm] post acme-app#30 comment 4242 --enter --json" ] && grep -qF "touch /tmp/pwned" "$BODYLOG" && ! grep -q "pwned\|second line\|run;" "$CLILOG" "$GHLOG"'
+printf '#!/usr/bin/env bash\necho "{\\"id\\": \\"not-a-number\\"}"\n' > "$ROOT/bin/gh2"; chmod +x "$ROOT/bin/gh2"
+: > "$CLILOG"
+OLDPATH="$PATH"; mkdir -p "$ROOT/bin2"; cp "$ROOT/bin/gh2" "$ROOT/bin2/gh"; ln -sf "$ROOT/bin/plugly-stub" "$ROOT/bin2/plugly-stub"
+PATH="$ROOT/bin2:$OLDPATH" "$P" comment acme-app 31 "x" --send lane-handle >/dev/null 2>&1
+check "a comment id that is not a number is replaced by the word unknown in the pointer" 'grep -q "post acme-app#31 comment unknown --enter" "$CLILOG"'
+
+echo "--- a malformed ban list refuses; the audit line; a symlinked audit file; the timeout"
+G1="$(calls "$GHLOG")"
+printf 'post:\n  banned_chars: "x"\n' > "$ROOT/b1.tail"; printf 'post:\n  banned_chars: [1, 2]\n' > "$ROOT/b2.tail"; printf 'post:\n  banned_chars: {a: b}\n' > "$ROOT/b3.tail"
+for n in 1 2 3; do { cat "$HERE/fixtures/config.test.yaml"; cat "$ROOT/b$n.tail"; } > "$ROOT/b$n.yaml"; done
+CM_CONFIG="$ROOT/b1.yaml" "$P" comment acme-app 12 "plain" >/dev/null 2>&1; A=$?
+CM_CONFIG="$ROOT/b2.yaml" "$P" comment acme-app 12 "plain" >/dev/null 2>&1; B=$?
+CM_CONFIG="$ROOT/b3.yaml" "$P" comment acme-app 12 "plain" >/dev/null 2>&1; C=$?
+check "a scalar, a list of numbers and a map as post.banned_chars all refuse (exit 2), nothing posted" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$C" = 2 ] && [ "$(calls "$GHLOG")" = "$G1" ]'
+L1="$(calls "$LOG")"
+"$P" comment acme-app 32 "audited" >/dev/null 2>&1
+check "every successful post writes one audit line" '[ "$(calls "$LOG")" = $((L1 + 1)) ] && tail -n 1 "$LOG" | grep -q "acme-app#32 id=4242 sent=none$"'
+"$P" comment acme-app 33 "audited and relayed" --send lane-handle >/dev/null 2>&1
+STUB_CLI_FAIL=1 "$P" comment acme-app 34 "send fails" --send lane-handle >/dev/null 2>&1
+check "a failed send still leaves its audit line, with sent=failed" 'tail -n 1 "$LOG" | grep -q "acme-app#34 id=4242 sent=failed$" && [ "$(calls "$LOG")" = $((L1 + 3)) ]'
+G2="$(calls "$GHLOG")"; mv "$LOG" "$ROOT/posts.real"; ln -s "$ROOT/posts.real" "$LOG"
+"$P" comment acme-app 35 "through a symlink" >/dev/null 2>&1; RC=$?
+check "an audit file that is a symlink refuses before anything is posted" '[ "$RC" = 1 ] && [ "$(calls "$GHLOG")" = "$G2" ]'
+rm -f "$LOG"; mv "$ROOT/posts.real" "$LOG"
+G3="$(calls "$GHLOG")"
+CM_GH_TIMEOUT=0 "$P" comment acme-app 36 "x" >/dev/null 2>&1; A=$?
+CM_GH_TIMEOUT=abc "$P" comment acme-app 36 "x" >/dev/null 2>&1; B=$?
+CM_GH_TIMEOUT=-5 "$P" comment acme-app 36 "x" >/dev/null 2>&1; C=$?
+check "a zero, non-numeric or negative CM_GH_TIMEOUT exits 2 before any call" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$C" = 2 ] && [ "$(calls "$GHLOG")" = "$G3" ]'
+mv "$LOG" "$ROOT/posts.keep"; mkdir "$LOG"
+"$P" comment acme-app 37 "audit cannot be written" >/dev/null 2>&1; RC=$?
+check "an audit line that cannot be written exits 1 (the post is kept, the failure is not silent)" '[ "$RC" = 1 ]'
+rmdir "$LOG"; mv "$ROOT/posts.keep" "$LOG"
 
 echo "--- refusals"
 G0="$(calls "$GHLOG")"
