@@ -457,6 +457,10 @@ go_line:
   thread: ""                       # [script] the approval thread, `<repo>#<number>` (e.g. acme-app#123); empty: off
   pattern: ""                      # [script] ERE for a go line, matched case-insensitively, e.g. '^(go|approved|ship it)([ .!]|$)'; empty: off
 
+# Go identity (scripts/env-reviewer-check.sh, references/go-identity.md): the environment whose required reviewers are checked. [script]
+go_identity:
+  environment: production
+
 # What may leave the concertmaster without a human OK.
 outward_messages:
   owner_digest: autonomous
