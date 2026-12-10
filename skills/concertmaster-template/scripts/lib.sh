@@ -438,7 +438,8 @@ cm_repo_excluded() {
 # `{text}`, `{to}` or plain characters (letters, digits and . _ / : = @ + , % -), or a plain word with a placeholder inside
 # it (`--message={text}`). No operator can occur in such a word, so `a; b`, `a || true`, a pipe, a redirect, a quote, a
 # substitution and an environment prefix are all refused (a masked pager failure was the reason). The first word is the
-# executable, never a placeholder. With check-exec=1 it must also exist (an absolute path that is executable, or a name on PATH).
+# executable, never a placeholder and never a shell or a launcher (sh, bash, zsh, env, xargs, eval, exec, sudo, nohup,
+# timeout and the like: `bash -c {text}` would make the question text executable). With check-exec=1 it must also exist (an absolute path that is executable, or a name on PATH).
 # Authentication lives outside the command: in the tool's own configuration or environment, never in this text.
 cm_page_command_ok() {
   local c="$1" w first="" rest ok=0
@@ -454,6 +455,10 @@ cm_page_command_ok() {
   set +f
   [ "$ok" = 1 ] || return 1
   case "$first" in *'{'*|*'}'*|*=*) return 1 ;; esac   # a placeholder or a VAR=value prefix is not an executable
+  # a shell or a launcher as the executable would turn the question text into code (`bash -c {text}`, `env sh -c ...`)
+  case "${first##*/}" in
+    sh|bash|zsh|dash|ash|ksh|mksh|csh|tcsh|fish|busybox|env|xargs|eval|exec|command|builtin|sudo|doas|su|nohup|nice|ionice|time|timeout|setsid|stdbuf|script|expect) return 1 ;;
+  esac
   if [ "${2:-0}" = 1 ]; then
     case "$first" in /*) [ -x "$first" ] && [ -f "$first" ] || return 1 ;; *) command -v "$first" >/dev/null 2>&1 || return 1 ;; esac
   fi

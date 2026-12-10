@@ -37,7 +37,12 @@ NOW="${CM_NOW:-$(date +%s)}"
 case "$NOW" in ''|*[!0-9]*) die "CM_NOW is not epoch seconds" 2 ;; esac
 
 oneline() { printf '%s' "$1" | tr '\r\n\t' '   ' | tr -d '[:cntrl:]'; }
-append() { printf '%s\n' "$1" >> "$FILE" || die "cannot write $FILE" 1; }
+# append <json record>: a record that failed to encode arrives empty or not an object; it is refused and NOTHING is written
+# (a blank line in the file, or an exit 0 after a failed encode, would hide that an ask was never recorded)
+append() {
+  printf '%s' "${1:-}" | jq -e 'type == "object" and (.ev | type) == "string"' >/dev/null 2>&1 || die "could not encode the record: nothing was written" 1
+  printf '%s\n' "$1" >> "$FILE" || die "cannot write $FILE" 1
+}
 
 # open_asks: every open ask as one JSON line, with `paged` (true when a paged line names it) and `err` (the unpaged reason)
 open_asks() {

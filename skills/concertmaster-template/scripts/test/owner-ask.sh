@@ -92,6 +92,26 @@ check "each compound, piped, redirected, quoted, substituted or env-prefixed com
 check "none recorded an ask and the shell tail never ran" '[ "$(wc -l < "$F" | tr -d " ")" = "$N1" ] && [ ! -e "$ROOT/pwned2" ] && [ ! -e "$ROOT/out" ]'
 check "the same shape is what lib.sh accepts: a plain path, flags and a placeholder inside a word" '. "$SCRIPTS/lib.sh"; cm_page_command_ok "/usr/bin/true --to={to} --message={text} -q" && ! cm_page_command_ok "" && ! cm_page_command_ok "a;b"'
 
+echo "--- a shell or launcher is not a pager (round 2 fix 2)"
+N5="$(wc -l < "$F" | tr -d ' ')"; RCS=""
+for c in "bash -c {text}" "/bin/sh -c {text}" "zsh -c {text}" "dash -c {text}" "env sh -c {text}" "/usr/bin/env {text}" "xargs {text}" "eval {text}" "sudo $ROOT/bin/pager {text}" "nohup $ROOT/bin/pager {text}" "timeout 5 $ROOT/bin/pager {text}" "busybox sh -c {text}"; do
+  CM_OWNER_PAGE_COMMAND="$c" "$A" add "q" --default "d" --deadline 5 >/dev/null 2>&1; RCS="$RCS$? "
+done
+check "a shell, env, xargs, eval, sudo, nohup, timeout and busybox as the executable are refused (exit 2) and record nothing" '[ "$RCS" = "2 2 2 2 2 2 2 2 2 2 2 2 " ] && [ "$(wc -l < "$F" | tr -d " ")" = "$N5" ]'
+check "lib.sh refuses them too, so config-check does" '. "$SCRIPTS/lib.sh"; ! cm_page_command_ok "bash -c {text}" && ! cm_page_command_ok "/usr/bin/env sh {text}" && cm_page_command_ok "/usr/local/bin/notify {to} {text}"'
+
+echo "--- a failed JSON encode writes nothing and exits non-zero (round 2 fix 2)"
+REALJQ="$(command -v jq)"; mkdir -p "$ROOT/badjq"
+cat > "$ROOT/badjq/jq" <<STUB
+#!/usr/bin/env bash
+case "\$*" in *-nc*) exit 5 ;; esac
+exec "$REALJQ" "\$@"
+STUB
+chmod +x "$ROOT/badjq/jq"
+: > "$PAGED"; N6="$(wc -l < "$F" | tr -d ' ')"
+PATH="$ROOT/badjq:$PATH" "$A" add "will not encode" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
+check "jq failing to encode: exit non-zero, no line (not even a blank one) written, the pager never called" '[ "$RC" != 0 ] && [ "$(wc -l < "$F" | tr -d " ")" = "$N6" ] && ! grep -q "^$" "$F" && [ ! -s "$PAGED" ]'
+
 echo "--- refusals record nothing"
 N2="$(wc -l < "$F" | tr -d ' ')"
 "$A" add "q" --default "d" --deadline 0 >/dev/null 2>&1; R1=$?
