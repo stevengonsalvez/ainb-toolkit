@@ -383,13 +383,18 @@ digest:
   deploy_workflow: Production Deploy    # [script] the workflow name as `gh run list --workflow` takes it
   deploy_job: deploy-prod               # [script] the job name inside that workflow whose success means "prod deployed"
 
-# How the concertmaster asks the owner (scripts/owner-ask.sh, references/lanes.md). The rule: no menus. A question
-# goes out as ONE page carrying a safe default and a deadline, and work carries on; when the deadline passes
-# unanswered the tick prints "apply default" and the concertmaster applies it. [script]
+# How the concertmaster asks the owner (scripts/owner-ask.sh, references/lanes.md). With a pager, a question goes out as
+# ONE page carrying a safe default and a deadline, and work carries on; when the deadline passes unanswered AND the owner
+# was paged, the tick prints "apply default". An ask the owner did not receive prints NOT PAGED and is never defaulted. [script]
 owner:
-  asks: page                       # [script] page | menu. With `page`, scripts/hooks/no-menu-hook.sh refuses the question-menu tool
-  # The command that pages the owner. {text} becomes "$CM_ASK_TEXT" and {to} becomes "$CM_ASK_TO" (the values reach the
-  # command as environment, never as command text). Empty: asks are recorded and owner-ask.sh exits 1 (not paged).
+  # menu | page. Ships as `menu`: a copy of this file must never deny every menu while no pager exists, or the owner cannot
+  # be reached at all. `page` is valid ONLY with a page_command below (scripts/config-check.sh refuses `page` without one);
+  # a fleet that has a pager sets `page`, and then scripts/hooks/no-menu-hook.sh refuses the question-menu tool.
+  asks: menu
+  # The command that pages the owner: ONE executable plus plain arguments, run without a shell. {text} and {to} become whole
+  # arguments (a word may hold one, e.g. --message={text}). No `;`, `&&`, `||`, pipe, redirect, quote or substitution: such a
+  # command can mask a pager failure, so it is refused. Authentication lives OUTSIDE the command (the tool's own login or
+  # environment); never put a token here. Example: page_command: "/usr/local/bin/notify-owner {to} {text}"
   page_command: ""
   page_to: ""                      # [script] the {to} value
 
