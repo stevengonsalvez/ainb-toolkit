@@ -1,69 +1,123 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
-# shellcheck disable=SC2016,SC2015  # check bodies are single-quoted on purpose; "A && ok || bad": ok never fails
-# go-line-hook.sh test: a Bash command that comments on the approval thread (go_line.thread) with text matching
-# go_line.pattern is refused; the same text on another thread, status text on the thread, other tools, a session outside
-# the project, and a config with no thread or no pattern are allowed. Touches nothing outside a mktemp dir.
+# shellcheck disable=SC2016  # the command texts below are data, not shell
+# go-line-hook.sh test. THE RULE: a comment on the approval thread (go_line.thread), or one that cannot be shown to be ANOTHER thread, passes
+# only with an inline readable body that is not a go line; a body from a file, stdin, a here-document, a variable or an editor and a
+# GraphQL comment are denied with a pointer to cm-post.sh. A target shown to be another thread (another number, or another repository)
+# passes. Quoted and unquoted bodies, -R before or after, the URL form and the gh api form are read. Fails closed (exit 2): a compound
+# command, a truncated payload, no jq, no lib.sh, no cmd-parse.py. Without jq only a command that can post is denied.
 #
 #   scripts/test/go-line-hook.sh        # exit 0 when every case passes
 set -uo pipefail
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-fail=0
-export CM_PATH_MATCH="/acme-app/" CM_ORG=acme
-unset CM_GO_LINE_THREAD CM_GO_LINE_PATTERN
+export CM_PATH_MATCH="/acme-app/"
+unset CM_GO_LINE_THREAD CM_GO_LINE_PATTERN CM_ORG CM_REPO
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-goline.XXXXXX")" || exit 1
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
-mkdir -p "$ROOT/noproj/scripts/hooks"; cp "$SCRIPTS/lib.sh" "$ROOT/noproj/scripts/"; cp "$SCRIPTS/hooks/go-line-hook.sh" "$ROOT/noproj/scripts/hooks/"
-HOOK="$ROOT/noproj/scripts/hooks/go-line-hook.sh"
-export CM_HOME="$ROOT/home"; mkdir -p "$CM_HOME"
-printf 'go_line:\n  thread: "acme-app#99"\n  pattern: "^(go|approved|ship it)([ .!]|$)"\n' > "$ROOT/on.yaml"
-printf 'go_line:\n  pattern: "^go$"\n' > "$ROOT/nothread.yaml"
-printf 'go_line:\n  thread: "99"\n' > "$ROOT/nopattern.yaml"
-printf 'go_line:\n  thread: "99"\n  pattern: "(unclosed"\n' > "$ROOT/badre.yaml"
-CWD="/home/user/plugly/workspaces/acme-app/lane"
-run() { # $1 = config, $2 = tool, $3 = command, $4 = cwd
-  jq -n --arg t "$2" --arg c "$3" --arg w "${4:-$CWD}" '{hook_event_name:"PreToolUse",tool_name:$t,cwd:$w,tool_input:{command:$c}}' | CM_CONFIG="$1" "$HOOK" 2>/dev/null
-}
-want() { # $1 = deny|allow, $2 = config, $3 = command, $4 = tool, $5 = cwd
-  local out got=allow
-  out="$(run "$2" "${4:-Bash}" "$3" "${5:-}")"
-  [ -n "$out" ] && got=deny
-  if [ "$got" = deny ] && [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" != deny ]; then got=malformed; fi
-  if [ "$got" = "$1" ]; then echo "ok   $1: $3"; else echo "FAIL want $1 got $got: $3"; fail=1; fi
-}
+command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 || { echo "missing dependency: jq, yq or python3" >&2; exit 1; }
+INST="$ROOT/noproj/scripts"; mkdir -p "$INST/hooks"
+cp "$SCRIPTS/lib.sh" "$INST/"; cp "$SCRIPTS/hooks/go-line-hook.sh" "$SCRIPTS/hooks/cmd-parse.py" "$INST/hooks/"
+HOOK="$INST/hooks/go-line-hook.sh"
+export CM_HOME="$ROOT/home" HOME="$ROOT/h"; mkdir -p "$CM_HOME" "$HOME"
+WORK="$ROOT/work/acme-app/lane"; mkdir -p "$WORK"; git -C "$WORK" init -q; git -C "$WORK" remote add origin https://github.com/AcmeOrg/acme-app.git
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'go_line:\n  thread: "acme-app#99"\n  pattern: "^(go|approved|ship it)([ .!]|$)"\n'; } > "$ROOT/on.yaml"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'go_line:\n  pattern: "^go$"\n'; } > "$ROOT/nothread.yaml"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'go_line:\n  thread: "99"\n'; } > "$ROOT/nopattern.yaml"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'go_line:\n  thread: "99"\n  pattern: "(unclosed"\n'; } > "$ROOT/badre.yaml"
 ON="$ROOT/on.yaml"
-want deny  "$ON" 'gh issue comment 99 --body "go"'
-want deny  "$ON" 'gh pr comment 99 -b "Approved. ship it"'
-want deny  "$ON" "gh issue comment 99 --body 'GO'"
-want deny  "$ON" 'gh api repos/acme/acme-app/issues/99/comments -f body="go"'
-want deny  "$ON" 'gh api repos/acme/acme-app/issues/99/comments -f body=go'
-want deny  "$ON" 'scripts/cm-post.sh comment acme-app 99 "ship it"'
-want deny  "$ON" 'cd x && gh issue comment 99 --body "  go  "'
-want allow "$ON" 'gh issue comment 99 --body "status: gates green, waiting for the owner go"'
-want allow "$ON" 'gh issue comment 98 --body "go"'
-want allow "$ON" 'gh api repos/acme/acme-app/issues/990/comments -f body="go"'
-want allow "$ON" 'gh issue view 99'
-want allow "$ON" 'echo go'
-want allow "$ON" 'gh issue comment 99 --body-file notes.md'
-want allow "$ON" 'gh issue comment 99 --body "go" ' Read
-want allow "$ON" 'gh issue comment 99 --body "go"' Bash /home/user/other-project
-want allow "$ROOT/nothread.yaml" 'gh issue comment 99 --body "go"'
-want allow "$ROOT/nopattern.yaml" 'gh issue comment 99 --body "go"'
-want allow "$ROOT/badre.yaml" 'gh issue comment 99 --body "go"'
-out="$(CM_GO_LINE_THREAD=7 CM_GO_LINE_PATTERN='^go$' run "$ROOT/nothread.yaml" Bash 'gh pr comment 7 --body "go"')"
-[ -n "$out" ] && echo "ok   deny: env thread and pattern win over the config" || { echo "FAIL env override"; fail=1; }
-[ -z "$(printf 'not json' | CM_CONFIG="$ON" "$HOOK" 2>/dev/null)" ] && echo "ok   garbage input allowed" || { echo "FAIL garbage"; fail=1; }
-# fail closed (round 3 lesson): no jq, and no cwd, for a command that posts a comment
-mkdir -p "$ROOT/nojq"; for t in bash env cat grep sed tr dirname basename printf git head awk sort wc date id mktemp rm mkdir yq; do p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$ROOT/nojq/$t"; done
-nojq() { jq -n --arg c "$1" --arg w "$CWD" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$w,tool_input:{command:$c}}' | CM_CONFIG="$ON" env PATH="$ROOT/nojq" bash "$HOOK" 2>"$ROOT/err.txt"; echo "rc=$?"; }
-[ "$(nojq 'gh issue comment 5 --body "hello"')" = "rc=2" ] && grep -q "jq is not installed" "$ROOT/err.txt" && echo "ok   deny: no jq, a comment command (cannot read the config)" || { echo "FAIL no jq comment command"; fail=1; }
-[ "$(nojq 'scripts/cm-post.sh comment acme-app 5 "x"')" = "rc=2" ] && echo "ok   deny: no jq, a cm-post.sh comment" || { echo "FAIL no jq cm-post"; fail=1; }
-[ "$(nojq 'ls -la')" = "rc=0" ] && echo "ok   allow: no jq, a command that posts nothing" || { echo "FAIL no jq unrelated"; fail=1; }
-nocwd="$(jq -n '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"gh issue comment 99 --body \"go\""}}' | CM_CONFIG="$ON" "$HOOK" 2>"$ROOT/err2.txt"; echo "rc=$?")"
-[ "$nocwd" = "rc=2" ] && grep -q "no cwd" "$ROOT/err2.txt" && echo "ok   deny: a go line on the approval thread with no cwd (cannot be placed)" || { echo "FAIL no cwd: $nocwd"; fail=1; }
-nocwd2="$(jq -n '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"gh issue comment 5 --body \"hello\""}}' | CM_CONFIG="$ON" "$HOOK" 2>/dev/null; echo "rc=$?")"
-[ "$nocwd2" = "rc=0" ] && echo "ok   allow: no cwd but not a go line" || { echo "FAIL no cwd other: $nocwd2"; fail=1; }
-out="$(run "$ON" Bash 'gh issue comment 99 --body "go"')"
-printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'acme-app#99' && echo "ok   the refusal names the thread" || { echo "FAIL refusal text"; fail=1; }
-exit $fail
+fail=0
+payload() { jq -n --arg t "$1" --arg c "$2" --arg w "${3-$WORK}" '{hook_event_name:"PreToolUse",tool_name:$t,cwd:$w,tool_input:{command:$c}} | if .cwd == "" then del(.cwd) else . end'; }
+verdict() {
+  local out rc err="$ROOT/stderr.txt"
+  out="$(CM_CONFIG="$1" "${HOOKRUN[@]}" 2>"$err")"; rc=$?
+  if [ "$rc" = 2 ] && [ -s "$err" ] && [ -z "$out" ]; then echo deny-exit2
+  elif [ "$rc" = 0 ] && [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" = deny ]; then echo deny-json
+  elif [ "$rc" = 0 ] && [ -z "$out" ]; then echo allow
+  else echo "odd(rc=$rc)"; fi
+}
+HOOKRUN=("$HOOK")
+want() { local got; got="$(verdict "$3")"
+  if [ "$got" = "$1" ]; then echo "ok   $1: $2"; else echo "FAIL want $1 got $got: $2"; fail=1; : > "$ROOT/failed"; fi; }
+B() { payload Bash "$1" "${2-$WORK}"; }
+
+echo "--- a go line written inline on the approval thread is denied, whatever the quoting and the flags"
+B 'gh issue comment 99 --body "go"'                         | want deny-json "double quoted" "$ON"
+B "gh issue comment 99 --body 'GO'"                         | want deny-json "single quoted, upper case" "$ON"
+B 'gh issue comment 99 --body go'                           | want deny-json "UNQUOTED --body go" "$ON"
+B 'gh issue comment 99 -b go'                               | want deny-json "UNQUOTED -b go" "$ON"
+B 'gh issue comment 99 --body=go'                           | want deny-json "--body=go" "$ON"
+B 'gh pr comment 99 -b "Approved. ship it"'                 | want deny-json "gh pr comment, a longer go line" "$ON"
+B 'gh issue comment -R AcmeOrg/acme-app 99 --body go'       | want deny-json "-R before the number" "$ON"
+B 'gh issue comment 99 --body go -R AcmeOrg/acme-app'       | want deny-json "-R after the body" "$ON"
+B 'gh issue comment https://github.com/AcmeOrg/acme-app/issues/99 --body go' | want deny-json "the issue URL form" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/99/comments -f body=go'     | want deny-json "gh api, -f body=go" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/99/comments -f body="go"'   | want deny-json "gh api, -f body quoted" "$ON"
+B "gh api repos/AcmeOrg/acme-app/issues/99/comments -f 'body=go'"   | want deny-json "gh api, the whole body=go quoted" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/99/comments -f body=$B'    | want deny-exit2 "gh api, the body is a variable" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/comments -F body=go'      | want deny-json "gh api on a pull request, -F body=go" "$ON"
+B 'gh api -X POST repos/AcmeOrg/acme-app/issues/99/comments --raw-field body=go' | want deny-json "gh api -X POST, --raw-field" "$ON"
+B 'gh issue comment 99 --body go' ""                        | want deny-json "no cwd: the number is known and is the thread's" "$ON"
+echo "--- a body that cannot be read, to the thread or to a target not shown to be another: denied, with a pointer to cm-post.sh"
+B 'gh issue comment 99 --body-file notes.md'                | want deny-exit2 "--body-file" "$ON"
+B 'gh issue comment 99 --body-file -'                       | want deny-exit2 "--body-file - (stdin)" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/99/comments -F body=@-'    | want deny-exit2 "-F body=@- (stdin)" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/99/comments -F body=@note.md' | want deny-exit2 "-F body=@file" "$ON"
+B 'gh issue comment 99 --body "$BODY"'                      | want deny-exit2 "a variable body" "$ON"
+B 'gh issue comment 99 --body "$(cat f)"'                   | want deny-exit2 "a substituted body" "$ON"
+B 'gh issue comment 99'                                     | want deny-exit2 "no body at all (an editor)" "$ON"
+B 'gh issue comment 99 --body-file - <<EOF
+go
+EOF'                                                        | want deny-exit2 "a here-document" "$ON"
+B 'gh api graphql -f query="mutation { addComment(input: {subjectId: \"x\", body: \"go\"}) { clientMutationId } }"' | want deny-exit2 "a GraphQL comment" "$ON"
+B 'gh issue comment $N --body go'                           | want deny-json "the number is a variable and the body is a go line: not shown to be another thread, so the go line is denied" "$ON"
+B 'gh issue comment $N --body-file f'                       | want deny-exit2 "the number is a variable and the body is a file" "$ON"
+B 'gh issue comment 99 -R $R --body-file f'                 | want deny-exit2 "the repository is a variable (unknown) and the number is the thread's" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/$N/comments -f body=x -F body=@f' | want deny-exit2 "an API path with a variable number, the body from a file" "$ON"
+B 'gh issue comment 99 --body-file f && echo done'          | want deny-exit2 "a compound command" "$ON"
+B 'cd x && gh issue comment 99 --body go'                   | want deny-exit2 "a compound command with a go line" "$ON"
+B 'echo go | gh issue comment 99 --body-file -'             | want deny-exit2 "a pipe" "$ON"
+printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"%s","tool_input":{"command":"gh issue comment 99 --body go"' "$WORK" | want deny-exit2 "a truncated payload that holds a comment command" "$ON"
+echo "--- allowed"
+B 'gh issue comment 99 --body "status: gates green, waiting for the owner go"' | want allow "status text inline on the thread" "$ON"
+B 'gh issue comment 99 --body-file notes.md -R AcmeOrg/other'  | want allow "the same number in ANOTHER repository (shown to be another thread)" "$ON"
+B 'gh issue comment 98 --body-file notes.md'                | want allow "another number, a file body" "$ON"
+B 'gh issue comment 98 --body go'                           | want allow "another number, a go-looking body" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/990/comments -f body=go'  | want allow "another number via the API path" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/99/comments'        | want allow "a READ of the thread's comments (no write)" "$ON"
+B 'gh issue comment https://github.com/AcmeOrg/acme-app/issues/98 --body-file f' | want allow "the URL form of another number" "$ON"
+B 'scripts/cm-post.sh comment acme-app 99 "go"'             | want allow "cm-post.sh comment (the helper refuses a go line itself)" "$ON"
+B 'echo "gh issue comment 99 --body go"'                    | want allow "another program that merely mentions it" "$ON"
+B 'ls -la'                                                  | want allow "an unrelated command" "$ON"
+payload Read 'gh issue comment 99 --body go' | want allow "another tool" "$ON"
+B 'gh issue comment 99 --body go' | want allow "no thread configured" "$ROOT/nothread.yaml"
+B 'gh issue comment 99 --body go' | want allow "no pattern configured" "$ROOT/nopattern.yaml"
+B 'gh issue comment 99 --body go' | want deny-exit2 "a pattern that does not compile (cannot decide)" "$ROOT/badre.yaml"
+printf 'not json' | want allow "garbage that holds no comment command" "$ON"
+out="$(CM_GO_LINE_THREAD=7 CM_GO_LINE_PATTERN='^go$' CM_CONFIG="$ROOT/nothread.yaml" "$HOOK" < <(B 'gh pr comment 7 --body go') 2>/dev/null)"
+[ -n "$out" ] && echo "ok   deny: env thread and pattern win over the config" || { echo "FAIL env override"; fail=1; : > "$ROOT/failed"; }
+echo "--- fails closed: a broken install denies a command that can post, and allows the rest"
+mkdir -p "$ROOT/nojq"; for t in bash env cat grep sed tr dirname basename printf git head awk sort wc date id mktemp rm mkdir python3 yq; do p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$ROOT/nojq/$t"; done
+HOOKRUN=(env PATH="$ROOT/nojq" bash "$HOOK")
+B 'gh issue comment 5 --body hello'                         | want deny-exit2 "no jq: gh issue comment" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/5/comments -f body=x' | want deny-exit2 "no jq: gh api with a write" "$ON"
+B 'scripts/cm-post.sh comment acme-app 5 "x"'               | want deny-exit2 "no jq: cm-post.sh comment" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/99/comments'        | want allow "no jq: a READ of a comments path is not blocked" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/issues/5/comments --jq length' | want allow "no jq: another read of a comments path" "$ON"
+B 'ls -la'                                                  | want allow "no jq: a command that posts nothing" "$ON"
+HOOKRUN=("$HOOK")
+mk() { rm -rf "$ROOT/$1"; mkdir -p "$ROOT/$1/scripts/hooks"; cp "$SCRIPTS/hooks/go-line-hook.sh" "$ROOT/$1/scripts/hooks/"; }
+mk nolib;   cp "$SCRIPTS/hooks/cmd-parse.py" "$ROOT/nolib/scripts/hooks/"
+mk noparse; cp "$SCRIPTS/lib.sh" "$ROOT/noparse/scripts/"
+for d in nolib noparse; do
+  HOOKRUN=("$ROOT/$d/scripts/hooks/go-line-hook.sh")
+  B 'gh issue comment 5 --body hello' | want deny-exit2 "$d: a piece of the install is missing (fails closed)" "$ON"
+  B 'gh issue view 5'                 | want allow "$d: a command that cannot post" "$ON"
+done
+HOOKRUN=("$HOOK")
+echo "--- the refusal points to cm-post.sh"
+out="$(B 'gh issue comment 99 --body go' | CM_CONFIG="$ON" "$HOOK")"
+printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'acme-app#99' && printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'scripts/cm-post.sh comment' && echo "ok   a go line refusal names the thread and cm-post.sh" || { echo "FAIL refusal text"; fail=1; : > "$ROOT/failed"; }
+err="$(B 'gh issue comment 99 --body-file f' | CM_CONFIG="$ON" "$HOOK" 2>&1 >/dev/null)"
+printf '%s' "$err" | grep -q 'scripts/cm-post.sh comment' && echo "ok   an unreadable-body refusal says why and names cm-post.sh" || { echo "FAIL stderr text"; fail=1; : > "$ROOT/failed"; }
+[ "$fail" = 0 ] && [ ! -e "$ROOT/failed" ]
