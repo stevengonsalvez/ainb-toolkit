@@ -100,7 +100,8 @@ cid="$(printf '%s' "$resp" | jq -r '.id // empty' 2>/dev/null)"
 sent=none; rc=0
 if [ -n "$handle" ]; then
   sent=failed; rc=1
-  if PLUGLY="$(cm_cli)" && cm_cli_host_into hostargs "$host"; then
+  PLUGLY="$(cm_cli)" || PLUGLY=""
+  if [ -n "$PLUGLY" ] && cm_cli_host_into hostargs "$host"; then
     pointer="${prefix}post $repo#$num comment $cid"
     if cm_timeout 60 "$PLUGLY" terminal send --terminal "$handle" --text "$pointer" --enter ${hostargs[@]+"${hostargs[@]}"} --json </dev/null >/dev/null 2>&1; then
       sent="$handle"; rc=0
