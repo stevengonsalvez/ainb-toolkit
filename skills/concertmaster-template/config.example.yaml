@@ -216,6 +216,7 @@ tick:
     - { name: roster, cmd: 'scripts/roster.sh' }
     - { name: programme, needs: [discover], cmd: 'scripts/classify.sh < "$CM_HOME/last-discover.json" > "$CM_HOME/last-classify.json.new" && mv "$CM_HOME/last-classify.json.new" "$CM_HOME/last-classify.json" && scripts/programme-rollup.sh --classify "$CM_HOME/last-classify.json" --discover "$CM_HOME/last-discover.json" > "$CM_TICK_OUT/programmes.md"' }
     - { name: asks, cmd: 'scripts/asks.sh', requires: [python3, cli] }
+    - { name: owner-asks-overdue, cmd: 'scripts/owner-ask.sh overdue' }   # prints "apply default" for each owner ask past its deadline
     - { name: pane-stalls, cmd: 'scripts/pane-stalls.sh', requires: [python3, cli] }
     - { name: unlinked-prs, needs: [rate], cmd: 'scripts/unlinked-prs.sh', requires: [gh] }
     - { name: automations, cmd: 'scripts/automations-audit.sh', requires: [cli] }
@@ -381,6 +382,16 @@ messaging:
 digest:
   deploy_workflow: Production Deploy    # [script] the workflow name as `gh run list --workflow` takes it
   deploy_job: deploy-prod               # [script] the job name inside that workflow whose success means "prod deployed"
+
+# How the concertmaster asks the owner (scripts/owner-ask.sh, references/lanes.md). The rule: no menus. A question
+# goes out as ONE page carrying a safe default and a deadline, and work carries on; when the deadline passes
+# unanswered the tick prints "apply default" and the concertmaster applies it. [script]
+owner:
+  asks: page                       # [script] page | menu. With `page`, scripts/hooks/no-menu-hook.sh refuses the question-menu tool
+  # The command that pages the owner. {text} becomes "$CM_ASK_TEXT" and {to} becomes "$CM_ASK_TO" (the values reach the
+  # command as environment, never as command text). Empty: asks are recorded and owner-ask.sh exits 1 (not paged).
+  page_command: ""
+  page_to: ""                      # [script] the {to} value
 
 # What may leave the concertmaster without a human OK.
 outward_messages:
