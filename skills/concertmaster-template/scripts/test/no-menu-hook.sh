@@ -68,6 +68,16 @@ payload AskUserQuestion "$CWD" | want deny-exit2 "lib.sh does not load" "$ROOT/m
 printf 'x=1\n' > "$ROOT/badlib/scripts/lib.sh"
 payload AskUserQuestion "$CWD" | want deny-exit2 "lib.sh loads but is not the expected library" "$ROOT/menu.yaml"
 HOOKRUN=("$HOOK")
+echo "--- round 2 fix 3: no cwd, an escaped tool name, and an unrelated tool with no jq"
+payload AskUserQuestion "$CWD" | jq -c 'del(.cwd)' | want deny-exit2 "the menu tool with NO cwd (the session cannot be placed)" "$ROOT/page.yaml"
+payload AskUserQuestion "$CWD" | jq -c '.cwd = ""' | want deny-exit2 "the menu tool with an empty cwd" "$ROOT/page.yaml"
+printf '{"hook_event_name":"PreToolUse","tool_name":"AskUser\\u0051uestion","cwd":"%s","tool_input":{}}' "$CWD" | want deny-json "an escaped spelling of the menu tool (AskUser\\u0051uestion), owner.asks page" "$ROOT/page.yaml"
+HOOKRUN=(env PATH="$ROOT/nojq" bash "$HOOK")
+printf '{"hook_event_name":"PreToolUse","tool_name":"AskUser\\u0051uestion","cwd":"%s","tool_input":{}}' "$CWD" | want deny-exit2 "an escaped spelling of the menu tool with no jq (cannot be decoded)" "$ROOT/menu.yaml"
+jq -n --arg w "$CWD" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$w,tool_input:{command:"echo {\"tool_name\":\"AskUserQuestion\"}",tool_name:"AskUserQuestion"}}' | want allow "no jq: an unrelated tool whose input contains the menu tool's name (even as a nested tool_name key)" "$ROOT/page.yaml"
+HOOKRUN=("$HOOK")
+printf '{"hook_event_name":"PreToolUse","tool_name":"Ba\\u0073h","cwd":"%s","tool_input":{"command":"ls"}}' "$CWD" | want allow "an escaped spelling of an unrelated tool (Ba\\u0073h) with jq" "$ROOT/page.yaml"
+
 echo "--- unrelated input is never blocked"
 [ "$(printf 'not json' | CM_CONFIG="$ROOT/page.yaml" "$HOOK" 2>/dev/null; echo "rc=$?")" = "rc=0" ] && echo "ok   garbage input that does not name the menu tool is allowed" || { echo "FAIL garbage input"; fail=1; }
 echo "--- the refusal"
