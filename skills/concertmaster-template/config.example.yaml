@@ -217,6 +217,7 @@ tick:
     - { name: programme, needs: [discover], cmd: 'scripts/classify.sh < "$CM_HOME/last-discover.json" > "$CM_HOME/last-classify.json.new" && mv "$CM_HOME/last-classify.json.new" "$CM_HOME/last-classify.json" && scripts/programme-rollup.sh --classify "$CM_HOME/last-classify.json" --discover "$CM_HOME/last-discover.json" > "$CM_TICK_OUT/programmes.md"' }
     - { name: asks, cmd: 'scripts/asks.sh', requires: [python3, cli] }
     - { name: owner-asks-overdue, cmd: 'scripts/owner-ask.sh overdue' }   # prints "apply default" for each owner ask past its deadline
+    - { name: state-check, cmd: 'scripts/state.sh check', on_fail: fail }   # refuses a state path that does not exist
     - { name: pane-stalls, cmd: 'scripts/pane-stalls.sh', requires: [python3, cli] }
     - { name: unlinked-prs, needs: [rate], cmd: 'scripts/unlinked-prs.sh', requires: [gh] }
     - { name: automations, cmd: 'scripts/automations-audit.sh', requires: [cli] }
@@ -442,6 +443,12 @@ ready_gate:
   dir: preflight                   # [script] where preflight/<step>.yaml lives; relative to the skill directory
   max_age_min: 60                  # [script] a receipt older than this is stale; cm-post.sh ready and the hook refuse it
   check_timeout_s: 60              # [script] per check
+
+# The structured state file (scripts/state.sh): pins, budgets and open threads, and an append-only log that rotates to an
+# archive. The tick step `state-check` refuses a state path that does not exist. [script]
+state:
+  path: ~/.concertmaster/state.json   # [script] keep it under state_dir; env CM_STATE_FILE wins
+  log_max_bytes: 65536                # [script] the log rotates to state-archive/ at this size
 
 # What may leave the concertmaster without a human OK.
 outward_messages:
