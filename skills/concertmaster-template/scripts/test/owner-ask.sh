@@ -100,6 +100,16 @@ done
 check "a shell, env, xargs, eval, sudo, nohup, timeout and busybox as the executable are refused (exit 2) and record nothing" '[ "$RCS" = "2 2 2 2 2 2 2 2 2 2 2 2 " ] && [ "$(wc -l < "$F" | tr -d " ")" = "$N5" ]'
 check "lib.sh refuses them too, so config-check does" '. "$SCRIPTS/lib.sh"; ! cm_page_command_ok "bash -c {text}" && ! cm_page_command_ok "/usr/bin/env sh {text}" && cm_page_command_ok "/usr/local/bin/notify {to} {text}"'
 
+echo "--- round 3 fix 2: interpreters are not pagers either"
+N7="$(wc -l < "$F" | tr -d ' ')"; RCS=""; NAMES=""
+for x in rbash python python2 python3 python3.11 pypy3 perl perl5 ruby ruby3.2 node nodejs php php8 lua lua5.4 luajit awk gawk mawk nawk pwsh powershell osascript /usr/bin/python3 /usr/bin/perl; do
+  CM_OWNER_PAGE_COMMAND="$x -c {text}" "$A" add "q" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
+  [ "$RC" = 2 ] || NAMES="$NAMES $x=$RC"
+done
+check "rbash, python*, pypy, perl, ruby, node, php, lua, awk variants, pwsh and osascript as the executable are each refused (exit 2)" '[ -z "$NAMES" ]'
+check "none of them recorded an ask" '[ "$(wc -l < "$F" | tr -d " ")" = "$N7" ]'
+check "lib.sh refuses them too (so config-check does), and still accepts an ordinary notifier" '. "$SCRIPTS/lib.sh"; ! cm_page_command_ok "python3 -c {text}" && ! cm_page_command_ok "/usr/bin/perl -e {text}" && ! cm_page_command_ok "awk {text}" && ! cm_page_command_ok "rbash -c {text}" && cm_page_command_ok "/usr/local/bin/notify-owner --to={to} {text}" && cm_page_command_ok "notify {text}"'
+
 echo "--- a failed JSON encode writes nothing and exits non-zero (round 2 fix 2)"
 REALJQ="$(command -v jq)"; mkdir -p "$ROOT/badjq"
 cat > "$ROOT/badjq/jq" <<STUB
