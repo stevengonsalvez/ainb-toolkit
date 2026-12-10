@@ -242,6 +242,12 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - {{terminology_lines}} No em-dashes anywhere.
 - Every wait is bounded and polls failure states too. Kill processes and tmux
   sessions by exact name only.
+- Time box: finish this task within {{time_box_min}} minutes. Wait cap: never wait more than {{wait_cap_min}} minutes
+  on one thing (CI, a tool, another lane); past the cap, report what you could not check in your worktree comment and
+  carry on with what does not depend on it.
+- Anything you must read from CI is printed to the job LOG (an `echo` in the step), not only written to the job
+  summary, and you read it from the log.
+- Leave without asking, report after: {{lane_leave}}. Everything else: ask (`references/lanes.md` § Lane leave).
 - Production data: {{production_data_rule}}.
 - If you spawn a worktree, pass --parent-worktree active for a local spawn or --parent-worktree id:<owner-id> --parent-environment local for a remote (paired-environment) spawn (never active on a remote spawn, never --no-parent; folder workspaces take no parent flags, link them with plugly reference add); successors are created by the concertmaster.
 ```
@@ -411,6 +417,9 @@ ops-sweeper, research-sweeper, release-tester, epic) is a standing lane: never t
 idle when empty. Single-task workers do not get this footer. Every lead brief also says:
 "Read the Lead charter first" (`references/lanes.md` § Lead charter: what a lead does and what
 its ticker does each tick).
+Every brief a lead writes for a subagent or a worker carries a time box and a wait cap (the two lines of the
+common footer, filled with `{{time_box_min}}` and `{{wait_cap_min}}`), and tells it to print anything it must read
+from CI to the job log, not only to the job summary.
 
 ```text
 ## Standing lane rules
