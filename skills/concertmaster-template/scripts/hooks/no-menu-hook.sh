@@ -12,6 +12,8 @@
 # (exit 2, the reason on stderr). Any other tool is allowed without being parsed: the hook only looks for the menu tool's
 # name in the raw payload, with grep (`"tool_name": "AskUserQuestion"`), so even a missing jq cannot block an unrelated tool.
 #
+# (Round 3: the menu tool is read from the top-level .tool_name with jq, and from every tool_name value without it.)
+#
 # Decided (no denial): owner.asks unset or `menu`, and a session outside this project's checkouts (same scope test as the
 # other hooks, cm_in_project_scope), and any event other than PreToolUse.
 # Deny: owner.asks `page`, in this project's checkouts: exit 0 with the permissionDecision JSON, and exit 2 with the same
@@ -20,24 +22,30 @@
 # Install: references/hooks-install.md (section "The no-menu hook").
 set -u
 input="$(cat 2>/dev/null || true)"
-# only the question menu is this hook's business. Without parsing (jq may be missing) read the FIRST "tool_name" value of the
-# payload: exactly AskUserQuestion is the menu; a value with a backslash escape (AskUser\u0051uestion) cannot be compared as text
-# and is treated as possibly the menu; any other value is another tool and is allowed, even when its input merely contains
-# the menu tool's name. A payload with no "tool_name" at all is not a tool call.
-first="$(printf '%s' "$input" | grep -oE '"tool_name"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -n 1 | sed -e 's/^"tool_name"[[:space:]]*:[[:space:]]*"//' -e 's/"$//')"
-case "$first" in
-  AskUserQuestion) ;;
-  *\\*) ;;
-  *) exit 0 ;;
-esac
+# What is the menu tool? With jq: ONLY the top-level .tool_name (decoded), so a nested tool_name inside tool_input of another
+# tool can neither hide the menu nor be mistaken for it, whatever the key order. Without jq the payload cannot be parsed, so
+# every "tool_name" value anywhere in the text is read: if ANY of them is the menu tool, or holds a backslash escape that cannot
+# be compared as text (AskUser\u0051uestion), the menu is possible and is denied. That refuses too much (an unrelated tool whose
+# input carries a nested tool_name of the menu), never too little. A payload with no "tool_name" at all is not a tool call.
+raw_menu=0
+while IFS= read -r v; do
+  case "$v" in AskUserQuestion|*\\*) raw_menu=1 ;; esac
+done <<VALUES
+$(printf '%s' "$input" | grep -oE '"tool_name"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | sed -e 's/^"tool_name"[[:space:]]*:[[:space:]]*"//' -e 's/"$//')
+VALUES
 
 REASON_PAGE="A question menu is not allowed here (owner rule: no menus). Instead: scripts/owner-ask.sh add \"<the question>\" --default \"<the safe default>\" --deadline <minutes>. It records the ask, pages the owner once, and you carry on with the default in mind; when the deadline passes the tick prints \"apply default\" and the default is applied. Put the question, the safe default and the deadline in one page. Never wait on an answer."
 cannot() { printf 'no-menu-hook: the question menu is denied because this hook cannot decide: %s\n' "$1" >&2; exit 2; }
 
-command -v jq >/dev/null 2>&1 || cannot "jq is not installed"
-tool="$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)" || cannot "the payload is not JSON"
-[ -n "$tool" ] || cannot "the payload has no tool name"
-[ "$tool" = AskUserQuestion ] || exit 0   # decoded: an escaped spelling of another tool ends here, an escaped spelling of the menu does not
+if ! command -v jq >/dev/null 2>&1; then
+  [ "$raw_menu" = 1 ] && cannot "jq is not installed (a tool_name in the payload is the menu tool or is escaped)"
+  exit 0
+fi
+if ! tool="$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)"; then
+  [ "$raw_menu" = 1 ] && cannot "the payload is not JSON and it names the menu tool or an escaped tool name"
+  exit 0
+fi
+[ "$tool" = AskUserQuestion ] || exit 0   # the top-level name, decoded: another tool (an escaped spelling too) ends here
 event="$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)"
 [ "$event" = "" ] || [ "$event" = PreToolUse ] || exit 0
 

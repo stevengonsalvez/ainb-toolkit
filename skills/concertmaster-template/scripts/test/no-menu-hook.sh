@@ -74,9 +74,28 @@ payload AskUserQuestion "$CWD" | jq -c '.cwd = ""' | want deny-exit2 "the menu t
 printf '{"hook_event_name":"PreToolUse","tool_name":"AskUser\\u0051uestion","cwd":"%s","tool_input":{}}' "$CWD" | want deny-json "an escaped spelling of the menu tool (AskUser\\u0051uestion), owner.asks page" "$ROOT/page.yaml"
 HOOKRUN=(env PATH="$ROOT/nojq" bash "$HOOK")
 printf '{"hook_event_name":"PreToolUse","tool_name":"AskUser\\u0051uestion","cwd":"%s","tool_input":{}}' "$CWD" | want deny-exit2 "an escaped spelling of the menu tool with no jq (cannot be decoded)" "$ROOT/menu.yaml"
-jq -n --arg w "$CWD" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$w,tool_input:{command:"echo {\"tool_name\":\"AskUserQuestion\"}",tool_name:"AskUserQuestion"}}' | want allow "no jq: an unrelated tool whose input contains the menu tool's name (even as a nested tool_name key)" "$ROOT/page.yaml"
+jq -n --arg w "$CWD" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$w,tool_input:{command:"echo {\"tool_name\":\"AskUserQuestion\"}",tool_name:"AskUserQuestion"}}' | want deny-exit2 "no jq: a nested tool_name of the menu tool inside another tool's input is denied (ruled: refuses too much, never too little)" "$ROOT/page.yaml"
 HOOKRUN=("$HOOK")
 printf '{"hook_event_name":"PreToolUse","tool_name":"Ba\\u0073h","cwd":"%s","tool_input":{"command":"ls"}}' "$CWD" | want allow "an escaped spelling of an unrelated tool (Ba\\u0073h) with jq" "$ROOT/page.yaml"
+
+echo "--- round 3 fix 1: decide on the top-level tool_name with jq, on ANY tool_name value without it, both key orders"
+INFIRST_MENU='{"hook_event_name":"PreToolUse","tool_input":{"tool_name":"Bash","command":"ls"},"tool_name":"AskUserQuestion","cwd":"'"$CWD"'"}'
+INFIRST_BASH='{"hook_event_name":"PreToolUse","tool_input":{"tool_name":"AskUserQuestion","command":"ls"},"tool_name":"Bash","cwd":"'"$CWD"'"}'
+TOPFIRST_MENU='{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"tool_name":"Bash"},"cwd":"'"$CWD"'"}'
+TOPFIRST_BASH='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"tool_name":"AskUserQuestion"},"cwd":"'"$CWD"'"}'
+NESTED_ONLY_OTHER='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"tool_name":"Read","command":"ls"},"cwd":"'"$CWD"'"}'
+printf '%s' "$INFIRST_MENU"  | want deny-json "jq: tool_input first with a nested tool_name of another tool, then the top-level menu tool (the menu must not slip through)" "$ROOT/page.yaml"
+printf '%s' "$TOPFIRST_MENU" | want deny-json "jq: the top-level menu tool first, a nested other tool_name after" "$ROOT/page.yaml"
+printf '%s' "$INFIRST_BASH"  | want allow     "jq: tool_input first holding a nested menu name, the top-level tool is Bash (top level decides)" "$ROOT/page.yaml"
+printf '%s' "$TOPFIRST_BASH" | want allow     "jq: top-level Bash first, a nested menu name after (top level decides)" "$ROOT/page.yaml"
+HOOKRUN=(env PATH="$ROOT/nojq" bash "$HOOK")
+printf '%s' "$INFIRST_MENU"  | want deny-exit2 "no jq: tool_input first with a nested other tool_name, then the top-level menu tool" "$ROOT/page.yaml"
+printf '%s' "$TOPFIRST_MENU" | want deny-exit2 "no jq: the top-level menu tool first" "$ROOT/page.yaml"
+printf '%s' "$INFIRST_BASH"  | want deny-exit2 "no jq: ANY tool_name value that is the menu denies, even a nested one with Bash on top (never too little)" "$ROOT/page.yaml"
+printf '%s' "$TOPFIRST_BASH" | want deny-exit2 "no jq: the same with the nested menu name after" "$ROOT/page.yaml"
+printf '%s' "$NESTED_ONLY_OTHER" | want allow "no jq: tool_name values that are none of them the menu tool, nor escaped, are allowed" "$ROOT/page.yaml"
+printf '{"tool_input":{"tool_name":"Ba\\u0073h"},"tool_name":"Bash","cwd":"%s"}' "$CWD" | want deny-exit2 "no jq: ANY escaped tool_name value denies (it cannot be compared as text)" "$ROOT/page.yaml"
+HOOKRUN=("$HOOK")
 
 echo "--- unrelated input is never blocked"
 [ "$(printf 'not json' | CM_CONFIG="$ROOT/page.yaml" "$HOOK" 2>/dev/null; echo "rc=$?")" = "rc=0" ] && echo "ok   garbage input that does not name the menu tool is allowed" || { echo "FAIL garbage input"; fail=1; }
