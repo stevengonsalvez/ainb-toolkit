@@ -62,7 +62,9 @@ RECEIPT="$RDIR/$step.$(printf '%s' "$KEY" | tr -c 'a-z0-9\n-' '_').json"
 [ "$mode" = run ] && rm -f -- "$RECEIPT"
 if [ -n "$given_head" ]; then
   # a caller that has already read the head from gh (the ready-gate hook, which checks several receipts for one call) passes it, so gh is
-  # called once; this is a READ check only and gives no one a way to write a receipt for a head of their choosing
+  # called once. Why this is safe: it is a READ check and writes nothing; a run refuses --head; cm-post.sh ready never passes it and reads
+  # the head itself; the hook reads the head itself and passes what it read; a caller that supplies an OLD sha only gets an answer about
+  # that old sha (the receipt names a head, and an older one does not match the receipt of the current one)
   [[ $given_head =~ ^[0-9a-f]{40}$ ]] || die "usage: --head is a 40 character lower case hex sha" 2
   HEAD="$given_head"
 else
