@@ -428,6 +428,14 @@ brief_limits:
   time_box_min: 90
   wait_cap_min: 20
 
+# Staging versus production parity (scripts/parity.sh, used by scripts/ready-gate.sh). For each pair it lists the NAMES
+# that environment A sets and B does not; a value is never read into the output. A side is {file: <path>} or
+# {cmd: <read-only command>} printing KEY=value or KEY lines. No pair configured: the gate is red, never clean. [script]
+parity:
+  pairs: []
+  # pairs:
+  #   - { name: staging-vs-production, a: { cmd: "cat /srv/staging/app.env" }, b: { cmd: "cat /srv/production/app.env" } }
+
 # What may leave the concertmaster without a human OK.
 outward_messages:
   owner_digest: autonomous
