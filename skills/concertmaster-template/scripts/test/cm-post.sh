@@ -89,8 +89,10 @@ check "a body with ;, backticks, $( ), a pipe and a newline is posted whole but 
 printf '#!/usr/bin/env bash\necho "{\\"id\\": \\"not-a-number\\"}"\n' > "$ROOT/bin/gh2"; chmod +x "$ROOT/bin/gh2"
 : > "$CLILOG"
 OLDPATH="$PATH"; mkdir -p "$ROOT/bin2"; cp "$ROOT/bin/gh2" "$ROOT/bin2/gh"; ln -sf "$ROOT/bin/plugly-stub" "$ROOT/bin2/plugly-stub"
-PATH="$ROOT/bin2:$OLDPATH" "$P" comment acme-app 31 "x" --send lane-handle >/dev/null 2>&1
-check "a comment id that is not a number is replaced by the word unknown in the pointer" 'grep -q "post acme-app#31 comment unknown --enter" "$CLILOG"'
+PATH="$ROOT/bin2:$OLDPATH" "$P" comment acme-app 31 "x" --send lane-handle >/dev/null 2>&1; RC=$?
+check "a comment id that is not a number sends NOTHING to the terminal (exit 1), and the audit line says id=unknown sent=refused" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && tail -n 1 "$LOG" | grep -q "acme-app#31 id=unknown sent=refused$"'
+PATH="$ROOT/bin2:$OLDPATH" "$P" comment acme-app 32 "x" >/dev/null 2>&1; RC=$?
+check "without --send an unreadable id is not an error: exit 0, id=unknown in the audit line" '[ "$RC" = 0 ] && tail -n 1 "$LOG" | grep -q "acme-app#32 id=unknown sent=none$"'
 
 echo "--- a malformed ban list refuses; the audit line; a symlinked audit file; the timeout"
 G1="$(calls "$GHLOG")"

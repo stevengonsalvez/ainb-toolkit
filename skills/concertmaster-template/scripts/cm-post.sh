@@ -24,10 +24,11 @@
 #   5. gh posts the comment (issues/<number>/comments, which also takes a pull request number). The body goes to gh from a
 #      private temp file (`-F body=@file`), never on the command line, so it is not in the process list; a failure: exit 1
 #   6. one line is appended to $CM_HOME/posts.log for EVERY successful post: `<UTC> <comment|ready> <repo>#<n> id=<comment id>
-#      sent=<handle|none|failed>`; a failed append exits 1 with the post kept
+#      sent=<handle|none|failed|refused>`; a failed append exits 1 with the post kept
 #   7. with --send, one FIXED-FORMAT pointer goes to the lane terminal through the fleet CLI:
 #      `post <repo>#<n> comment <id>`. It is built only from the validated repo name, the number and the numeric
-#      comment id: never the comment text, never any free text, and never the prefix (configurable text). A terminal that sits at a shell prompt therefore has
+#      comment id: never the comment text, never any free text, and never the prefix (configurable text). If gh gave no numeric
+#      comment id nothing is sent at all (exit 1, `sent=refused` in the audit line): the post stays, the pointer would have nothing to point at A terminal that sits at a shell prompt therefore has
 #      nothing to execute. The lane reads the comment itself. A failed send keeps the post and exits 1
 #
 # Config: post.own_prefix (default "[cm] "), post.banned_chars (a list of text; [] turns the check off; env CM_POST_BANNED,
@@ -122,7 +123,11 @@ cid="$(printf '%s' "$resp" | jq -r '.id // empty' 2>/dev/null)"
 
 # 7. send a fixed-format pointer, never the text (a failure here still leaves the audit line to be written)
 sent=none; rc=0
-if [ -n "$handle" ]; then
+if [ -n "$handle" ] && [ "$cid" = unknown ]; then
+  # the comment was posted but gh gave no usable id: there is nothing valid to point at, so nothing is typed into the terminal
+  sent=refused; rc=1
+  cm_warn "cm-post: posted, but the comment id could not be read, so no pointer was sent to $handle"
+elif [ -n "$handle" ]; then
   sent=failed; rc=1
   PLUGLY="$(cm_cli)" || PLUGLY=""
   if [ -n "$PLUGLY" ] && cm_cli_host_into hostargs "$host"; then
