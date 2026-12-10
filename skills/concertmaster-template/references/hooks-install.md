@@ -146,3 +146,29 @@ deleted.
 `SendMessage` and PostToolUse with matcher `Agent|Task` (`Task` is the tool's legacy name). The PostToolUse `Agent` call records the subagent names this
 session spawned, and `SendMessage` to a plain name is allowed only for one of them. Without the PostToolUse entry
 every named subagent is denied.
+
+## The no-menu hook
+
+`scripts/hooks/no-menu-hook.sh` is a PreToolUse hook with matcher `AskUserQuestion`. With `owner.asks: page` in the
+config it refuses the question menu and tells the agent to run `scripts/owner-ask.sh add "<question>" --default
+"<safe default>" --deadline <minutes>` instead: one page, a default, a deadline, and the work carries on. With `owner.asks`
+unset or `menu` it allows the call. It only acts inside this project's checkouts (`worktrees.path_match`, or a git
+origin in `github.org`). Test: `scripts/test/no-menu-hook.sh`.
+
+Install per host. Idempotent; keeps every other hook:
+```bash
+SRC="$(git rev-parse --show-toplevel)/.agents/skills/concertmaster/scripts/hooks/no-menu-hook.sh"
+mkdir -p ~/.concertmaster/bin
+cp "$SRC" "$(dirname "$SRC")/../lib.sh" ~/.concertmaster/bin/ && chmod +x ~/.concertmaster/bin/no-menu-hook.sh
+SETTINGS="$(readlink -f ~/.claude/settings.json 2>/dev/null || echo ~/.claude/settings.json)"
+[ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
+[ -f "$SETTINGS.bak-nomenu" ] || cp "$SETTINGS" "$SETTINGS.bak-nomenu"
+HOOK="$HOME/.concertmaster/bin/no-menu-hook.sh"
+jq --arg h "$HOOK" '
+  def drop($h): map(.hooks = ((.hooks // []) | map(select(.command != $h)))) | map(select((.hooks | length) > 0));
+  .hooks.PreToolUse = ((.hooks.PreToolUse // []) | drop($h)
+    + [{"matcher":"AskUserQuestion","hooks":[{"type":"command","command":$h,"timeout":5}]}])' \
+  "$SETTINGS" > "$SETTINGS.new" && mv "$SETTINGS.new" "$SETTINGS"
+```
+It takes effect for sessions started after the change. Rollback: restore `settings.json.bak-nomenu`. Applying it to a
+running fleet is each fleet's own step, after its own cutover.
