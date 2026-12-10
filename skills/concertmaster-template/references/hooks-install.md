@@ -175,3 +175,40 @@ jq --arg h "$HOOK" '
 ```
 It takes effect for sessions started after the change. Rollback: restore `settings.json.bak-nomenu`. Applying it to a
 running fleet is each fleet's own step, after its own cutover.
+
+## The go-line hook and the ready-gate hook
+
+Two more PreToolUse hooks with matcher `Bash`, both acting only inside this project's checkouts and both always exiting 0
+(the verdict is the JSON).
+
+- `scripts/hooks/go-line-hook.sh`: refuses a `gh` or `cm-post.sh` command that comments on the approval thread
+  (`go_line.thread`) with text matching `go_line.pattern`. Off while either key is empty. It cannot read a body given as a file
+  or a heredoc; `scripts/cm-post.sh` refuses the same text itself. Test: `scripts/test/go-line-hook.sh`.
+- `scripts/hooks/ready-gate-hook.sh`: refuses `gh pr ready` and the ready GraphQL mutation unless `scripts/ready-gate.sh --check`
+  passes (the step in `ready_gate.hook_step`, else any step). It fails closed when `ready-gate.sh` is not beside it, so copy
+  `ready-gate.sh` and `parity.sh` with it. Test: `scripts/test/ready-gate-hook.sh`.
+
+Install per host; idempotent, keeps every other hook:
+```bash
+SRC="$(git rev-parse --show-toplevel)/.agents/skills/concertmaster/scripts"
+mkdir -p ~/.concertmaster/bin
+cp "$SRC/lib.sh" "$SRC/ready-gate.sh" "$SRC/parity.sh" "$SRC/hooks/go-line-hook.sh" "$SRC/hooks/ready-gate-hook.sh" ~/.concertmaster/bin/
+chmod +x ~/.concertmaster/bin/*.sh
+SETTINGS="$(readlink -f ~/.claude/settings.json 2>/dev/null || echo ~/.claude/settings.json)"
+[ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
+[ -f "$SETTINGS.bak-gates" ] || cp "$SETTINGS" "$SETTINGS.bak-gates"
+jq --arg a "$HOME/.concertmaster/bin/go-line-hook.sh" --arg b "$HOME/.concertmaster/bin/ready-gate-hook.sh" '
+  def drop($h): map(.hooks = ((.hooks // []) | map(select(.command != $h)))) | map(select((.hooks | length) > 0));
+  .hooks.PreToolUse = ((.hooks.PreToolUse // []) | drop($a) | drop($b)
+    + [{"matcher":"Bash","hooks":[{"type":"command","command":$a,"timeout":5},{"type":"command","command":$b,"timeout":5}]}])' \
+  "$SETTINGS" > "$SETTINGS.new" && mv "$SETTINGS.new" "$SETTINGS"
+```
+It takes effect for sessions started after the change. Rollback: restore `settings.json.bak-gates`. Applying the hooks to a
+running fleet is each fleet's own step, after its own cutover.
+
+### Rules that are still only text
+
+Candidates to become hooks or scripts that refuse, in the order they are cheapest to build: a `cm:merge-ready` line without
+a clean receipt; a `cm:merge-ready` line on a head that is not the head the gates ran on; a tag push when a tag-triggered
+workflow uploads to a store; a second revert of shared host state by the same session; a brief sent with an unfilled
+`{{placeholder}}`; a worker brief with no time box or wait cap; an away-window decision outside the rules the owner listed.
