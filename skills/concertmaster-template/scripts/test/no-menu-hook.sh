@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # "A && ok || bad": ok never fails
-# no-menu-hook.sh test: feeds tool calls to the hook as Claude Code does. The question-menu tool is refused with
-# owner.asks set to page (the message points to owner-ask.sh) and allowed with it off, unset or set to menu; other
-# tools, a session outside the project, an event other than PreToolUse and garbage input are always allowed.
+# no-menu-hook.sh test: feeds tool calls to the hook as Claude Code does. The question-menu tool is refused with owner.asks
+# set to page (the message points to owner-ask.sh) and allowed with it menu or unset. Fail closed: when the tool is the
+# question menu and the hook cannot decide (no jq, no lib.sh, lib.sh that does not load, a config that does not parse, a
+# truncated payload, an owner.asks value that is neither), it is DENIED with exit 2 and the reason on stderr. Unrelated
+# tools stay allowed in each of those broken states. A session outside the project and a non-PreToolUse event are allowed.
 #
 #   scripts/test/no-menu-hook.sh        # exit 0 when every case passes
 set -uo pipefail
@@ -16,32 +18,61 @@ trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, ke
 # a copy with no project config.yaml beside it, so lib.sh reads only the config this test names
 mkdir -p "$ROOT/noproj/scripts/hooks"; cp "$SCRIPTS/lib.sh" "$ROOT/noproj/scripts/"; cp "$SCRIPTS/hooks/no-menu-hook.sh" "$ROOT/noproj/scripts/hooks/"
 HOOK="$ROOT/noproj/scripts/hooks/no-menu-hook.sh"
-export CM_HOME="$ROOT/home"; mkdir -p "$CM_HOME"
+export CM_HOME="$ROOT/home" HOME="$ROOT/h"; mkdir -p "$CM_HOME" "$HOME"
 printf 'owner:\n  asks: page\n' > "$ROOT/page.yaml"
 printf 'owner:\n  asks: menu\n' > "$ROOT/menu.yaml"
 printf 'project:\n  name: x\n' > "$ROOT/unset.yaml"
+printf 'owner:\n  asks: pgae\n' > "$ROOT/typo.yaml"
+printf 'owner: [unclosed\n  asks: : :\n' > "$ROOT/broken.yaml"
 CWD="/home/user/plugly/workspaces/acme-app/lane"
-run() { # $1 = config, $2 = tool, $3 = cwd, $4 = event
-  jq -n --arg t "$2" --arg w "$3" --arg e "${4:-PreToolUse}" '{hook_event_name:$e,tool_name:$t,cwd:$w,tool_input:{questions:[{question:"which?"}]}}' | CM_CONFIG="$1" "$HOOK"
+payload() { jq -n --arg t "$1" --arg w "$2" --arg e "${3:-PreToolUse}" '{hook_event_name:$e,tool_name:$t,cwd:$w,tool_input:{questions:[{question:"which?"}]}}'; }
+# a bin dir with the tools the hook needs and NO jq
+mkdir -p "$ROOT/nojq"; for t in bash env cat grep sed tr dirname basename printf git head awk sort wc date id mktemp rm mkdir yq; do p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$ROOT/nojq/$t"; done
+verdict() { # stdin = payload; $1 = config; optional env via VERDICT_ENV; prints deny-json | deny-exit2 | allow
+  local out rc err
+  err="$ROOT/stderr.txt"
+  out="$(CM_CONFIG="$1" "${HOOKRUN[@]}" 2>"$err")"; rc=$?
+  if [ "$rc" = 2 ] && [ -s "$err" ] && [ -z "$out" ]; then echo deny-exit2
+  elif [ "$rc" = 0 ] && [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" = deny ]; then echo deny-json
+  elif [ "$rc" = 0 ] && [ -z "$out" ]; then echo allow
+  else echo "odd(rc=$rc)"; fi
 }
-want() { # $1 = deny|allow, $2 = label, then the run args
-  local exp="$1" label="$2" out got=allow; shift 2
-  out="$(run "$@")"
-  [ -n "$out" ] && got=deny
-  if [ "$got" = deny ] && [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" != deny ]; then got=malformed; fi
-  if [ "$got" = "$exp" ]; then echo "ok   $exp: $label"; else echo "FAIL want $exp got $got: $label"; fail=1; fi
+HOOKRUN=("$HOOK")
+want() { # $1 = expected, $2 = label, $3 = config, stdin = payload
+  local got; got="$(verdict "$3")"
+  if [ "$got" = "$1" ]; then echo "ok   $1: $2"; else echo "FAIL want $1 got $got: $2"; fail=1; fi
 }
-want deny  "menu tool with owner.asks page" "$ROOT/page.yaml" AskUserQuestion "$CWD"
-want allow "menu tool with owner.asks menu" "$ROOT/menu.yaml" AskUserQuestion "$CWD"
-want allow "menu tool with owner.asks unset" "$ROOT/unset.yaml" AskUserQuestion "$CWD"
-want allow "another tool with owner.asks page" "$ROOT/page.yaml" Bash "$CWD"
-want allow "menu tool, session outside the project" "$ROOT/page.yaml" AskUserQuestion /home/user/other-project
-want allow "menu tool, PostToolUse event" "$ROOT/page.yaml" AskUserQuestion "$CWD" PostToolUse
-out="$(CM_OWNER_ASKS=menu run "$ROOT/page.yaml" AskUserQuestion "$CWD")"
-[ -z "$out" ] && echo "ok   allow: env CM_OWNER_ASKS=menu beats the config" || { echo "FAIL env override"; fail=1; }
-out="$(CM_OWNER_ASKS=page run "$ROOT/unset.yaml" AskUserQuestion "$CWD")"
-[ -n "$out" ] && echo "ok   deny: env CM_OWNER_ASKS=page beats the config" || { echo "FAIL env override page"; fail=1; }
-[ -z "$(printf 'not json' | CM_CONFIG="$ROOT/page.yaml" "$HOOK")" ] && echo "ok   garbage input allowed" || { echo "FAIL garbage input"; fail=1; }
-out="$(run "$ROOT/page.yaml" AskUserQuestion "$CWD")"
+echo "--- decided"
+payload AskUserQuestion "$CWD" | want deny-json  "menu tool, owner.asks page" "$ROOT/page.yaml"
+payload AskUserQuestion "$CWD" | want allow      "menu tool, owner.asks menu" "$ROOT/menu.yaml"
+payload AskUserQuestion "$CWD" | want allow      "menu tool, owner.asks unset" "$ROOT/unset.yaml"
+payload Bash "$CWD"            | want allow      "another tool, owner.asks page" "$ROOT/page.yaml"
+payload AskUserQuestion /home/user/other-project | want allow "menu tool, session outside the project" "$ROOT/page.yaml"
+payload AskUserQuestion "$CWD" PostToolUse | want allow "menu tool, PostToolUse event" "$ROOT/page.yaml"
+payload AskUserQuestion "$CWD" | CM_OWNER_ASKS=menu want allow "env CM_OWNER_ASKS=menu beats the config" "$ROOT/page.yaml"
+echo "--- cannot decide: the menu tool is denied (exit 2, reason on stderr)"
+payload AskUserQuestion "$CWD" | want deny-exit2 "owner.asks is neither menu nor page" "$ROOT/typo.yaml"
+payload AskUserQuestion "$CWD" | want deny-exit2 "the config does not parse" "$ROOT/broken.yaml"
+printf '{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","cwd":"%s","tool_input":{"questions":[' "$CWD" | want deny-exit2 "a truncated payload that names the menu tool" "$ROOT/menu.yaml"
+HOOKRUN=(env PATH="$ROOT/nojq" bash "$HOOK")
+payload AskUserQuestion "$CWD" | want deny-exit2 "jq is not installed" "$ROOT/menu.yaml"
+payload Bash "$CWD"            | want allow       "jq is not installed, but the tool is unrelated" "$ROOT/page.yaml"
+HOOKRUN=("$HOOK")
+mkdir -p "$ROOT/nolib/scripts/hooks"; cp "$SCRIPTS/hooks/no-menu-hook.sh" "$ROOT/nolib/scripts/hooks/"
+HOOKRUN=("$ROOT/nolib/scripts/hooks/no-menu-hook.sh")
+payload AskUserQuestion "$CWD" | want deny-exit2 "lib.sh is not beside the hook" "$ROOT/menu.yaml"
+payload Bash "$CWD"            | want allow       "lib.sh is missing, but the tool is unrelated" "$ROOT/menu.yaml"
+mkdir -p "$ROOT/badlib/scripts/hooks"; cp "$SCRIPTS/hooks/no-menu-hook.sh" "$ROOT/badlib/scripts/hooks/"; printf 'return 1\n' > "$ROOT/badlib/scripts/lib.sh"
+HOOKRUN=("$ROOT/badlib/scripts/hooks/no-menu-hook.sh")
+payload AskUserQuestion "$CWD" | want deny-exit2 "lib.sh does not load" "$ROOT/menu.yaml"
+printf 'x=1\n' > "$ROOT/badlib/scripts/lib.sh"
+payload AskUserQuestion "$CWD" | want deny-exit2 "lib.sh loads but is not the expected library" "$ROOT/menu.yaml"
+HOOKRUN=("$HOOK")
+echo "--- unrelated input is never blocked"
+[ "$(printf 'not json' | CM_CONFIG="$ROOT/page.yaml" "$HOOK" 2>/dev/null; echo "rc=$?")" = "rc=0" ] && echo "ok   garbage input that does not name the menu tool is allowed" || { echo "FAIL garbage input"; fail=1; }
+echo "--- the refusal"
+out="$(payload AskUserQuestion "$CWD" | CM_CONFIG="$ROOT/page.yaml" "$HOOK")"
 printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'owner-ask.sh add' && echo "ok   the refusal points to owner-ask.sh" || { echo "FAIL refusal text"; fail=1; }
+err="$(payload AskUserQuestion "$CWD" | CM_CONFIG="$ROOT/typo.yaml" "$HOOK" 2>&1 >/dev/null)"
+printf '%s' "$err" | grep -q 'cannot decide' && echo "ok   a cannot-decide denial says why on stderr" || { echo "FAIL stderr reason"; fail=1; }
 exit $fail

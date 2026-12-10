@@ -460,6 +460,24 @@ cm_page_command_ok() {
   return 0
 }
 
+# cm_in_project_scope <cwd>: true when a session in <cwd> is inside this project's checkouts: the path matches
+# worktrees.path_match (CM_PATH_MATCH), or its git origin is a repo of github.org (exclude patterns left out). Used by the
+# hooks, so a hook installed globally changes nothing in another project.
+cm_in_project_scope() {
+  local cwd="${1:-}" url
+  [ -n "$cwd" ] || return 1
+  if [ -n "${CM_PATH_MATCH:-}" ]; then
+    shopt -s nocasematch
+    if [[ "$cwd/" =~ $CM_PATH_MATCH ]]; then shopt -u nocasematch; return 0; fi
+    shopt -u nocasematch
+  fi
+  if [ -d "$cwd" ] && command -v git >/dev/null 2>&1; then
+    url="$(git -C "$cwd" remote get-url origin 2>/dev/null || true)"
+    if [ -n "$url" ] && cm_org_slug "$url" >/dev/null 2>&1; then return 0; fi
+  fi
+  return 1
+}
+
 # cm_org_slug <remote-url>: prints "owner/name" when the remote is a repo of
 # the configured org ($CM_ORG) that no exclude glob matches, else prints
 # nothing, returns 1. An empty $CM_ORG matches nothing, and neither does a
