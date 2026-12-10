@@ -18,11 +18,11 @@ below stop that.
 `review.max_rounds` (default 3) in the config. Before a review starts, the concertmaster records it:
 
 ```bash
-scripts/review-round.sh <repo> <pr> <head-sha>     # records the round, or prints "cap reached: rule the residual risk or stop"
-scripts/review-round.sh <repo> <pr>                # how many rounds so far
+scripts/review-round.sh <repo> <pr> <head-sha> --round <N>   # records the round, or prints "cap reached: rule the residual risk or stop"
+scripts/review-round.sh <repo> <pr>                          # how many rounds so far
 ```
 
-A head already recorded is the same round, so a re-run is free. A refused round is not recorded. At the cap, the
+The head is the full 40 character sha; a short one is refused. The state is keyed on `org/repo#number`, and `--round <N>` (the round the PR's own record says this is) makes a lost state file refuse instead of restarting the cap (`--reset` only when the loss is known and accepted). The cap is at most 3. A head already recorded is the same round, so a re-run is free. A refused round is not recorded. At the cap, the
 concertmaster does one of two things and says which on the PR:
 
 1. Writes the residual risk (what is still open, why it is acceptable now, who owns the follow-up) and proceeds.
