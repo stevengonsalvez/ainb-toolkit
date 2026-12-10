@@ -100,6 +100,19 @@ B 'gh pr ready 12 -R ghe.example.com/AcmeOrg/acme-app'    | want allow      "the
 B 'gh pr ready 12 -R acme-app'                            | want deny-exit2 "-R with no owner is not readable" "$P"
 noreceipts; receipt cutover true 10 12
 B 'gh pr ready 012'                                       | want allow "012 with a fresh receipt for #12: integer compare" "$P"
+echo "--- round 3: a tab or newline separator, -R=x, a mid-word quote, *.github.com"
+TAB=$'\t'; NL=$'\n'; noreceipts
+B "gh pr${TAB}ready 12"                                   | want deny-json  "a TAB between pr and ready (the filter runs on the decoded command)" "$P"
+B "gh${TAB}pr ready 12"                                   | want deny-json  "a tab after gh" "$P"
+B "gh pr${NL}ready 12"                                    | want deny-exit2 "a NEWLINE between the words" "$P"
+B 'gh pr ready 12 -R=AcmeOrg/acme-app'                    | want deny-json  "-R=x (one leading = stripped from an attached short-flag value)" "$P"
+B 'gh pr ready 12 -R "AcmeOrg/acme-app"x'                 | want deny-exit2 "a quote that closes mid-word" "$P"
+B 'gh pr ready 12 -R A"cmeOrg/acme-app"'                  | want deny-exit2 "a quote that opens mid-word" "$P"
+B 'gh pr ready 12 -R www.github.com/AcmeOrg/acme-app'     | want deny-json  "-R www.github.com/o/r: every *.github.com host is github.com" "$P"
+B 'gh pr ready https://www.github.com/AcmeOrg/acme-app/pull/12' | want deny-json "the URL form on www.github.com" "$P"
+B 'gh pr ready 12 -R ghe.example.com/AcmeOrg/acme-app'    | want allow "a different host is still another repository" "$P"
+err="$(B 'echo "gh pr ready 12"' | CM_CONFIG="$P" "$HOOK" 2>&1 >/dev/null)"
+printf '%s' "$err" | grep -q 'git commit -F' && echo "ok   the message for a first word that is not gh names git commit -F" || { echo "FAIL commit -F hint"; fail=1; : > "$ROOT/failed"; }
 echo "--- one head read for the whole call, whatever the number of receipts"
 noreceipts; for s in a b c d; do receipt "$s" false 10 12; done
 rm -f "$ROOT/gh.calls"

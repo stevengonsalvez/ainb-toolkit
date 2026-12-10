@@ -21,15 +21,18 @@
 set -u
 input="$(cat 2>/dev/null || true)"
 deny_hard() { printf 'ready-gate-hook: a ready call is denied: %s\n' "$1" >&2; exit 2; }
-dequote() { printf '%s' "$1" | tr -d "\\\\'\""; }
+# de-quote: JSON escapes for a tab, newline or return (a raw payload) and the characters themselves (a decoded command) become spaces, then
+# quotes and backslashes are removed, so `gh pr<TAB>ready` is the words gh pr ready
+dequote() { printf '%s' "$1" | sed -e 's/\\[tnr]/ /g' | tr '\t\r\n' '   ' | tr -d "\\\\'\""; }
 GUARDED() { # the de-quoted text holds gh with ready, or the ready mutation
   local t; t="$(dequote "$1")"
   printf '%s' "$t" | grep -q 'markPullRequestReadyForReview' && return 0
   printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)' && printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])ready([^A-Za-z0-9_-]|$)'
 }
-GUARDED "$input" || exit 0
-command -v jq >/dev/null 2>&1 || deny_hard "jq is not installed, so the call cannot be read"
-tool="$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)" || deny_hard "the payload is not JSON"
+# The filter that decides whether a command is this hook's business runs on the command AFTER jq has decoded it (a tab or a newline
+# between words is then a plain separator). The loose read of the raw payload is only the path where jq cannot be used.
+if ! command -v jq >/dev/null 2>&1; then GUARDED "$input" && deny_hard "jq is not installed, so the call cannot be read"; exit 0; fi
+tool="$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)" || { GUARDED "$input" && deny_hard "the payload is not JSON"; exit 0; }
 [ "$tool" = Bash ] || exit 0
 event="$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)"
 [ "$event" = "" ] || [ "$event" = PreToolUse ] || exit 0

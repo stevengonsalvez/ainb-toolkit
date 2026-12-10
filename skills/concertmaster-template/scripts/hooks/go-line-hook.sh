@@ -27,11 +27,13 @@
 set -u
 input="$(cat 2>/dev/null || true)"
 deny_hard() { printf 'go-line-hook: a comment command is denied because this hook cannot decide: %s\n' "$1" >&2; exit 2; }
-dequote() { printf '%s' "$1" | tr -d "\\\\'\""; }
+# de-quote: JSON escapes for a tab, newline or return (a raw payload) and the characters themselves (a decoded command) become spaces, then
+# quotes and backslashes are removed, so `gh issue<TAB>comment` is the words gh issue comment
+dequote() { printf '%s' "$1" | sed -e 's/\\[tnr]/ /g' | tr '\t\r\n' '   ' | tr -d "\\\\'\""; }
 GH_RE='(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)'
 GUARDED() { # the de-quoted text holds gh with a comment, a comments path, graphql or addComment, or cm-post.sh with comment
   local t; t="$(dequote "$1")"
-  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[ /])comments?($|[ /?])|(^|[ /])graphql($|[ ?])|addComment' && return 0
+  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]/])comments?($|[[:space:]/?])|(^|[[:space:]/])graphql($|[[:space:]?])|addComment' && return 0
   printf '%s' "$t" | grep -q 'cm-post\.sh' && printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])comment($|[^A-Za-z0-9_-])' && return 0
   return 1
 }
@@ -41,9 +43,10 @@ CANPOST() { # without jq: only a command that can post
   printf '%s' "$t" | grep -q 'cm-post\.sh' && return 0
   return 1
 }
-GUARDED "$input" || exit 0
+# The filter that decides whether a command is this hook's business runs on the command AFTER jq has decoded it (a tab or a newline
+# between words is then a plain separator). The loose read of the raw payload is only the path where jq cannot be used.
 if ! command -v jq >/dev/null 2>&1; then CANPOST "$input" && deny_hard "jq is not installed (a command that can post a comment was found)"; exit 0; fi
-tool="$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)" || deny_hard "the payload is not JSON"
+tool="$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)" || { GUARDED "$input" && deny_hard "the payload is not JSON"; exit 0; }
 [ "$tool" = Bash ] || exit 0
 event="$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)"
 [ "$event" = "" ] || [ "$event" = PreToolUse ] || exit 0
