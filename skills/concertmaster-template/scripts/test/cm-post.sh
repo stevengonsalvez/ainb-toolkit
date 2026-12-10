@@ -120,6 +120,14 @@ mv "$LOG" "$ROOT/posts.keep"; mkdir "$LOG"
 check "an audit line that cannot be written exits 1 (the post is kept, the failure is not silent)" '[ "$RC" = 1 ]'
 rmdir "$LOG"; mv "$ROOT/posts.keep" "$LOG"
 
+echo "--- a lane posts its own line with --no-prefix"
+: > "$BODYLOG"
+"$P" comment acme-app 40 --no-prefix "in-session review: /review APPROVED at 0123456789012345678901234567890123456789" >/dev/null 2>&1; RC=$?
+check "--no-prefix: the line is posted exactly as given, no prefix" '[ "$RC" = 0 ] && [ "$(head -n 1 "$BODYLOG")" = "in-session review: /review APPROVED at 0123456789012345678901234567890123456789" ]'
+G4="$(calls "$GHLOG")"
+"$P" comment acme-app 40 --no-prefix "a $EM b" >/dev/null 2>&1; A=$?
+check "--no-prefix still refuses a banned character before any call" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G4" ]'
+
 echo "--- refusals"
 G0="$(calls "$GHLOG")"
 TOK="ghp_$(printf 'a%.0s' $(seq 1 36))"   # built at run time: no token-shaped literal in the file

@@ -3,9 +3,11 @@
 # a banned-character check BEFORE anything is posted, the concertmaster's own prefix on every comment (the watcher,
 # scripts/comment-watch.sh, skips it), an optional pointer to a lane terminal, and one audit line in the post log.
 #
-#   scripts/cm-post.sh comment <repo> <number> [--send <terminal-handle> [--host <name>]] <text | ->
+#   scripts/cm-post.sh comment <repo> <number> [--no-prefix] [--send <terminal-handle> [--host <name>]] <text | ->
 #
-# "-" reads the text from stdin. The text is posted as `<post.own_prefix><text>`.
+# "-" reads the text from stdin. The text is posted as `<post.own_prefix><text>`. A lane posting its own line (the
+# in-session review line, references/lanes.md) passes --no-prefix: the line is posted exactly as given, and every other check
+# still runs. The concertmaster never passes it, so its posts always carry the prefix the watcher looks for.
 #
 # Order, and what stops it:
 #   1. the repo is one of this project's (github.only_repos, exclude globs): else exit 2
@@ -32,15 +34,16 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 
 die() { printf 'cm-post: %s\n' "$1" >&2; exit "${2:-1}"; }
-case "${1:-}" in -h|--help) sed -n '2,31p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,34p' "$0"; exit 0 ;; esac
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
-[ "${1:-}" = comment ] || die "usage: cm-post.sh comment <repo> <number> [--send <handle> [--host <name>]] <text | ->" 2
+[ "${1:-}" = comment ] || die "usage: cm-post.sh comment <repo> <number> [--no-prefix] [--send <handle> [--host <name>]] <text | ->" 2
 shift
 [ $# -ge 3 ] || die "usage: cm-post.sh comment <repo> <number> [--send <handle> [--host <name>]] <text | ->" 2
 repo="$1"; num="$2"; shift 2
-handle=""; host="local"; text=""; have_text=0
+handle=""; host="local"; text=""; have_text=0; noprefix=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --no-prefix) noprefix=1; shift ;;
     --send) [ $# -ge 2 ] || die "usage: --send needs a terminal handle" 2; handle="$2"; shift 2 ;;
     --host) [ $# -ge 2 ] || die "usage: --host needs a name" 2; host="$2"; shift 2 ;;
     *) [ "$have_text" = 0 ] || die "usage: one text only (quote it)" 2; text="$1"; have_text=1; shift ;;
@@ -58,6 +61,7 @@ if cm_repo_excluded "$repo"; then die "refused: $repo is not one of this project
 
 # 2. banned characters, before any call
 prefix="$(cm_cfg .post.own_prefix '[cm] ')"
+[ "$noprefix" = 0 ] || prefix=""
 body="$prefix$text"
 bans=()
 if [ -n "${CM_POST_BANNED+x}" ]; then

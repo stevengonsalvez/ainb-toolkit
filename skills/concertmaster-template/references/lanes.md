@@ -757,9 +757,15 @@ docs-only included). pr-sweeper merges nothing whose current head has no such co
 1. Pick the tool: `/codex:review` where Codex works on this host (the codex plugin is set up
    and answers), otherwise `/review`. The second agent family reviews only; it does not write code.
 2. Fix or answer every finding (Medium or worse: fix in the code and push ONE batch; Minor:
-   fix or answer in the PR). After a push the head is new: re-run the review on the new head.
-3. Post ONE PR comment per head, exactly this one line, with `gh pr comment <N> --body-file
-   <file in your own scratchpad>`:
+   fix or answer in the PR). After a push the head is new: re-run the review on the new head, within the round cap: a
+   PR gets at most `review.max_rounds` (3) review rounds, one per head. Start each round with
+   `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (the full 40 character head; `references/review-briefs.md`):
+   round 1 carries the threat model and the full acceptance list, rounds 2 and 3 read the delta only. A refusal
+   (`cap reached: rule the residual risk or stop`) means no further round: report it in your worktree comment and let the
+   concertmaster write the residual risk. Every finding goes in ONE comment per head.
+3. Post ONE PR comment per head, exactly this one line, through the posting helper (it refuses a banned character
+   and a credential-shaped text before anything is posted, and writes the audit line; a lane passes `--no-prefix` so the
+   line stays exactly as below), `scripts/cm-post.sh comment <repo> <N> --no-prefix -` with the line on stdin:
 
    ```text
    in-session review: <tool> <verdict> at <sha>
@@ -773,7 +779,7 @@ docs-only included). pr-sweeper merges nothing whose current head has no such co
    findings and how each Medium-or-worse was fixed in the PR body or in a separate earlier
    comment, never in this line.
 
-4. Re-run and re-post on EVERY new head, including a merge of main into the branch. Only
+4. Re-run and re-post on every new head inside the round cap above, including a merge of main into the branch. Only
    `APPROVED` at the current head counts for the gate. The comment must come from a login in
    `merge.in_session_review_authors`.
 5. Set `cm:merge-ready #<PR> <sha12>` with the sha12 equal to the first 12 characters of the comment's sha, and keep it at
