@@ -10,7 +10,12 @@
 # The newest id seen (own posts included) is kept in $CM_HOME/comment-watch/<repo>-<number>.last, so the next run
 # prints only what came after. A first run prints every lane comment. --stdin keeps no state and prints all of them.
 #
-# Config: post.own_prefix (default "[cm] "). Env CM_GH_TIMEOUT (default 60 s per gh call).
+# An own post needs BOTH: the body starts with post.own_prefix AND the author login is post.own_login (env CM_OWN_LOGIN
+# wins; compared ignoring case). A third party who starts a comment with the prefix is therefore still emitted. With no
+# own_login configured nothing can be proven to be an own post, so every comment is emitted and one warning says so.
+#
+# Config: post.own_prefix (default "[cm] "), post.own_login. Env CM_GH_TIMEOUT (a positive whole number of seconds,
+# default 60, per gh call).
 # Exit: 0 ran (nothing to print is not an error); 1 gh failed or the input was not a comment list; 2 usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -20,20 +25,25 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 die() { printf 'comment-watch: %s\n' "$1" >&2; exit "${2:-1}"; }
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
 prefix="$(cm_cfg .post.own_prefix '[cm] ')"
+own="${CM_OWN_LOGIN-$(cm_cfg .post.own_login)}"
+own="$(printf '%s' "$own" | tr '[:upper:]' '[:lower:]')"
+if [ -z "$own" ]; then cm_warn "comment-watch: post.own_login is not set: no comment can be proven to be an own post, so all are emitted"
+elif ! [[ $own =~ ^[a-z0-9][a-z0-9-]*(\[bot\])?$ ]]; then die "post.own_login '$own' is not a GitHub login" 2; fi
+TMO="${CM_GH_TIMEOUT:-60}"; [[ $TMO =~ ^[1-9][0-9]*$ ]] || die "CM_GH_TIMEOUT must be a positive whole number of seconds, got '$TMO'" 2
 
 # filter <after-id>: a JSON comment list on stdin; prints the lane comments newer than the id, then "NEWEST <id>"
 filter() {
-  jq -r --arg p "$prefix" --argjson after "$1" '
+  jq -r --arg p "$prefix" --arg own "$own" --argjson after "$1" '
     (if type == "array" then . else error("not a list") end) as $all
     | ($all | map(select(type == "object" and (.id | type) == "number")) | sort_by(.id)) as $c
     | ($c[] | select(.id > $after)
-        | select((.body // "" | sub("^\\s+"; "")) | startswith($p) | not)
+        | select(((.body // "" | sub("^\\s+"; "")) | startswith($p)) and ($own != "") and (((.user.login // "") | ascii_downcase) == $own) | not)
         | "\(.id) \(.user.login // "unknown") \((.body // "" | (split("\n")[0] // "") | gsub("[[:cntrl:]]"; " ") | .[0:200]))"),
       "NEWEST \(($c | map(.id) | max) // $after)"'
 }
 
 case "${1:-}" in
-  -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
   --stdin)
     [ $# -eq 1 ] || die "usage: comment-watch.sh --stdin" 2
     out="$(filter 0)" || die "the input is not a comment list" 1
@@ -52,7 +62,7 @@ case "${1:-}" in
     [[ $after =~ ^[0-9]+$ ]] || after=0
     err="$(mktemp "${TMPDIR:-/tmp}/cm-comment-watch.XXXXXX")" || die "cannot create a temp file" 1
     trap 'rm -f -- "${err:?}"' EXIT
-    raw="$(cm_timeout "${CM_GH_TIMEOUT:-60}" gh api --paginate "repos/$CM_ORG/$repo/issues/$num/comments?per_page=100" 2>"$err")" \
+    raw="$(cm_timeout "$TMO" gh api --paginate "repos/$CM_ORG/$repo/issues/$num/comments?per_page=100" 2>"$err")" \
       || die "gh read of $CM_ORG/$repo#$num failed: $(head -c 200 "$err" | tr '\n' ' ')" 1
     out="$(printf '%s' "$raw" | jq -s 'add // []' | filter "$after")" || die "the reply was not a comment list" 1
     printf '%s\n' "$out" | grep -v '^NEWEST ' || true

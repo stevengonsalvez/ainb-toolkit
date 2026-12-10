@@ -26,7 +26,7 @@ STUB
 chmod +x "$ROOT/bin/gh"
 export PATH="$ROOT/bin:$PATH"
 CFG="$ROOT/config.yaml"
-{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n'; } > "$CFG"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n  own_login: "Operator"\n'; } > "$CFG"
 export CM_CONFIG="$CFG" CM_TEST=1   # the fixture declares no github.only_repos: only a test run may match repos without one
 PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
@@ -39,6 +39,7 @@ cat > "$COMMENTS" <<'JSON'
  {"id": 20, "user": {"login": "operator"}, "body": "[cm] ready gate passed, sent to the lane"},
  {"id": 40, "user": {"login": "operator"}, "body": "  [cm] indented own post"},
  {"id": 50, "user": {"login": "lane-b"}, "body": "mentions [cm] mid-sentence: still a lane comment"},
+ {"id": 55, "user": {"login": "lane-c"}, "body": "[cm] a third party who starts with the prefix is not the concertmaster"},
  {"id": "x", "user": {"login": "odd"}, "body": "no numeric id"},
  {"id": 60, "user": null, "body": null}
 ]
@@ -48,7 +49,8 @@ echo "--- own posts skipped, lane posts emitted"
 OUT="$("$W" acme-app 5 2>&1)"; RC=$?
 check "exit 0" '[ "$RC" = 0 ]'
 check "the lane comments are emitted oldest first, first line only" '[ "$(printf "%s\n" "$OUT" | sed -n 1p)" = "30 lane-a gates green at 1234567" ] && [ "$(printf "%s\n" "$OUT" | sed -n 2p)" = "50 lane-b mentions [cm] mid-sentence: still a lane comment" ]'
-check "the own posts (plain and indented) are not in the output" '! printf "%s" "$OUT" | grep -q "ready gate passed\|indented own post"'
+check "a third party that starts its comment with the prefix IS emitted (marker alone proves nothing, the author login is required too)" '[ "$(printf "%s\n" "$OUT" | sed -n 3p)" = "55 lane-c [cm] a third party who starts with the prefix is not the concertmaster" ]'
+check "the own posts (the prefix AND the configured login, any case, plain and indented) are not in the output" '! printf "%s" "$OUT" | grep -q "ready gate passed\|indented own post"'
 check "a null body and user are a row, not a crash; a non-numeric id is dropped" 'printf "%s" "$OUT" | grep -q "^60 unknown $" && ! printf "%s" "$OUT" | grep -q "no numeric id"'
 check "the newest id is remembered" '[ "$(cat "$CM_HOME/comment-watch/acme-app-5.last")" = 60 ]'
 
@@ -72,11 +74,20 @@ printf '{"message":"Not Found"}\n' > "$COMMENTS"
 check "a reply that is not a list exits 1 and keeps the mark" '[ "$RC" = 1 ] && [ "$(cat "$CM_HOME/comment-watch/acme-app-5.last")" = 90 ]'
 
 echo "--- stdin, prefix from config, usage"
-OUT="$(printf '[{"id":1,"user":{"login":"a"},"body":"hello"},{"id":2,"user":{"login":"b"},"body":"[cm] mine"}]' | "$W" --stdin)"
+OUT="$(printf '[{"id":1,"user":{"login":"a"},"body":"hello"},{"id":2,"user":{"login":"b"},"body":"[cm] mine"}]' | CM_OWN_LOGIN=b "$W" --stdin)"
 check "--stdin filters and keeps no state" '[ "$OUT" = "1 a hello" ] && [ ! -e "$CM_HOME/comment-watch/stdin.last" ]'
 { cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "ORCH: "\n'; } > "$ROOT/other.yaml"
-OUT="$(printf '[{"id":1,"user":{"login":"a"},"body":"ORCH: mine"},{"id":2,"user":{"login":"b"},"body":"[cm] not mine here"}]' | CM_CONFIG="$ROOT/other.yaml" "$W" --stdin)"
+OUT="$(printf '[{"id":1,"user":{"login":"a"},"body":"ORCH: mine"},{"id":2,"user":{"login":"b"},"body":"[cm] not mine here"}]' | CM_OWN_LOGIN=a CM_CONFIG="$ROOT/other.yaml" "$W" --stdin)"
 check "the prefix comes from post.own_prefix" '[ "$OUT" = "2 b [cm] not mine here" ]'
+echo "--- the login is required"
+OUT="$(printf '[{"id":1,"user":{"login":"operator"},"body":"[cm] mine"},{"id":2,"user":{"login":"x"},"body":"hello"}]' | CM_OWN_LOGIN="" "$W" --stdin 2>"$ROOT/warn.txt")"
+check "no own_login: nothing is proven own, every comment is emitted and one warning says so" '[ "$(printf "%s\n" "$OUT" | wc -l | tr -d " ")" = 2 ] && grep -q "own_login is not set" "$ROOT/warn.txt"'
+OUT="$(printf '[{"id":1,"user":{"login":"operator"},"body":"no prefix from the same account"}]' | "$W" --stdin)"
+check "the own login without the prefix is emitted (the marker is required too)" '[ "$OUT" = "1 operator no prefix from the same account" ]'
+printf '[]' | CM_OWN_LOGIN='bad login;x' "$W" --stdin >/dev/null 2>&1; A=$?
+CM_GH_TIMEOUT=0 "$W" acme-app 5 >/dev/null 2>&1; B=$?
+CM_GH_TIMEOUT=abc "$W" acme-app 5 >/dev/null 2>&1; C=$?
+check "a malformed own login and a zero or non-numeric timeout exit 2" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$C" = 2 ]'
 printf 'garbage' | "$W" --stdin >/dev/null 2>&1; A=$?
 "$W" acme-app >/dev/null 2>&1; B=$?
 "$W" "bad repo" 5 >/dev/null 2>&1; C=$?

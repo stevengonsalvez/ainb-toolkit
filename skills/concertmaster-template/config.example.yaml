@@ -401,7 +401,9 @@ review:
 
 # The one posting helper (scripts/cm-post.sh) and the comment watcher (scripts/comment-watch.sh). [script]
 post:
-  own_prefix: "[cm] "              # [script] put on every comment cm-post.sh posts; the watcher skips comments that start with it
+  own_prefix: "[cm] "              # [script] put on every comment cm-post.sh posts
+  own_login: ""                    # [script] the GitHub login the concertmaster posts as. The watcher skips a comment only when it starts with
+                                   # own_prefix AND its author is this login; empty: no comment is skipped (env CM_OWN_LOGIN wins)
   # Characters that must never reach a post: the check runs before any call, and a hit refuses with nothing posted.
   # A list; [] turns the check off. Default (this key unset): the em-dash. Env CM_POST_BANNED (one character per line) wins.
   # Left unset here because a round trip through yq turns the escape into the literal character, which config-check refuses.
