@@ -40,7 +40,8 @@ verdict() { # stdin = payload; $1 = config; optional env via VERDICT_ENV; prints
 HOOKRUN=("$HOOK")
 want() { # $1 = expected, $2 = label, $3 = config, stdin = payload
   local got; got="$(verdict "$3")"
-  if [ "$got" = "$1" ]; then echo "ok   $1: $2"; else echo "FAIL want $1 got $got: $2"; fail=1; fi
+  # `payload | want ...` runs want in a subshell: a flag variable set there is lost, so a failure is also recorded in a file
+  if [ "$got" = "$1" ]; then echo "ok   $1: $2"; else echo "FAIL want $1 got $got: $2"; fail=1; : > "$ROOT/failed"; fi
 }
 echo "--- decided"
 payload AskUserQuestion "$CWD" | want deny-json  "menu tool, owner.asks page" "$ROOT/page.yaml"
@@ -104,4 +105,4 @@ out="$(payload AskUserQuestion "$CWD" | CM_CONFIG="$ROOT/page.yaml" "$HOOK")"
 printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'owner-ask.sh add' && echo "ok   the refusal points to owner-ask.sh" || { echo "FAIL refusal text"; fail=1; }
 err="$(payload AskUserQuestion "$CWD" | CM_CONFIG="$ROOT/typo.yaml" "$HOOK" 2>&1 >/dev/null)"
 printf '%s' "$err" | grep -q 'cannot decide' && echo "ok   a cannot-decide denial says why on stderr" || { echo "FAIL stderr reason"; fail=1; }
-exit $fail
+[ "$fail" = 0 ] && [ ! -e "$ROOT/failed" ]
