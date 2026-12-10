@@ -1,200 +1,287 @@
 #!/usr/bin/env python3
-"""cmd-parse.py: read one shell command on stdin and print ONE JSON object saying what kind of guarded command it is.
+"""cmd-parse.py: read one shell command on stdin and print ONE JSON object saying whether it is READABLE and what it is.
 
-Used by the go-line and ready-gate hooks, so both read a command the same way. It never runs anything. The command is split the way
-a shell splits words (quotes kept, so a double quoted `$x` is told from a single quoted one); an operator, a pipe, a redirection or
-a here-document anywhere outside quotes makes the command not simple, and a hook denies a guarded command it cannot read.
+Used by the go-line and ready-gate hooks, so both read a command the same way. It never runs anything. The one rule: a command is
+readable only when it is ONE simple command whose first word is exactly `gh` (or the path of cm-post.sh), with no environment prefix,
+no wrapper, no comment character, no glob character (* ? [ ~) in an unquoted word, no operator, pipe, redirection, substitution or
+here-document, and every flag in a form this reader knows (`--flag value`, `--flag=value`, attached short flags such as -fbody=x).
+Anything else is `readable: false`, and a hook that finds a guarded command unreadable denies it.
 
 Output keys:
-  simple   true when the command is one plain command (no ; && || | < > ( ) and no unterminated quote)
-  prog     the program: gh, cm-post, or other
-  kind     ready (gh pr ready), comment (gh issue|pr comment), api-comment (gh api ... comments), graphql (gh api graphql),
-           cm-post-comment, cm-post-ready, or none
-  undo     true when --undo is one of the command's own arguments
-  repo     the repository named by -R/--repo, a URL or an API path, as given ("" when none)
-  number   the target number when it is a plain number or part of a URL or API path ("" when unknown)
-  unknown  true when the target is a variable, a substitution, a branch name or missing
-  body     {kind: inline|file|stdin|var|none, text: <the literal text, only when inline>}
-  posts    for gh api: true when the call writes (-X POST/PUT/PATCH, --method, -f/-F/--field/--raw-field, --input)
+  readable  true only for a command that meets all of the above
+  why       when not readable, the first reason (for the message)
+  prog      gh, cm-post or other
+  kind      ready (gh pr ready), comment (gh issue|pr comment), api-comment (gh api .../comments), graphql, cm-post-comment,
+            cm-post-ready, or none
+  undo      the LAST --undo / --undo=<bool> given (true or false)
+  host      the host of -R/--repo or a URL ("" when none given); a repository on another host is another repository
+  owner, repo  the repository, from -R/--repo, a URL or an API path ("" when none)
+  number    the target number as an integer string without leading zeros ("" when unknown); `unknown` is true when the target is a
+            variable, a substitution, a branch name or missing
+  body      {kind: inline|file|stdin|var|editor|none, text}: inline only when the text is a plain literal (no $ ` \\ and, unquoted, no glob)
+  posts     for gh api: true when the call writes
+  query     for gh api graphql: inline | file | stdin | none
 """
-import json, re, shlex, sys
+import json, re, sys
 
 cmd = sys.stdin.read()
-out = {"simple": False, "prog": "other", "kind": "none", "undo": False, "repo": "", "number": "", "unknown": False,
-       "body": {"kind": "none", "text": ""}, "posts": False}
-try:
-    lex = shlex.shlex(cmd, posix=False, punctuation_chars=True)
-    lex.whitespace_split = True
-    lex.commenters = ""
-    toks = list(lex)
-except ValueError:
+out = {"readable": False, "why": "", "prog": "other", "kind": "none", "undo": False, "host": "", "owner": "", "repo": "",
+       "number": "", "unknown": False, "body": {"kind": "none", "text": ""}, "posts": False, "query": "none"}
+
+def done(why=""):
+    if why and not out["why"]:
+        out["why"] = why
     print(json.dumps(out)); sys.exit(0)
-punct = re.compile(r"^[;&|<>()]+$")
-out["simple"] = bool(toks) and not any(punct.match(t) for t in toks) and "\n" not in cmd.strip()
+
+def unquoted_has(tok, chars):
+    """True when tok holds one of chars outside single and double quotes."""
+    q = ""
+    for c in tok:
+        if q:
+            if c == q: q = ""
+        elif c in "'\"": q = c
+        elif c in chars: return True
+    return False
+
+def tokenize(text):
+    """Split like a shell for READING only. Quotes are kept inside the word, also when they start mid-word (query="a b"); an operator
+    character outside quotes is a token of its own; a backslash outside quotes stays in the word. Raises ValueError for an open quote."""
+    toks = []; cur = ""; q = ""; i = 0
+    while i < len(text):
+        c = text[i]
+        if q:
+            cur += c
+            if c == q: q = ""
+            elif q == '"' and c == "\\" and i + 1 < len(text): cur += text[i + 1]; i += 1
+        elif c in "'\"": q = c; cur += c
+        elif c == "\\" and i + 1 < len(text): cur += c + text[i + 1]; i += 1
+        elif c.isspace():
+            if cur: toks.append(cur); cur = ""
+        elif c in ";&|<>()":
+            if cur: toks.append(cur); cur = ""
+            toks.append(c)
+        else: cur += c
+        i += 1
+    if q: raise ValueError("open quote")
+    if cur: toks.append(cur)
+    return toks
+
+try:
+    toks = tokenize(cmd)
+except ValueError:
+    done("an unterminated quote")
+if not toks: done("empty")
+if any(re.fullmatch(r"[;&|<>()]", t) for t in toks) or unquoted_has(cmd.strip(), "\n"):
+    done("an operator, pipe, redirection, here-document or more than one command")
+if any(t.startswith("#") for t in toks):
+    done("a comment character")
+if any(unquoted_has(t, "*?[~") for t in toks):
+    done("a glob character in an unquoted word")
+if re.search(r"`|\$\(", cmd):
+    pass  # a substitution inside a word makes that value unreadable (below); it does not make the command unreadable by itself
 
 def unquote(t):
-    """(literal text, readable) for one word: single quotes are literal, double quotes are literal when they hold no $ ` or backslash,
-    an unquoted word is literal when it holds only plain characters."""
+    """(text, literal) for one word: single quotes are literal, double quotes are literal when they hold no $ ` \\ or quote, an
+    unquoted word is literal when it holds only plain characters."""
     if len(t) >= 2 and t[0] == "'" and t[-1] == "'" and "'" not in t[1:-1]:
         return t[1:-1], True
     if len(t) >= 2 and t[0] == '"' and t[-1] == '"':
         inner = t[1:-1]
         return inner, not re.search(r'["$`\\]', inner)
-    return t, bool(re.fullmatch(r"[A-Za-z0-9._,:/@%+=#!?~^*-]+", t))
+    return t, bool(re.fullmatch(r"[A-Za-z0-9._,:/@%+=#!^-]+", t))
 
-if not toks:
-    print(json.dumps(out)); sys.exit(0)
-prog = toks[0].rsplit("/", 1)[-1]
-if prog == "gh":
+first = toks[0]
+if first == "gh":
     out["prog"] = "gh"
-elif prog == "cm-post.sh":
+elif re.fullmatch(r"(\./|/)?([A-Za-z0-9._/-]*/)?cm-post\.sh", first):
     out["prog"] = "cm-post"
 else:
-    # `cd x && gh ...` and the like are not simple: they were flagged above. A first word that is another program is not guarded.
-    print(json.dumps(out)); sys.exit(0)
+    done("the first word is not exactly gh or the path of cm-post.sh (an environment prefix, a wrapper, another program or a quoted command word)")
 
-def num_of(word):
-    """(repo, number, unknown) for a target word: a number, an issue or pull request URL, or something else (unknown)."""
-    lit, ok = unquote(word)
-    if ok and re.fullmatch(r"[0-9]+", lit):
-        return "", lit, False
-    m = re.fullmatch(r"https://github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/(?:issues|pull)/([0-9]+)(?:#.*)?", lit) if ok else None
-    if m:
-        return m.group(1), m.group(2), False
-    return "", "", True
-
-def flag_value(args, i, names):
-    """If args[i] is one of names (-R x, --repo x, --repo=x), return (value, consumed) else None."""
-    t = args[i]
-    for n in names:
-        if t == n and i + 1 < len(args):
-            return unquote(args[i + 1])[0], 2
-        if t.startswith(n + "=") and n.startswith("--"):
-            return unquote(t.split("=", 1)[1])[0], 1
-    return None
-
-args = toks[1:]
 if out["prog"] == "cm-post":
-    # scripts/cm-post.sh comment|ready ...: the helper reads, checks and refuses the body itself
+    args = toks[1:]
     if args and args[0] in ("comment", "ready"):
         out["kind"] = "cm-post-" + args[0]
-    print(json.dumps(out)); sys.exit(0)
+    out["readable"] = True
+    done()
 
-# gh: global flags may come before the subcommand; find the subcommand words
-i = 0; words = []; rest = []
-repo = ""
-while i < len(args):
-    fv = flag_value(args, i, ["-R", "--repo"])
-    if fv:
-        repo = fv[0]; i += fv[1]; continue
-    if args[i].startswith("-") and not words:
-        i += 1; continue
-    if len(words) < 2 and not args[i].startswith("-"):
-        words.append(args[i]); i += 1
-        if len(words) == 2: break
-        continue
-    break
+# ---- gh ----
+def parse_flags(args, spec):
+    """spec = {long: {name: bool|val}, short: {char: bool|val}}. Returns (flags [(name, value)], positionals, bad_reason)."""
+    flags = []; pos = []; bad = ""
+    i = 0
+    while i < len(args):
+        t = args[i]
+        if t.startswith("--"):
+            name, eq, val = t[2:].partition("=")
+            kind = spec["long"].get(name)
+            if kind is None:
+                bad = bad or "a flag this reader does not know: " + t; i += 1; continue
+            if kind == "bool":
+                flags.append((name, val if eq else "true")); i += 1
+            elif eq:
+                flags.append((name, val)); i += 1
+            elif i + 1 < len(args):
+                flags.append((name, args[i + 1])); i += 2
+            else:
+                bad = bad or "a flag with no value: " + t; i += 1
+        elif t.startswith("-") and len(t) > 1:
+            c = t[1]; kind = spec["short"].get(c)
+            if kind is None:
+                bad = bad or "a flag this reader does not know: " + t; i += 1; continue
+            if kind == "bool":
+                if len(t) > 2: bad = bad or "combined short flags: " + t
+                flags.append((c, "true")); i += 1
+            elif len(t) > 2:
+                flags.append((c, t[2:])); i += 1
+            elif i + 1 < len(args):
+                flags.append((c, args[i + 1])); i += 2
+            else:
+                bad = bad or "a flag with no value: " + t; i += 1
+        else:
+            pos.append(t); i += 1
+    return flags, pos, bad
+
+REPO_SPEC = {"long": {"repo": "val"}, "short": {"R": "val"}}
+READY_SPEC = {"long": {"repo": "val", "undo": "bool"}, "short": {"R": "val"}}
+COMMENT_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "editor": "bool", "web": "bool", "edit-last": "bool",
+                         "create-if-none": "bool"}, "short": {"R": "val", "b": "val", "F": "val", "e": "bool", "w": "bool"}}
+API_SPEC = {"long": {"method": "val", "field": "val", "raw-field": "val", "input": "val", "jq": "val", "header": "val", "paginate": "bool",
+                     "silent": "bool", "include": "bool", "hostname": "val", "cache": "val", "slurp": "bool", "template": "val",
+                     "verbose": "bool"}, "short": {"X": "val", "f": "val", "F": "val", "q": "val", "H": "val", "i": "bool", "t": "val"}}
+
+def parse_repo(v):
+    """(host, owner, repo) from [HOST/]OWNER/REPO or a URL; None when it is not readable."""
+    lit, ok = unquote(v)
+    if not ok: return None
+    lit = re.sub(r"^https://", "", lit).rstrip("/")
+    lit = re.sub(r"\.git$", "", lit)
+    parts = lit.split("/")
+    if len(parts) == 2 and all(re.fullmatch(r"[A-Za-z0-9._-]+", p) for p in parts): return "", parts[0], parts[1]
+    if len(parts) == 3 and re.fullmatch(r"[A-Za-z0-9.-]+", parts[0]) and all(re.fullmatch(r"[A-Za-z0-9._-]+", p) for p in parts[1:]):
+        return ("" if parts[0].lower() == "github.com" else parts[0]), parts[1], parts[2]
+    return None
+
+def set_repo(v):
+    r = parse_repo(v)
+    if r is None:
+        out["unknown"] = True; return False
+    out["host"], out["owner"], out["repo"] = r
+    return True
+
+def int_str(d): return str(int(d))
+
+def target(word):
+    """Set number (and repo, from a URL) from a target word: a number or an issue / pull request URL; else unknown."""
+    lit, ok = unquote(word)
+    if ok and re.fullmatch(r"[0-9]+", lit):
+        out["number"] = int_str(lit); return
+    m = re.fullmatch(r"https://([A-Za-z0-9.-]+)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/(?:issues|pull)/([0-9]+)(?:#.*)?", lit) if ok else None
+    if m:
+        out["host"] = "" if m.group(1).lower() == "github.com" else m.group(1)
+        out["owner"], out["repo"], out["number"] = m.group(2), m.group(3), int_str(m.group(4)); return
+    out["unknown"] = True
+
+args = toks[1:]
+# the subcommand words, with -R allowed in between (gh -R o/r pr ready 5, gh pr -R o/r ready 5)
+words = []; i = 0; pre_repo = None
+while i < len(args) and len(words) < 2:
+    t = args[i]
+    if t in ("-R", "--repo") and i + 1 < len(args):
+        pre_repo = args[i + 1]; i += 2; continue
+    if t.startswith("--repo="):
+        pre_repo = t.split("=", 1)[1]; i += 1; continue
+    if t.startswith("-"):
+        done("a flag before the subcommand that this reader does not know: " + t)
+    if not re.fullmatch(r"[a-z]+", t):
+        done("a subcommand word that is quoted or not a plain word: " + t)
+    words.append(t); i += 1
+    if words[0] == "api": break
 rest = args[i:]
-# the remaining arguments may still hold flags before the subcommand's second word (gh pr -R o/r ready 5)
-if len(words) == 1 and words[0] == "pr":
-    j = 0
-    while j < len(rest):
-        fv = flag_value(rest, j, ["-R", "--repo"])
-        if fv:
-            repo = fv[0]; j += fv[1]; continue
-        if not rest[j].startswith("-"):
-            words.append(rest[j]); rest = rest[:j] + rest[j + 1:]; break
-        j += 1
 sub = " ".join(words)
-out["repo"] = repo
-
-def scan_flags(rest):
-    """Collect the repo flag, the undo flag, positional words and the body from the arguments after the subcommand."""
-    pos = []; body = {"kind": "none", "text": ""}; undo = False; repo = ""; posts = False
-    k = 0
-    while k < len(rest):
-        t = rest[k]
-        fv = flag_value(rest, k, ["-R", "--repo"])
-        if fv:
-            repo = fv[0]; k += fv[1]; continue
-        if t == "--undo":
-            undo = True; k += 1; continue
-        fb = flag_value(rest, k, ["--body", "-b"])
-        if fb:
-            raw = rest[k + 1] if t in ("--body", "-b") else t.split("=", 1)[1]
-            lit, ok = unquote(raw)
-            body = {"kind": "inline", "text": lit} if ok else {"kind": "var", "text": ""}
-            k += fb[1]; continue
-        if t in ("--body-file", "-F") and k + 1 < len(rest) and t == "--body-file":
-            body = {"kind": "stdin" if unquote(rest[k + 1])[0] == "-" else "file", "text": ""}; k += 2; continue
-        if t.startswith("--body-file="):
-            body = {"kind": "stdin" if t.split("=", 1)[1] == "-" else "file", "text": ""}; k += 1; continue
-        if t in ("-f", "-F", "--field", "--raw-field"):
-            posts = True
-            if k + 1 < len(rest):
-                raw = rest[k + 1]
-                m = re.match(r"^body=(.*)$", raw, re.S)
-                if m:
-                    val = m.group(1)
-                    if t in ("-F", "--field") and val.startswith("@"):
-                        body = {"kind": "stdin" if val == "@-" else "file", "text": ""}
-                    else:
-                        lit, ok = unquote(val)
-                        body = {"kind": "inline", "text": lit} if ok else {"kind": "var", "text": ""}
-                elif raw[:1] in "'\"" and re.match(r"^['\"]body=", raw):
-                    # -f 'body=go' : the key is inside the quotes
-                    inner, ok = unquote(raw)
-                    mm = re.match(r"^body=(.*)$", inner, re.S)
-                    if mm:
-                        v = mm.group(1)
-                        if t in ("-F", "--field") and v.startswith("@"):
-                            body = {"kind": "stdin" if v == "@-" else "file", "text": ""}
-                        else:
-                            body = {"kind": "inline", "text": v} if ok else {"kind": "var", "text": ""}
-                k += 2; continue
-        if t in ("-X", "--method") and k + 1 < len(rest):
-            if unquote(rest[k + 1])[0].upper() in ("POST", "PUT", "PATCH"): posts = True
-            k += 2; continue
-        if t == "--input":
-            posts = True; body = {"kind": "file", "text": ""}; k += 2; continue
-        if t.startswith("-"):
-            k += 1; continue
-        pos.append(t); k += 1
-    return pos, body, undo, repo, posts
+if pre_repo is not None and not set_repo(pre_repo):
+    done("the -R value is not [HOST/]OWNER/REPO")
 
 if sub == "pr ready":
     out["kind"] = "ready"
-    pos, body, undo, r, _ = scan_flags(rest)
-    out["undo"] = undo; out["repo"] = r or repo
-    if pos:
-        rr, n, unk = num_of(pos[0]); out["number"] = n; out["unknown"] = unk
-        if rr and not out["repo"]: out["repo"] = rr
-    else:
-        out["unknown"] = True
+    flags, pos, bad = parse_flags(rest, READY_SPEC)
+    if bad: done(bad)
+    undo = False
+    for n, v in flags:
+        if n in ("R", "repo"):
+            if not set_repo(v): done("the -R value is not [HOST/]OWNER/REPO")
+        elif n == "undo":
+            if v not in ("true", "false"): done("--undo takes true or false")
+            undo = (v == "true")
+    out["undo"] = undo
+    if len(pos) > 1: done("more than one target")
+    if pos: target(pos[0])
+    else: out["unknown"] = True
+    out["readable"] = True; done()
 elif sub in ("issue comment", "pr comment"):
     out["kind"] = "comment"
-    pos, body, undo, r, _ = scan_flags(rest)
-    out["repo"] = r or repo; out["body"] = body
-    if pos:
-        rr, n, unk = num_of(pos[0]); out["number"] = n; out["unknown"] = unk
-        if rr and not out["repo"]: out["repo"] = rr
-    else:
-        out["unknown"] = True
-elif words and words[0] == "api":
-    # gh api <path> ...
-    path_tok = rest[0] if rest else (words[1] if len(words) > 1 else "")
-    pos, body, undo, r, posts = scan_flags(rest if words[:1] == ["api"] and len(words) == 1 else rest)
-    # words holds ["api", <first positional>] when the path came first
-    path = unquote(words[1])[0] if len(words) > 1 else (unquote(pos[0])[0] if pos else "")
-    out["posts"] = posts
+    flags, pos, bad = parse_flags(rest, COMMENT_SPEC)
+    if bad: done(bad)
+    body = {"kind": "none", "text": ""}; sources = 0
+    for n, v in flags:
+        if n in ("R", "repo"):
+            if not set_repo(v): done("the -R value is not [HOST/]OWNER/REPO")
+        elif n in ("b", "body"):
+            lit, ok = unquote(v); sources += 1
+            body = {"kind": "inline", "text": lit} if ok else {"kind": "var", "text": ""}
+        elif n in ("F", "body-file"):
+            sources += 1; lit, ok = unquote(v)
+            body = {"kind": "stdin" if (ok and lit == "-") else "file", "text": ""}
+        elif n in ("e", "editor", "w", "web", "edit-last", "create-if-none") and v == "true":
+            sources += 1; body = {"kind": "editor", "text": ""}
+    if sources > 1: done("more than one body source")
     out["body"] = body
+    if len(pos) > 1: done("more than one target")
+    if pos: target(pos[0])
+    else: out["unknown"] = True
+    out["readable"] = True; done()
+elif words and words[0] == "api":
+    flags, pos, bad = parse_flags(rest, API_SPEC)
+    if bad: done(bad)
+    path_tok = words[1] if len(words) > 1 else (pos.pop(0) if pos else "")
+    if pos: done("more than one path")
+    path = unquote(path_tok)[0] if path_tok else ""
+    posts = False; body = {"kind": "none", "text": ""}; query = "none"
+    for n, v in flags:
+        if n in ("X", "method"):
+            if unquote(v)[0].upper() in ("POST", "PUT", "PATCH", "DELETE"): posts = True
+        elif n == "input":
+            posts = True; body = {"kind": "stdin" if unquote(v)[0] == "-" else "file", "text": ""}
+            query = "stdin" if unquote(v)[0] == "-" else "file"
+        elif n in ("f", "raw-field", "F", "field"):
+            posts = True
+            m = re.match(r"^(['\"]?)([A-Za-z_][A-Za-z0-9_]*)=(.*)$", v, re.S)
+            if not m:
+                body = {"kind": "var", "text": ""} if "$" in v else body
+                continue
+            key = m.group(2); raw = m.group(3)
+            if m.group(1):
+                raw = raw[:-1] if raw.endswith(m.group(1)) else raw
+                lit, ok = raw, not re.search(r'[$`\\]', raw) if m.group(1) == '"' else True
+            else:
+                lit, ok = unquote(raw) if raw[:1] in "'\"" else (raw, bool(re.fullmatch(r"[A-Za-z0-9._,:/@%+=#!^-]*", raw)))
+                if raw[:1] in "'\"" and not ok: pass
+            special = n in ("F", "field") and lit.startswith("@")
+            kind_here = ("stdin" if lit == "@-" else "file") if special else ("inline" if ok else "var")
+            if key == "body": body = {"kind": kind_here, "text": lit if kind_here == "inline" else ""}
+            if key == "query":
+                # a query that starts with @ is read from a file (@-: stdin) whichever flag carried it: refuse to guess
+                query = ("stdin" if lit == "@-" else "file") if lit.startswith("@") else kind_here
+    out["posts"] = posts; out["body"] = body
     if path == "graphql":
-        out["kind"] = "graphql"
-        out["posts"] = bool(re.search(r"addComment|mutation", cmd))
+        out["kind"] = "graphql"; out["query"] = query
+        out["posts"] = query != "inline" or bool(re.search(r"addComment|mutation", cmd))   # a GraphQL read is a POST too: only the query decides
     else:
-        m = re.fullmatch(r"repos/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/(?:issues|pulls)/([0-9]+)/comments", path)
+        m = re.fullmatch(r"/?repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/(?:issues|pulls)/([0-9]+)/comments", path)
         if m:
-            out["kind"] = "api-comment"; out["repo"] = m.group(1); out["number"] = m.group(2)
-        elif re.search(r"/comments\b", path) or "$" in path or "`" in path:
+            out["kind"] = "api-comment"; out["owner"], out["repo"], out["number"] = m.group(1), m.group(2), int_str(m.group(3))
+        elif re.search(r"(^|/)comments?(/|$|\?)", path) or re.search(r"[$`]", path):
             out["kind"] = "api-comment"; out["unknown"] = True
-print(json.dumps(out))
+    out["readable"] = True; done()
+else:
+    out["readable"] = True; done()
