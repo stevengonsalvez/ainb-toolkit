@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
-# review-round.sh: the review cap. A pull request gets at most review.max_rounds review rounds (default 3), one round per
-# head. At the cap the concertmaster writes the residual risk and proceeds, or stops; it never opens another round.
+# review-round.sh: the review cap. A pull request gets at most review.max_rounds review rounds (default 3, and never more than
+# 3), one round per head. At the cap the concertmaster writes the residual risk and proceeds, or stops; it never opens another round.
 #
-#   scripts/review-round.sh <repo> <pr>                 # how many rounds are recorded; says "cap reached" at the cap
-#   scripts/review-round.sh <repo> <pr> <head-sha>      # start the round for this head: records it, or refuses past the cap
+#   scripts/review-round.sh <repo> <pr>                              # how many rounds are recorded; says "cap reached" at the cap
+#   scripts/review-round.sh <repo> <pr> <head> [--round N] [--reset] # start the round for this head: records it, or refuses past the cap
 #
-# Rounds are lines in $CM_HOME/review-rounds.jsonl: {repo, pr, head, at}. A head already recorded is the same round
-# (a re-run is a no-op, never a new round). Round 1 carries the threat model and the full acceptance list; rounds 2 and
-# 3 read the delta only (references/review-briefs.md).
+# <head> is the FULL 40 character lower case hex head sha; a short one is refused (two spellings of one head must never count
+# as two rounds, and a short sha can be matched by a second commit). Rounds are lines in $CM_HOME/review-rounds.jsonl:
+# {key, head, at}, where key is `<github.org>/<repo>#<pr>`, so the same repo name under another org or the same number in another repo is
+# another thread. A head already recorded is the same round (a re-run is a no-op, never a new round). Round 1 carries the threat
+# model and the full acceptance list; rounds 2 and 3 read the delta only (references/review-briefs.md).
 #
-# Exit: 0 a round was recorded or already was, or the count was read; 1 refused: the cap is reached and this head is a
-# new round (the line "cap reached: rule the residual risk or stop" is printed); 2 usage.
-# Config: review.max_rounds (whole number, 1 or more; default 3). Env CM_REVIEW_MAX_ROUNDS wins. Clock: CM_NOW.
+# --round N: the round the caller believes this is (it knows it from the PR's own record). When N is 2 or more the state must
+# already hold at least N-1 rounds for this PR: a missing or shortened state file (a wiped $CM_HOME, a restored backup) would
+# otherwise restart the count at 1 and hand out a fresh cap. It is then refused, unless --reset says the loss is known and accepted.
+# Reads and writes of the file run under a lock (a directory next to it), so two starts cannot both pass the cap.
+#
+# Exit: 0 a round was recorded or already was, or the count was read; 1 refused: the cap is reached and this head is a new round
+# (the line "cap reached: rule the residual risk or stop" is printed), or the state does not support --round N; 2 usage, a bad head, a
+# cap config above 3. Config: review.max_rounds (whole number 1 to 3; default 3). Env CM_REVIEW_MAX_ROUNDS wins. Clock: CM_NOW.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -19,44 +26,76 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 die() { printf 'review-round: %s\n' "$1" >&2; exit "${2:-1}"; }
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
-case "${1:-}" in -h|--help) sed -n '2,15p' "$0"; exit 0 ;; esac
-[ $# -ge 2 ] && [ $# -le 3 ] || die "usage: review-round.sh <repo> <pr> [<head-sha>]" 2
-repo="$1"; pr="$2"; head="${3:-}"
+case "${1:-}" in -h|--help) sed -n '2,25p' "$0"; exit 0 ;; esac
+pos=(); roundn=""; reset=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --round) [ $# -ge 2 ] || die "usage: --round needs a number" 2; roundn="$2"; shift 2 ;;
+    --reset) reset=1; shift ;;
+    -*) die "usage: review-round.sh <repo> <pr> [<head> [--round N] [--reset]]" 2 ;;
+    *) pos+=("$1"); shift ;;
+  esac
+done
+[ "${#pos[@]}" -ge 2 ] && [ "${#pos[@]}" -le 3 ] || die "usage: review-round.sh <repo> <pr> [<head> [--round N] [--reset]]" 2
+repo="${pos[0]}"; pr="${pos[1]}"; head="${pos[2]:-}"
 [[ $repo =~ ^[A-Za-z0-9._-]+$ ]] || die "usage: bad repo name" 2
 [[ $pr =~ ^[1-9][0-9]*$ ]] || die "usage: the pr is a number" 2
-if [ -n "$head" ]; then [[ $head =~ ^[0-9a-f]{7,40}$ ]] || die "usage: the head is a 7 to 40 character lower case hex sha" 2; fi
+[ -n "$CM_ORG" ] || die "github.org is not set: the state is keyed on org/repo#number" 2
+[[ $CM_ORG =~ ^[A-Za-z0-9._-]+$ ]] || die "github.org is not a plain name" 2
+if [ -n "$head" ]; then [[ $head =~ ^[0-9a-f]{40}$ ]] || die "usage: the head is the full 40 character lower case hex sha" 2; fi
+[ -z "$roundn" ] || [[ $roundn =~ ^[1-9]$ ]] || die "usage: --round is a number from 1 to 9" 2
+[ -z "$roundn" ] || [ -n "$head" ] || die "usage: --round goes with a head" 2
 max="${CM_REVIEW_MAX_ROUNDS:-$(cm_cfg .review.max_rounds 3)}"
-[[ $max =~ ^[1-9][0-9]*$ ]] || die "review.max_rounds must be a whole number of 1 or more, got '$max'" 2
+[[ $max =~ ^[1-9][0-9]*$ ]] || die "review.max_rounds must be a whole number of 1 to 3, got '$max'" 2
+[ "$max" -le 3 ] || die "review.max_rounds is $max: a cap above 3 is refused (the cap is 3)" 2
 FILE="$CM_HOME/review-rounds.jsonl"
 NOW="${CM_NOW:-$(date +%s)}"
-
-heads=""
-if [ -s "$FILE" ]; then
-  heads="$(jq -r --arg r "$repo" --argjson p "$pr" 'select(.repo == $r and .pr == $p) | .head' "$FILE" 2>/dev/null)" \
-    || die "$FILE is not a JSON lines file" 1
-fi
-n=0; [ -n "$heads" ] && n="$(printf '%s\n' "$heads" | sort -u | wc -l | tr -d ' ')"
+KEY="$CM_ORG/$repo#$pr"
 CAP="cap reached: rule the residual risk or stop"
 
+lock() {
+  local n=0
+  mkdir -p "$CM_HOME" 2>/dev/null || die "cannot create $CM_HOME" 1
+  while ! mkdir "$FILE.lock" 2>/dev/null; do
+    n=$((n + 1)); [ "$n" -le 100 ] || die "the review state is locked ($FILE.lock): another start is running" 1
+    sleep 0.1
+  done
+  trap 'rmdir "$FILE.lock" 2>/dev/null' EXIT
+}
+heads_of() { # the recorded heads for this key, one per line, sorted and unique
+  [ -s "$FILE" ] || return 0
+  jq -r --arg k "$KEY" 'select(.key == $k) | .head' "$FILE" 2>/dev/null | sort -u || return 1
+}
+
 if [ -z "$head" ]; then
-  printf 'rounds %s of %s for %s#%s\n' "$n" "$max" "$repo" "$pr"
+  heads="$(heads_of)" || die "$FILE is not a JSON lines file" 1
+  n=0; [ -n "$heads" ] && n="$(printf '%s\n' "$heads" | wc -l | tr -d ' ')"
+  printf 'rounds %s of %s for %s\n' "$n" "$max" "$KEY"
   [ "$n" -lt "$max" ] || echo "$CAP"
   exit 0
 fi
+
+lock
+if [ -s "$FILE" ] && ! jq -e . "$FILE" >/dev/null 2>&1; then die "$FILE is not a JSON lines file" 1; fi
+heads="$(heads_of)" || die "$FILE is not a JSON lines file" 1
+n=0; [ -n "$heads" ] && n="$(printf '%s\n' "$heads" | wc -l | tr -d ' ')"
 # the same head is the same round
 if [ -n "$heads" ] && printf '%s\n' "$heads" | grep -qxF -- "$head"; then
-  printf 'round already recorded for %s: %s of %s for %s#%s\n' "$head" "$n" "$max" "$repo" "$pr"
+  printf 'round already recorded for %s: %s of %s for %s\n' "$head" "$n" "$max" "$KEY"
   exit 0
 fi
+# a caller that says this is round N or later needs a state that holds N-1 rounds
+if [ -n "$roundn" ] && [ "$roundn" -ge 2 ] && [ "$n" -lt $((roundn - 1)) ] && [ "$reset" = 0 ]; then
+  [ -e "$FILE" ] && why="the state holds $n round(s) for $KEY" || why="there is no state file ($FILE)"
+  die "refused: this is round $roundn but $why; a lost or shortened state would restart the cap. Check the PR's own record; pass --reset only if the loss is known and accepted" 1
+fi
 if [ "$n" -ge "$max" ]; then
-  printf 'refused: %s#%s has had %s of %s rounds. %s\n' "$repo" "$pr" "$n" "$max" "$CAP"
+  printf 'refused: %s has had %s of %s rounds. %s\n' "$KEY" "$n" "$max" "$CAP"
   exit 1
 fi
-mkdir -p "$CM_HOME" 2>/dev/null || die "cannot create $CM_HOME" 1
-jq -nc --arg r "$repo" --argjson p "$pr" --arg h "$head" --argjson at "$NOW" '{repo: $r, pr: $p, head: $h, at: $at}' >> "$FILE" \
-  || die "cannot write $FILE" 1
+jq -nc --arg k "$KEY" --arg h "$head" --argjson at "$NOW" '{key: $k, head: $h, at: $at}' >> "$FILE" || die "cannot write $FILE" 1
 n=$((n + 1))
-printf 'round %s of %s for %s#%s (head %s)\n' "$n" "$max" "$repo" "$pr" "$head"
+printf 'round %s of %s for %s (head %s)\n' "$n" "$max" "$KEY" "$head"
 if [ "$n" = 1 ]; then echo "round 1: the threat model and the full acceptance list"; else echo "round $n: read the delta since the last head only"; fi
 [ "$n" -lt "$max" ] || echo "last round: at the cap the concertmaster writes the residual risk and proceeds, or stops"
 exit 0

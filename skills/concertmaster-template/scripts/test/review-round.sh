@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2016  # check bodies are single-quoted on purpose (eval-ed later) and read variables set outside them
-# review-round.sh (test): rounds are counted per repo and pull request, one per head. Round 3 passes and round 4 is
-# refused with "cap reached: rule the residual risk or stop"; the same head twice is one round; another PR or repo has
-# its own count; review.max_rounds in the config sets the cap; bad input exits 2 and records nothing.
-# Touches nothing outside a mktemp dir.
+# review-round.sh (test): rounds are counted per org/repo#number, one per FULL 40 character head. Round 3 passes and round 4 is
+# refused with "cap reached: rule the residual risk or stop"; a short head is refused and the same head twice is one round;
+# another PR, repo or org has its own count; a cap above 3 is refused; two parallel starts are serialised by a lock (the same
+# head records one round, two new heads under the cap record one); --round N refuses a state that does not hold N-1 rounds
+# (a missing state file included) unless --reset. Touches nothing outside a mktemp dir.
 #
 #   scripts/test/review-round.sh       # exit 0 when every case passes
 set -uo pipefail
@@ -25,40 +26,71 @@ bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 check() { if (eval "$2"); then ok "$1"; else bad "$1"; fi; }
 R="$SCRIPTS/review-round.sh"
 F="$CM_HOME/review-rounds.jsonl"
-H1=1111111; H2=2222222; H3=3333333; H4=4444444
+h() { printf '%040d' "$1"; }   # a full 40 character hex head: h 1, h 2, ...
+lines() { if [ -f "$F" ]; then wc -l < "$F" | tr -d ' '; else echo 0; fi; }
 
 echo "--- three rounds pass, the fourth is refused (default cap 3)"
-OUT1="$("$R" acme-app 7 $H1)"; RC1=$?
-OUT2="$("$R" acme-app 7 $H2)"; RC2=$?
-OUT3="$("$R" acme-app 7 $H3)"; RC3=$?
-OUT4="$("$R" acme-app 7 $H4)"; RC4=$?
-check "round 1 passes and says threat model and full acceptance list" '[ "$RC1" = 0 ] && printf "%s" "$OUT1" | grep -q "round 1 of 3" && printf "%s" "$OUT1" | grep -q "threat model and the full acceptance list"'
+OUT1="$("$R" acme-app 7 "$(h 1)")"; RC1=$?
+OUT2="$("$R" acme-app 7 "$(h 2)")"; RC2=$?
+OUT3="$("$R" acme-app 7 "$(h 3)")"; RC3=$?
+OUT4="$("$R" acme-app 7 "$(h 4)")"; RC4=$?
+check "round 1 passes and says threat model and full acceptance list" '[ "$RC1" = 0 ] && printf "%s" "$OUT1" | grep -q "round 1 of 3 for AcmeOrg/acme-app#7" && printf "%s" "$OUT1" | grep -q "threat model and the full acceptance list"'
 check "round 2 passes and says delta only" '[ "$RC2" = 0 ] && printf "%s" "$OUT2" | grep -q "round 2 of 3" && printf "%s" "$OUT2" | grep -q "delta"'
 check "round 3 passes and says it is the last round" '[ "$RC3" = 0 ] && printf "%s" "$OUT3" | grep -q "round 3 of 3" && printf "%s" "$OUT3" | grep -q "last round"'
 check "round 4 is refused with the cap line, exit 1" '[ "$RC4" = 1 ] && printf "%s" "$OUT4" | grep -q "cap reached: rule the residual risk or stop"'
-check "the refused round is not recorded" '[ "$(wc -l < "$F" | tr -d " ")" = 3 ]'
+check "the refused round is not recorded; the state is keyed on org/repo#number" '[ "$(lines)" = 3 ] && [ "$(jq -r .key "$F" | sort -u)" = "AcmeOrg/acme-app#7" ]'
 
-echo "--- read, repeat, scope"
+echo "--- the head is the full 40 characters, and one head is one round"
+H1="$(h 1)"
+"$R" acme-app 7 "${H1:0:7}" >/dev/null 2>&1; A=$?; "$R" acme-app 7 "${H1:0:12}" >/dev/null 2>&1; B=$?; "$R" acme-app 7 "$(printf 'A%.0s' $(seq 1 40))" >/dev/null 2>&1; C=$?
+check "a 7 or 12 character head and an upper case head are refused (exit 2), recording nothing" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$C" = 2 ] && [ "$(lines)" = 3 ]'
+check "the full head again is the same round: exit 0 at the cap, no new line" '"$R" acme-app 7 "$H1" >/dev/null; [ "$?" = 0 ] && [ "$(lines)" = 3 ]'
 check "the bare count says rounds 3 of 3 and cap reached" 'O="$("$R" acme-app 7)"; printf "%s" "$O" | grep -q "rounds 3 of 3" && printf "%s" "$O" | grep -q "cap reached: rule the residual risk or stop"'
-check "a head already recorded is no new round and still exits 0 at the cap" '"$R" acme-app 7 $H2 >/dev/null; [ "$?" = 0 ] && [ "$(wc -l < "$F" | tr -d " ")" = 3 ]'
-check "another PR has its own count" 'O="$("$R" acme-app 8 $H1)"; printf "%s" "$O" | grep -q "round 1 of 3"'
-check "another repo has its own count" 'O="$("$R" acme-web 7 $H1)"; printf "%s" "$O" | grep -q "round 1 of 3"'
-check "below the cap the bare count prints no cap line" '! "$R" acme-app 8 | grep -q "cap reached"'
 
-echo "--- config and env cap"
-check "CM_REVIEW_MAX_ROUNDS=1 refuses a second round" 'CM_REVIEW_MAX_ROUNDS=1 "$R" acme-app 9 $H1 >/dev/null; CM_REVIEW_MAX_ROUNDS=1 "$R" acme-app 9 $H2 >/dev/null; [ "$?" = 1 ]'
-printf 'review:\n  max_rounds: 2\n' > "$ROOT/cap2.yaml"
-check "review.max_rounds in the config sets the cap" 'CM_CONFIG="$ROOT/cap2.yaml"; export CM_CONFIG; "$R" acme-app 10 $H1 >/dev/null; "$R" acme-app 10 $H2 >/dev/null; "$R" acme-app 10 $H3 >/dev/null; [ "$?" = 1 ]'
+echo "--- scope: pr, repo, org"
+check "another PR has its own count" 'O="$("$R" acme-app 8 "$(h 1)")"; printf "%s" "$O" | grep -q "round 1 of 3"'
+check "another repo has its own count" 'O="$("$R" acme-web 7 "$(h 1)")"; printf "%s" "$O" | grep -q "round 1 of 3"'
+check "another org has its own count for the same repo and number" 'O="$(CM_ORG=OtherOrg "$R" acme-app 7 "$(h 1)")"; printf "%s" "$O" | grep -q "round 1 of 3 for OtherOrg/acme-app#7"'
+check "below the cap the bare count prints no cap line" '! "$R" acme-app 8 | grep -q "cap reached"'
+check "no github.org: refused (exit 2), nothing keyed on an empty org" 'N="$(lines)"; CM_ORG= CM_CONFIG=/nonexistent "$R" acme-app 9 "$(h 1)" >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(lines)" = "$N" ]'
+
+echo "--- the cap is at most 3"
+check "CM_REVIEW_MAX_ROUNDS=4 is refused (exit 2)" 'CM_REVIEW_MAX_ROUNDS=4 "$R" acme-app 20 "$(h 1)" >/dev/null 2>&1; [ "$?" = 2 ]'
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'review:\n  max_rounds: 5\n'; } > "$ROOT/cap5.yaml"
+check "review.max_rounds: 5 in the config is refused (exit 2)" 'CM_CONFIG="$ROOT/cap5.yaml" "$R" acme-app 20 "$(h 1)" >/dev/null 2>&1; [ "$?" = 2 ]'
+check "CM_REVIEW_MAX_ROUNDS=1 refuses a second round" 'CM_REVIEW_MAX_ROUNDS=1 "$R" acme-app 21 "$(h 1)" >/dev/null; CM_REVIEW_MAX_ROUNDS=1 "$R" acme-app 21 "$(h 2)" >/dev/null; [ "$?" = 1 ]'
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'review:\n  max_rounds: 2\n'; } > "$ROOT/cap2.yaml"
+check "review.max_rounds: 2 in the config sets the cap" 'export CM_CONFIG="$ROOT/cap2.yaml"; "$R" acme-app 22 "$(h 1)" >/dev/null; "$R" acme-app 22 "$(h 2)" >/dev/null; "$R" acme-app 22 "$(h 3)" >/dev/null; [ "$?" = 1 ]'
+
+echo "--- two parallel starts"
+N0="$(lines)"
+( "$R" acme-app 30 "$(h 5)" >/dev/null 2>&1 & "$R" acme-app 30 "$(h 5)" >/dev/null 2>&1 & wait )
+check "the same head started twice at once records ONE round" '[ "$(( $(lines) - N0 ))" = 1 ]'
+"$R" acme-app 31 "$(h 1)" >/dev/null; "$R" acme-app 31 "$(h 2)" >/dev/null; N1="$(lines)"
+( "$R" acme-app 31 "$(h 6)" >/dev/null 2>&1 & "$R" acme-app 31 "$(h 7)" >/dev/null 2>&1 & wait )
+check "two NEW heads started at once with one round left record exactly one (the cap holds)" '[ "$(( $(lines) - N1 ))" = 1 ]'
+check "the lock directory is gone afterwards" '[ ! -e "$F.lock" ]'
+
+echo "--- --round N: a lost state does not restart the cap"
+rm -f "$F"
+N2="$(lines)"
+"$R" acme-app 40 "$(h 2)" --round 2 >/dev/null 2>&1; A=$?
+check "round 2 claimed with no state file is refused (exit 1), nothing recorded" '[ "$A" = 1 ] && [ "$(lines)" = "$N2" ]'
+"$R" acme-app 40 "$(h 2)" --round 2 --reset >/dev/null 2>&1; A=$?
+check "the same with --reset is accepted and recorded" '[ "$A" = 0 ] && [ "$(lines)" = 1 ]'
+"$R" acme-app 41 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?; "$R" acme-app 41 "$(h 2)" --round 2 >/dev/null 2>&1; B=$?; "$R" acme-app 41 "$(h 4)" --round 4 >/dev/null 2>&1; C=$?
+check "round 1, then round 2 with one round on record pass; round 4 claimed with two on record is refused" '[ "$A" = 0 ] && [ "$B" = 0 ] && [ "$C" = 1 ]'
 
 echo "--- bad input"
-N0="$(wc -l < "$F" | tr -d ' ')"
-"$R" "bad repo" 1 $H1 >/dev/null 2>&1; A=$?
-"$R" acme-app x $H1 >/dev/null 2>&1; B=$?
+N3="$(lines)"
+"$R" "bad repo" 1 "$(h 1)" >/dev/null 2>&1; A=$?
+"$R" acme-app x "$(h 1)" >/dev/null 2>&1; B=$?
 "$R" acme-app 1 NOTHEX >/dev/null 2>&1; C=$?
 "$R" acme-app >/dev/null 2>&1; D=$?
 CM_REVIEW_MAX_ROUNDS=0 "$R" acme-app 1 >/dev/null 2>&1; E=$?
-check "a bad repo, pr, head, a missing argument and a zero cap all exit 2" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$C" = 2 ] && [ "$D" = 2 ] && [ "$E" = 2 ]'
-check "none of them wrote a line" '[ "$(wc -l < "$F" | tr -d " ")" = "$N0" ]'
+"$R" acme-app 1 --round 2 >/dev/null 2>&1; G=$?
+check "a bad repo, pr, head, a missing argument, a zero cap and --round without a head all exit 2" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$C" = 2 ] && [ "$D" = 2 ] && [ "$E" = 2 ] && [ "$G" = 2 ]'
+check "none of them wrote a line" '[ "$(lines)" = "$N3" ]'
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
