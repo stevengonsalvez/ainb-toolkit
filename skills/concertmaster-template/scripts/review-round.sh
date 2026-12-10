@@ -3,7 +3,7 @@
 # 3), one round per head. At the cap the concertmaster writes the residual risk and proceeds, or stops; it never opens another round.
 #
 #   scripts/review-round.sh <repo> <pr>                              # how many rounds are recorded; says "cap reached" at the cap
-#   scripts/review-round.sh <repo> <pr> <head> [--round N] [--reset] # start the round for this head: records it, or refuses past the cap
+#   scripts/review-round.sh <repo> <pr> <head> --round N [--reset]   # start round N for this head: records it, or refuses past the cap
 #
 # <head> is the FULL 40 character lower case hex head sha; a short one is refused (two spellings of one head must never count
 # as two rounds, and a short sha can be matched by a second commit). Rounds are lines in $CM_HOME/review-rounds.jsonl:
@@ -11,10 +11,13 @@
 # another thread. A head already recorded is the same round (a re-run is a no-op, never a new round). Round 1 carries the threat
 # model and the full acceptance list; rounds 2 and 3 read the delta only (references/review-briefs.md).
 #
-# --round N: the round the caller believes this is (it knows it from the PR's own record). When N is 2 or more the state must
-# already hold at least N-1 rounds for this PR: a missing or shortened state file (a wiped $CM_HOME, a restored backup) would
-# otherwise restart the count at 1 and hand out a fresh cap. It is then refused, unless --reset says the loss is known and accepted.
-# Reads and writes of the file run under a lock (a directory next to it), so two starts cannot both pass the cap.
+# --round N is MANDATORY with a head: the round the caller believes this is (it knows it from the PR's own record). When N is 2
+# or more the state must already hold at least N-1 rounds for this PR: a missing or shortened state file (a wiped $CM_HOME, a
+# restored backup) would otherwise restart the count at 1 and hand out a fresh cap. It is then refused, unless --reset says the
+# loss is known and accepted. Without --round a start is refused (exit 2), so the safeguard cannot be skipped by leaving it out.
+# The key is lower case (`org/repo#number`), because GitHub names are not case sensitive.
+# Reads and writes of the file run under a lock (the directory `<state file>.lock` holding a `pid` file). A lock whose pid is no
+# longer running is broken; one held by a live process is waited for and then refused, naming the lock path.
 #
 # Exit: 0 a round was recorded or already was, or the count was read; 1 refused: the cap is reached and this head is a new round
 # (the line "cap reached: rule the residual risk or stop" is printed), or the state does not support --round N; 2 usage, a bad head, a
@@ -26,7 +29,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 die() { printf 'review-round: %s\n' "$1" >&2; exit "${2:-1}"; }
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
-case "${1:-}" in -h|--help) sed -n '2,25p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,30p' "$0"; exit 0 ;; esac
 pos=(); roundn=""; reset=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,22 +48,34 @@ repo="${pos[0]}"; pr="${pos[1]}"; head="${pos[2]:-}"
 if [ -n "$head" ]; then [[ $head =~ ^[0-9a-f]{40}$ ]] || die "usage: the head is the full 40 character lower case hex sha" 2; fi
 [ -z "$roundn" ] || [[ $roundn =~ ^[1-9]$ ]] || die "usage: --round is a number from 1 to 9" 2
 [ -z "$roundn" ] || [ -n "$head" ] || die "usage: --round goes with a head" 2
+[ -z "$head" ] || [ -n "$roundn" ] || die "usage: --round N is mandatory with a head (the round the PR's own record says this is); without it a lost state file would restart the count" 2
 max="${CM_REVIEW_MAX_ROUNDS:-$(cm_cfg .review.max_rounds 3)}"
 [[ $max =~ ^[1-9][0-9]*$ ]] || die "review.max_rounds must be a whole number of 1 to 3, got '$max'" 2
 [ "$max" -le 3 ] || die "review.max_rounds is $max: a cap above 3 is refused (the cap is 3)" 2
 FILE="$CM_HOME/review-rounds.jsonl"
 NOW="${CM_NOW:-$(date +%s)}"
-KEY="$CM_ORG/$repo#$pr"
+KEY="$(printf '%s' "$CM_ORG/$repo" | tr '[:upper:]' '[:lower:]')#$pr"
 CAP="cap reached: rule the residual risk or stop"
 
+LOCKDIR="$FILE.lock"
+LOCK_TRIES="${CM_REVIEW_LOCK_TRIES:-100}"; [[ $LOCK_TRIES =~ ^[1-9][0-9]*$ ]] || LOCK_TRIES=100
+release() { rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null; }
 lock() {
-  local n=0
+  local n=0 holder
   mkdir -p "$CM_HOME" 2>/dev/null || die "cannot create $CM_HOME" 1
-  while ! mkdir "$FILE.lock" 2>/dev/null; do
-    n=$((n + 1)); [ "$n" -le 100 ] || die "the review state is locked ($FILE.lock): another start is running" 1
+  while ! mkdir "$LOCKDIR" 2>/dev/null; do
+    holder="$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)"
+    # a lock whose recorded pid is no longer running was left by a start that died: break it and try again at once
+    if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then
+      rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null
+      continue
+    fi
+    n=$((n + 1))
+    [ "$n" -le "$LOCK_TRIES" ] || die "the review state is locked: $LOCKDIR is held by $([ -n "$holder" ] && echo "pid $holder, which is running" || echo "an unknown start"); if it is a leftover remove that directory" 1
     sleep 0.1
   done
-  trap 'rmdir "$FILE.lock" 2>/dev/null' EXIT
+  printf '%s\n' "$$" > "$LOCKDIR/pid"
+  trap release EXIT
 }
 heads_of() { # the recorded heads for this key, one per line, sorted and unique
   [ -s "$FILE" ] || return 0
