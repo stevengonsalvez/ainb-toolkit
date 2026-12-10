@@ -492,7 +492,10 @@ cm_pr_head() {
   local h
   [ -n "${CM_ORG:-}" ] && [[ ${1:-} =~ ^[A-Za-z0-9._-]+$ ]] && [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || return 1
   command -v gh >/dev/null 2>&1 || return 1
-  h="$(cm_timeout "${CM_GH_TIMEOUT:-10}" gh api "repos/$CM_ORG/$1/pulls/$2" --jq '.head.sha' 2>/dev/null | head -n 1)"
+  local rc
+  h="$(cm_timeout "${CM_GH_TIMEOUT:-10}" gh api "repos/$CM_ORG/$1/pulls/$2" --jq '.head.sha' 2>/dev/null)"; rc=$?
+  [ "$rc" = 0 ] || return 1                 # a failed or timed-out call is refused, whatever it printed before it died
+  h="$(printf '%s' "$h" | head -n 1)"
   [[ $h =~ ^[0-9a-f]{40}$ ]] || return 1
   printf '%s' "$h"
 }

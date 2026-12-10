@@ -28,7 +28,7 @@ case "\$*" in
   "api repos/AcmeOrg/"*"/pulls/"*" --jq .head.sha")
     p="\${2#repos/AcmeOrg/}"; repo="\${p%%/*}"; n="\${p##*/}"
     if [ -s "$ROOT/seq.\$repo.\$n" ]; then head -n 1 "$ROOT/seq.\$repo.\$n"; tail -n +2 "$ROOT/seq.\$repo.\$n" > "$ROOT/seq.tmp"; mv "$ROOT/seq.tmp" "$ROOT/seq.\$repo.\$n"; exit 0; fi
-    [ -f "$ROOT/head.\$repo.\$n" ] && { cat "$ROOT/head.\$repo.\$n"; exit 0; }
+    [ -f "$ROOT/head.\$repo.\$n" ] && { cat "$ROOT/head.\$repo.\$n"; [ -z "\${STUB_HEAD_FAIL:-}" ] || exit 7; exit 0; }
     echo "HTTP 404: Not Found" >&2; exit 1 ;;
   *) echo "unexpected gh call: \$*" >&2; exit 1 ;;
 esac
@@ -163,6 +163,19 @@ checks:
 YAML
 "$G" leak "${SUBJ[@]}" >/dev/null
 check "the receipt does not hold what a check printed" '! grep -q "hunter2-sentinel" "$(rc_file leak 12)" && jq -e ".clean == true" "$(rc_file leak 12)" >/dev/null'
+
+echo "--- the head: gh's exit status is kept, and --check may be given the head it was already read"
+CM_NOW=$T0 "$G" good "${SUBJ[@]}" >/dev/null
+STUB_HEAD_FAIL=1 CM_NOW=$T0 "$G" --check good "${SUBJ[@]}" >/dev/null 2>&1; A=$?
+check "gh prints the right sha and then exits non-zero (a timeout, a broken pipe): the head is refused, not accepted" '[ "$A" = 1 ]'
+STUB_HEAD_FAIL=1 "$G" good "${SUBJ[@]}" >/dev/null 2>&1; A=$?
+check "...and a run with such a head exits 1 and writes no receipt" '[ "$A" = 1 ] && [ ! -e "$GF" ]'
+CM_NOW=$T0 "$G" good "${SUBJ[@]}" >/dev/null
+printf '#!/usr/bin/env bash\nexit 9\n' > "$ROOT/bin/gh.off"; mkdir -p "$ROOT/nogh"; ln -sf "$(command -v jq)" "$ROOT/nogh/jq"
+check "--check with --head <the sha the caller read> passes without calling gh at all (gh that always fails)" 'cp "$ROOT/bin/gh" "$ROOT/bin/gh.real"; cp "$ROOT/bin/gh.off" "$ROOT/bin/gh"; CM_NOW=$T0 "$G" --check good "${SUBJ[@]}" --head "$H1" >/dev/null; A=$?; cp "$ROOT/bin/gh.real" "$ROOT/bin/gh"; [ "$A" = 0 ]'
+check "--check --head with another sha refuses (the receipt names H1)" 'O="$(CM_NOW=$T0 "$G" --check good "${SUBJ[@]}" --head "$H2")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "older head"'
+"$G" good "${SUBJ[@]}" --head "$H1" >/dev/null 2>&1; A=$?; "$G" --check good "${SUBJ[@]}" --head short >/dev/null 2>&1; B=$?
+check "--head is refused for a run, and a malformed --head is refused (exit 2)" '[ "$A" = 2 ] && [ "$B" = 2 ]'
 
 echo "--- usage"
 "$G" >/dev/null 2>&1; A=$?; "$G" "Bad Step" "${SUBJ[@]}" >/dev/null 2>&1; B=$?; "$G" --check >/dev/null 2>&1; C=$?; "$G" ../x "${SUBJ[@]}" >/dev/null 2>&1; D=$?

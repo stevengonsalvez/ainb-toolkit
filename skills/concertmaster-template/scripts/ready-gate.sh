@@ -3,12 +3,13 @@
 # versus production parity diff, and a receipt that proves both, fresh, for THIS pull request at THIS head.
 #
 #   scripts/ready-gate.sh <step> --repo <repo> --pr <number>           # run preflight/<step>.yaml and scripts/parity.sh, write the receipt
-#   scripts/ready-gate.sh --check <step> --repo <repo> --pr <number>   # read only: is there a fresh, clean receipt for this subject?
+#   scripts/ready-gate.sh --check <step> --repo <repo> --pr <number> [--head <sha>]   # read only: is there a fresh, clean receipt for this subject?
 #
 # The subject is `<github.org>/<repo>#<number>` plus the pull request's CURRENT head commit, which the script reads itself
 # (lib.sh cm_pr_head, gh): a caller never supplies the head. A receipt names all three and only a receipt for the same repo, number and
 # head passes, so a receipt for one pull request or an older head cannot be used for another. If the head moves while a run is
-# in progress the run is refused and no receipt is written.
+# in progress the run is refused and no receipt is written. `--check` alone may be given `--head <sha>` by a caller that has already
+# read it from gh (the ready-gate hook, once per call); it is a read check and writes nothing.
 #
 # preflight/<step>.yaml (ready_gate.dir, default `preflight` under the skill directory): `checks:`, each {name, cmd,
 # expect | expect_re}. A check is a read-only command; it is clean when it exits 0 and its trimmed standard output
@@ -38,9 +39,10 @@ command -v yq >/dev/null 2>&1 || die "missing dependency: yq" 2
 mode=run
 case "${1:-}" in -h|--help) sed -n '2,30p' "$0"; exit 0 ;; --check) mode=check; shift ;; esac
 step="${1:-}"; [ $# -ge 1 ] && shift
-repo=""; pr=""
+repo=""; pr=""; given_head=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --head) [ "$mode" = check ] || die "usage: --head is only for --check" 2; [ $# -ge 2 ] || die "usage: --head needs a sha" 2; given_head="$2"; shift 2 ;;
     --repo) [ $# -ge 2 ] || die "usage: --repo needs a name" 2; repo="$2"; shift 2 ;;
     --pr) [ $# -ge 2 ] || die "usage: --pr needs a number" 2; pr="$2"; shift 2 ;;
     *) die "usage: ready-gate.sh [--check] <step> --repo <repo> --pr <number>" 2 ;;
@@ -58,7 +60,14 @@ RDIR="$CM_HOME/receipts"
 RECEIPT="$RDIR/$step.$(printf '%s' "$KEY" | tr -c 'a-z0-9\n-' '_').json"
 # a run starts by removing the earlier receipt for this subject: nothing that fails from here on (not even an unreadable head) can leave an old green one in place
 [ "$mode" = run ] && rm -f -- "$RECEIPT"
+if [ -n "$given_head" ]; then
+  # a caller that has already read the head from gh (the ready-gate hook, which checks several receipts for one call) passes it, so gh is
+  # called once; this is a READ check only and gives no one a way to write a receipt for a head of their choosing
+  [[ $given_head =~ ^[0-9a-f]{40}$ ]] || die "usage: --head is a 40 character lower case hex sha" 2
+  HEAD="$given_head"
+else
 HEAD="$(cm_pr_head "$repo" "$pr")" || { [ "$mode" = check ] && { echo "refused: the head of $KEY could not be read, so no receipt can be matched to it"; exit 1; }; die "the head of $KEY could not be read (gh); no receipt written" 1; }
+fi
 
 if [ "$mode" = check ]; then
   [ -f "$RECEIPT" ] || { echo "refused: no receipt for step '$step' and $KEY at its current head (run scripts/ready-gate.sh $step --repo $repo --pr $pr)"; exit 1; }
