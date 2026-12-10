@@ -24,7 +24,7 @@ export CM_HOME="$ROOT/home" HOME="$ROOT/h" CM_TEST=1; mkdir -p "$CM_HOME/receipt
 H1="$(printf '1%.0s' $(seq 1 40))"; H2="$(printf '2%.0s' $(seq 1 40))"
 cat > "$ROOT/bin/gh" <<STUB
 #!/usr/bin/env bash
-case "\$*" in "api repos/AcmeOrg/"*"/pulls/"*" --jq .head.sha") echo "\${STUB_HEAD:-$H1}"; exit 0 ;; esac
+case "\$*" in "api repos/AcmeOrg/"*"/pulls/"*" --jq .head.sha") echo x >> "$ROOT/gh.calls"; echo "\${STUB_HEAD:-$H1}"; exit 0 ;; esac
 echo "unexpected gh call: \$*" >&2; exit 1
 STUB
 chmod +x "$ROOT/bin/gh"; export PATH="$ROOT/bin:$PATH"
@@ -76,10 +76,41 @@ B 'gh pr ready $(echo 12)'                                | want deny-exit2 "a c
 B 'gh api graphql -f query="mutation { markPullRequestReadyForReview(input: {}) { clientMutationId } }"' | want deny-exit2 "the GraphQL ready mutation" "$P"
 B 'gh pr ready 12' ""                                     | want deny-exit2 "no cwd and no repository named: the pull request cannot be placed" "$P"
 printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"%s","tool_input":{"command":"gh pr ready 12"' "$WORK" | want deny-exit2 "a truncated payload that holds a ready call" "$P"
+echo "--- round 2 ruling: readable or denied (one case per row)"
+noreceipts
+B '"gh" pr ready 12'                                      | want deny-exit2 "a quoted command word" "$P"
+B 'gh "pr" ready 12'                                      | want deny-exit2 "a quoted subcommand word" "$P"
+B "gh pr 'ready' 12"                                      | want deny-exit2 "a quoted ready" "$P"
+B 'GH_REPO=AcmeOrg/acme-app gh pr ready 12'               | want deny-exit2 "an environment prefix" "$P"
+B 'env gh pr ready 12'                                    | want deny-exit2 "the env wrapper" "$P"
+B 'command gh pr ready 12'                                | want deny-exit2 "the command wrapper" "$P"
+B 'timeout 9 gh pr ready 12'                              | want deny-exit2 "the timeout wrapper" "$P"
+B '/usr/bin/gh pr ready 12'                               | want deny-exit2 "a first word that is a path to gh" "$P"
+B 'gh pr ready 12 # --undo'                               | want deny-exit2 "--undo only inside a comment" "$P"
+B 'gh pr ready 1?'                                        | want deny-exit2 "a glob character" "$P"
+B 'gh pr ready 12 --frobnicate'                           | want deny-exit2 "a flag the reader does not know" "$P"
+B 'gh pr ready 12 --undo --undo=false'                    | want deny-json  "the LAST --undo wins: --undo --undo=false is a ready call" "$P"
+B 'gh pr ready 12 --undo=false'                           | want deny-json  "--undo=false is a ready call" "$P"
+B 'gh pr ready 12 --undo=false --undo'                    | want allow      "the last --undo is true: exempt" "$P"
+B 'gh pr ready 12 --undo=maybe'                           | want deny-exit2 "--undo with a value that is not a boolean" "$P"
+B 'gh pr ready 012'                                       | want deny-json  "012 is 12 (integer): the call needs a receipt" "$P"
+B 'gh pr ready 12 -R github.com/AcmeOrg/acme-app'         | want deny-json  "-R HOST/OWNER/REPO with the default host: the host is not the owner" "$P"
+B 'gh pr ready 12 -RAcmeOrg/acme-app'                     | want deny-json  "-R attached to its value" "$P"
+B 'gh pr ready 12 -R ghe.example.com/AcmeOrg/acme-app'    | want allow      "the same name on another host is not this project's gate" "$P"
+B 'gh pr ready 12 -R acme-app'                            | want deny-exit2 "-R with no owner is not readable" "$P"
+noreceipts; receipt cutover true 10 12
+B 'gh pr ready 012'                                       | want allow "012 with a fresh receipt for #12: integer compare" "$P"
+echo "--- one head read for the whole call, whatever the number of receipts"
+noreceipts; for s in a b c d; do receipt "$s" false 10 12; done
+rm -f "$ROOT/gh.calls"
+B 'gh pr ready 12' | CM_CONFIG="$P" "$HOOK" >/dev/null 2>&1
+n="$(wc -l < "$ROOT/gh.calls" 2>/dev/null | tr -d ' ')"
+[ "${n:-0}" = 1 ] && echo "ok   gh is called ONCE for four receipts (the hook's gh time stays under its limit)" || { echo "FAIL gh called ${n:-0} times"; fail=1; : > "$ROOT/failed"; }
+noreceipts
 echo "--- allowed"
 B 'gh pr ready 12 --undo'                                 | want allow "--undo as the one simple command's own argument" "$P"
 B 'gh pr view 12'                                         | want allow "an unrelated command" "$P"
-B 'echo "gh pr ready 12"'                                 | want allow "another program that merely mentions the words" "$P"
+B 'echo "gh pr ready 12"'                                 | want deny-exit2 "another program that merely mentions the words: the first word is not exactly gh (ruled: readable or denied)" "$P"
 B 'gh -R OtherOrg/other pr ready 3'                       | want allow "another organisation's repository" "$P"
 payload Read 'gh pr ready 12'                             | want allow "another tool whose text mentions a ready call" "$P"
 printf 'not json'                                          | want allow "garbage that holds no ready call" "$P"
