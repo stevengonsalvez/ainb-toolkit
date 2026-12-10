@@ -100,7 +100,7 @@ for c in ${bans[@]+"${bans[@]}"}; do
   case "$body" in *"$c"*) die "refused: the text holds the banned character '$c' (post.banned_chars); nothing was posted or sent" 2 ;; esac
 done
 # 2b. the go line is the owner's act: never typed on the approval thread (go_line.thread, go_line.pattern)
-gthread="${CM_GO_LINE_THREAD-$(cm_cfg .go_line.thread)}"; gpattern="${CM_GO_LINE_PATTERN-$(cm_cfg .go_line.pattern)}"
+gthread="${CM_GO_LINE_THREAD:-$(cm_cfg .go_line.thread)}"; gpattern="${CM_GO_LINE_PATTERN:-$(cm_cfg .go_line.pattern)}"   # :- so an EMPTY override falls back to the config instead of switching the check off
 if [ -n "$gthread" ] && [ -n "$gpattern" ] && { [ "$gthread" = "$repo#$num" ] || [ "$gthread" = "$num" ]; }; then
   gtext="$(printf '%s' "$text" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
   if printf '%s' "$gtext" | grep -Eiq -- "$gpattern" 2>/dev/null; then

@@ -214,6 +214,9 @@ check "a go line on the approval thread is refused (any case, padded): exit 2, n
 CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "status: gates green, waiting for the owner's go" >/dev/null 2>&1; A=$?
 CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 98 "go" >/dev/null 2>&1; B=$?
 check "status text on the thread and a go on another thread are posted" '[ "$A" = 0 ] && [ "$B" = 0 ] && [ "$(calls "$GHLOG")" = $((G0 + 2)) ]'
+G7="$(calls "$GHLOG")"
+CM_GO_LINE_THREAD= CM_GO_LINE_PATTERN= CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "go" >/dev/null 2>&1; A=$?
+check "an EMPTY CM_GO_LINE_THREAD and CM_GO_LINE_PATTERN in the environment fall back to the config: a go line is still refused" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G7" ]'
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
