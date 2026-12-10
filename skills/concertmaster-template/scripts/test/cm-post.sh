@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
+# shellcheck disable=SC2016  # check bodies are single-quoted on purpose (eval-ed later) and read variables set outside them
+# cm-post.sh (test): stub gh and a stub fleet CLI record their argv. A banned character (the default em-dash, or the
+# configured list) is refused before any gh or CLI call; a clean text is posted with the own prefix, optionally sent to a
+# lane terminal, and one state line is appended; a failed post logs nothing; a failed send keeps the post and exits 1;
+# a credential-shaped text, a foreign repo and bad arguments are refused. Touches nothing outside a mktemp dir.
+#
+#   scripts/test/cm-post.sh       # exit 0 when every case passes
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SCRIPTS="$(cd "$HERE/.." && pwd)"
+unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER CM_POST_BANNED PLUGLY_CLI_COMMAND
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-post.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
+[ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
+trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
+command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
+command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
+export HOME="$ROOT/home" CM_HOME="$ROOT/cm"
+mkdir -p "$HOME" "$CM_HOME" "$ROOT/bin"
+GHLOG="$ROOT/gh.log"; CLILOG="$ROOT/cli.log"
+cat > "$ROOT/bin/gh" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$GHLOG"
+[ -z "\${STUB_GH_FAIL:-}" ] || { echo "HTTP 500" >&2; exit 1; }
+printf '{"id":4242,"html_url":"https://example.test/c/4242"}\n'
+STUB
+cat > "$ROOT/bin/plugly-stub" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$CLILOG"
+[ -z "\${STUB_CLI_FAIL:-}" ] || exit 1
+echo '{"ok":true}'
+STUB
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/plugly-stub"
+export PATH="$ROOT/bin:$PATH" PLUGLY_CLI_COMMAND="$ROOT/bin/plugly-stub"
+CFG="$ROOT/config.yaml"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n'; } > "$CFG"
+export CM_CONFIG="$CFG" CM_TEST=1   # the fixture declares no github.only_repos: only a test run may match repos without one
+PASS=0; FAIL=0
+ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
+check() { if (eval "$2"); then ok "$1"; else bad "$1"; fi; }
+P="$SCRIPTS/cm-post.sh"
+LOG="$CM_HOME/posts.log"
+calls() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
+EM=$'\xe2\x80\x94'
+
+echo "--- the banned character refuses before any call"
+"$P" comment acme-app 12 "all gates green $EM ready" --send lane-handle >/dev/null 2>&1; RC=$?
+check "the default em-dash: exit 2, no gh call, no CLI call, no state line" '[ "$RC" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ] && [ ! -e "$LOG" ]'
+OUT="$("$P" comment acme-app 12 "a $EM b" 2>&1)"
+check "the message names the setting" 'printf "%s" "$OUT" | grep -q "post.banned_chars"'
+check "a stdin text is checked too" 'printf "a $EM b" | "$P" comment acme-app 12 - >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  banned_chars: ["#", "\\u00a7"]\n'; } > "$ROOT/bans.yaml"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  banned_chars: []\n'; } > "$ROOT/off.yaml"
+check "a configured list replaces the default: # is refused before any call" 'CM_CONFIG="$ROOT/bans.yaml" "$P" comment acme-app 12 "see #5" >/dev/null 2>&1; A=$?; [ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+check "with that list the em-dash is no longer banned" 'CM_CONFIG="$ROOT/bans.yaml" "$P" comment acme-app 12 "a $EM b" >/dev/null 2>&1; [ "$?" = 0 ] && [ "$(calls "$GHLOG")" = 1 ]'
+: > "$GHLOG"; rm -f "$LOG"
+check "env CM_POST_BANNED (one character per line) beats the config" 'CM_POST_BANNED="~" "$P" comment acme-app 12 "a ~ b" >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+check "an empty list turns the check off" 'CM_CONFIG="$ROOT/off.yaml" "$P" comment acme-app 12 "a $EM b" >/dev/null 2>&1; [ "$?" = 0 ] && [ "$(calls "$GHLOG")" = 1 ]'
+: > "$GHLOG"; rm -f "$LOG"
+
+echo "--- a clean post"
+OUT="$("$P" comment acme-app 12 "gates green at the head, ready for review" 2>&1)"; RC=$?
+check "exit 0, one gh call to the issue comments endpoint with the prefix on the body" '[ "$RC" = 0 ] && [ "$(calls "$GHLOG")" = 1 ] && grep -q "api -X POST repos/AcmeOrg/acme-app/issues/12/comments -f body=\[cm\] gates green at the head, ready for review" "$GHLOG"'
+check "no CLI call without --send" '[ "$(calls "$CLILOG")" = 0 ]'
+check "one state line: time, repo#number, comment id, sent=none" '[ "$(calls "$LOG")" = 1 ] && grep -Eq "^[0-9T:Z-]+ comment acme-app#12 id=4242 sent=none$" "$LOG"'
+: > "$GHLOG"
+OUT="$(printf 'line one\nline two\n' | "$P" comment acme-app 13 - --send lane-handle 2>&1)"; RC=$?
+check "stdin text with --send: posted and one terminal send of the first line with the prefix" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && grep -q "^terminal send --terminal lane-handle --text \[cm\] acme-app#13 posted: line one --enter" "$CLILOG"'
+check "the state line says sent=lane-handle" 'tail -n 1 "$LOG" | grep -q "acme-app#13 id=4242 sent=lane-handle$"'
+: > "$CLILOG"
+"$P" comment acme-app 14 "remote note" --send lane-handle --host box2 >/dev/null 2>&1
+check "--host adds the environment selector" 'grep -q -- "--environment box2" "$CLILOG"'
+
+echo "--- failures"
+L0="$(calls "$LOG")"; : > "$CLILOG"
+STUB_GH_FAIL=1 "$P" comment acme-app 15 "will not post" --send lane-handle >/dev/null 2>&1; RC=$?
+check "a failed gh post exits 1, sends nothing, logs nothing" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && [ "$(calls "$LOG")" = "$L0" ]'
+OUT="$(STUB_CLI_FAIL=1 "$P" comment acme-app 16 "posted but not sent" --send lane-handle 2>&1)"; RC=$?
+check "a failed send after a good post exits 1 and the state line says sent=failed" '[ "$RC" = 1 ] && tail -n 1 "$LOG" | grep -q "acme-app#16 id=4242 sent=failed$"'
+
+echo "--- refusals"
+G0="$(calls "$GHLOG")"
+TOK="ghp_$(printf 'a%.0s' $(seq 1 36))"   # built at run time: no token-shaped literal in the file
+"$P" comment acme-app 17 "token $TOK" >/dev/null 2>&1; A=$?
+"$P" comment "mirror-x" 17 "text" >/dev/null 2>&1; B=$?
+"$P" comment "bad repo" 17 "text" >/dev/null 2>&1; C=$?
+"$P" comment acme-app seventeen "text" >/dev/null 2>&1; D=$?
+"$P" comment acme-app 17 "" >/dev/null 2>&1; E=$?
+"$P" post acme-app 17 "text" >/dev/null 2>&1; F=$?
+check "a credential-shaped text exits 3; an excluded repo, a bad repo, a bad number, an empty text and a wrong subcommand exit 2" '[ "$A" = 3 ] && [ "$B" = 2 ] && [ "$C" = 2 ] && [ "$D" = 2 ] && [ "$E" = 2 ] && [ "$F" = 2 ]'
+check "none of them reached gh" '[ "$(calls "$GHLOG")" = "$G0" ]'
+
+printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
+[ "$FAIL" = 0 ]

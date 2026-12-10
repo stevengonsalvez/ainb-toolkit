@@ -399,6 +399,13 @@ owner:
 review:
   max_rounds: 3                    # [script] whole number, 1 or more; env CM_REVIEW_MAX_ROUNDS wins
 
+# The one posting helper (scripts/cm-post.sh) and the comment watcher (scripts/comment-watch.sh). [script]
+post:
+  own_prefix: "[cm] "              # [script] put on every comment cm-post.sh posts; the watcher skips comments that start with it
+  # Characters that must never reach a post: the check runs before any call, and a hit refuses with nothing posted.
+  # A list; [] turns the check off. Default (this key unset): the em-dash. Env CM_POST_BANNED (one character per line) wins.
+  banned_chars: ["\u2014"]
+
 # What may leave the concertmaster without a human OK.
 outward_messages:
   owner_digest: autonomous
