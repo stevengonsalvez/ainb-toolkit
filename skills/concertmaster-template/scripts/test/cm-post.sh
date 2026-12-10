@@ -156,5 +156,32 @@ TOK="ghp_$(printf 'a%.0s' $(seq 1 36))"   # built at run time: no token-shaped l
 check "a credential-shaped text exits 3; an excluded repo, a bad repo, a bad number, an empty text and a wrong subcommand exit 2" '[ "$A" = 3 ] && [ "$B" = 2 ] && [ "$C" = 2 ] && [ "$D" = 2 ] && [ "$E" = 2 ] && [ "$F" = 2 ]'
 check "none of them reached gh" '[ "$(calls "$GHLOG")" = "$G0" ]'
 
+echo "--- ready: no ready call without a fresh clean receipt"
+RCP="$CM_HOME/receipts"; mkdir -p "$RCP"
+receipt() { # $1 = step, $2 = clean (true|false), $3 = age in seconds
+  jq -n --arg s "$1" --argjson c "$2" --argjson at "$(( $(date +%s) - $3 ))" '{step: $s, at: $at, clean: $c, checks: [], parity: {ok: $c, lines: []}}' > "$RCP/$1.json"
+}
+: > "$GHLOG"; : > "$CLILOG"; L0="$(calls "$LOG")"
+"$P" ready acme-app 20 --step cutover "ready for review" --send lane-handle >/dev/null 2>&1; A=$?
+check "no receipt: exit 2, nothing posted, nothing sent, no state line" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ] && [ "$(calls "$LOG")" = "$L0" ]'
+receipt cutover false 10
+OUT="$("$P" ready acme-app 20 --step cutover "ready for review" 2>&1)"; A=$?
+check "a red receipt: exit 2, nothing posted, the reason says red" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && printf "%s" "$OUT" | grep -q "is red"'
+receipt cutover true 7200
+"$P" ready acme-app 20 --step cutover "ready for review" >/dev/null 2>&1; A=$?
+check "a clean but stale receipt (2 hours): exit 2, nothing posted" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+receipt other true 10
+"$P" ready acme-app 20 --step cutover "ready for review" >/dev/null 2>&1; A=$?
+check "a clean receipt for another step does not count" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+receipt cutover true 10
+"$P" ready acme-app 20 --step cutover "ready for review, gates green" >/dev/null 2>&1; A=$?
+check "a fresh clean receipt: posted with the prefix, one state line of kind ready" '[ "$A" = 0 ] && [ "$(calls "$GHLOG")" = 1 ] && grep -qx "\[cm\] ready for review, gates green" "$BODYLOG" && tail -n 1 "$LOG" | grep -Eq " ready acme-app#20 id=4242 sent=none$"'
+"$P" ready acme-app 20 "no step given" >/dev/null 2>&1; A=$?
+"$P" comment acme-app 20 --step cutover "a comment with a step" >/dev/null 2>&1; B=$?
+check "ready without --step and comment with --step are both exit 2" '[ "$A" = 2 ] && [ "$B" = 2 ]'
+receipt cutover true 10
+"$P" ready acme-app 20 --step cutover "banned $EM text" >/dev/null 2>&1; A=$?
+check "a fresh receipt does not bypass the banned-character check" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 1 ]'
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

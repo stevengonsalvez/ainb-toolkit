@@ -4,12 +4,17 @@
 # scripts/comment-watch.sh, skips it), an optional pointer to a lane terminal, and one audit line in the post log.
 #
 #   scripts/cm-post.sh comment <repo> <number> [--no-prefix] [--send <terminal-handle> [--host <name>]] <text | ->
+#   scripts/cm-post.sh ready   <repo> <number> --step <step> [--send <terminal-handle> [--host <name>]] <text | ->
+#
+# `ready` is a comment that calls a pull request ready. It is refused unless scripts/ready-gate.sh --check <step> finds a
+# fresh, clean receipt (a clean pre-flight and a clean staging versus production parity diff): exit 2, nothing posted.
 #
 # "-" reads the text from stdin. The text is posted as `<post.own_prefix><text>`. A lane posting its own line (the
 # in-session review line, references/lanes.md) passes --no-prefix: the line is posted exactly as given, and every other check
 # still runs. The concertmaster never passes it, so its posts always carry the prefix the watcher looks for.
 #
 # Order, and what stops it:
+#   0. ready only: a fresh clean receipt for --step, else exit 2
 #   1. the repo is one of this project's (github.only_repos, exclude globs): else exit 2
 #   2. banned characters (post.banned_chars; default: the em-dash): any one in the text: exit 2, nothing posted, nothing sent.
 #      A ban list that is not a list of text (a malformed value) refuses the post; it never switches the check off
@@ -17,7 +22,7 @@
 #   4. the audit file (posts.log) must not be a symlink: else exit 1, nothing posted
 #   5. gh posts the comment (issues/<number>/comments, which also takes a pull request number). The body goes to gh from a
 #      private temp file (`-F body=@file`), never on the command line, so it is not in the process list; a failure: exit 1
-#   6. one line is appended to $CM_HOME/posts.log for EVERY successful post: `<UTC> comment <repo>#<n> id=<comment id>
+#   6. one line is appended to $CM_HOME/posts.log for EVERY successful post: `<UTC> <comment|ready> <repo>#<n> id=<comment id>
 #      sent=<handle|none|failed>`; a failed append exits 1 with the post kept
 #   7. with --send, one FIXED-FORMAT pointer goes to the lane terminal through the fleet CLI:
 #      `post <repo>#<n> comment <id>`. It is built only from the validated repo name, the number and the numeric
@@ -34,18 +39,20 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 
 die() { printf 'cm-post: %s\n' "$1" >&2; exit "${2:-1}"; }
-case "${1:-}" in -h|--help) sed -n '2,34p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,39p' "$0"; exit 0 ;; esac
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
-[ "${1:-}" = comment ] || die "usage: cm-post.sh comment <repo> <number> [--no-prefix] [--send <handle> [--host <name>]] <text | ->" 2
+kind="${1:-}"
+case "$kind" in comment|ready) ;; *) die "usage: cm-post.sh comment|ready <repo> <number> [--step <step>] [--no-prefix] [--send <handle> [--host <name>]] <text | ->" 2 ;; esac
 shift
 [ $# -ge 3 ] || die "usage: cm-post.sh comment <repo> <number> [--send <handle> [--host <name>]] <text | ->" 2
 repo="$1"; num="$2"; shift 2
-handle=""; host="local"; text=""; have_text=0; noprefix=0
+handle=""; host="local"; text=""; have_text=0; noprefix=0; step=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-prefix) noprefix=1; shift ;;
     --send) [ $# -ge 2 ] || die "usage: --send needs a terminal handle" 2; handle="$2"; shift 2 ;;
     --host) [ $# -ge 2 ] || die "usage: --host needs a name" 2; host="$2"; shift 2 ;;
+    --step) [ $# -ge 2 ] || die "usage: --step needs a name" 2; step="$2"; shift 2 ;;
     *) [ "$have_text" = 0 ] || die "usage: one text only (quote it)" 2; text="$1"; have_text=1; shift ;;
   esac
 done
@@ -56,6 +63,12 @@ done
 [[ $num =~ ^[1-9][0-9]*$ ]] || die "usage: the number is a whole number" 2
 [ -z "$handle" ] || [[ $handle =~ ^[A-Za-z0-9._:-]+$ ]] || die "usage: bad terminal handle" 2
 TMO="${CM_GH_TIMEOUT:-60}"; [[ $TMO =~ ^[1-9][0-9]*$ ]] || die "CM_GH_TIMEOUT must be a positive whole number of seconds, got '$TMO'" 2
+if [ "$kind" = ready ]; then
+  [ -n "$step" ] || die "usage: ready needs --step <step>" 2
+  verdict="$("$HERE/ready-gate.sh" --check "$step" 2>&1)" || die "refused: no ready call. $verdict" 2
+else
+  [ -z "$step" ] || die "usage: --step is only for ready" 2
+fi
 [ -n "$CM_ORG" ] || die "github.org is not set: nothing posted" 2
 if cm_repo_excluded "$repo"; then die "refused: $repo is not one of this project's repos" 2; fi
 
@@ -114,7 +127,7 @@ fi
 
 # 6. the audit line, for every successful post
 mkdir -p "$CM_HOME" 2>/dev/null
-if [ -L "$AUDIT" ] || ! printf '%s comment %s#%s id=%s sent=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$repo" "$num" "$cid" "$sent" >> "$AUDIT" 2>/dev/null; then
+if [ -L "$AUDIT" ] || ! printf '%s %s %s#%s id=%s sent=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$kind" "$repo" "$num" "$cid" "$sent" >> "$AUDIT" 2>/dev/null; then
   cm_warn "cm-post: posted on $repo#$num (comment $cid) but the audit line could not be written to $AUDIT"
   exit 1
 fi
