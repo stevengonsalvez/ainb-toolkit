@@ -436,6 +436,13 @@ parity:
   # pairs:
   #   - { name: staging-vs-production, a: { cmd: "cat /srv/staging/app.env" }, b: { cmd: "cat /srv/production/app.env" } }
 
+# The hard gate before any ready call (scripts/ready-gate.sh, references/ready-gate.md): no ready call without a clean
+# pre-flight (preflight/<step>.yaml) and a clean parity diff (the parity block above), proved by a fresh receipt. [script]
+ready_gate:
+  dir: preflight                   # [script] where preflight/<step>.yaml lives; relative to the skill directory
+  max_age_min: 60                  # [script] a receipt older than this is stale; cm-post.sh ready and the hook refuse it
+  check_timeout_s: 60              # [script] per check
+
 # What may leave the concertmaster without a human OK.
 outward_messages:
   owner_digest: autonomous
