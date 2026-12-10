@@ -485,6 +485,18 @@ cm_in_project_scope() {
   return 1
 }
 
+# cm_pr_head <repo> <number>: the 40 character head sha of a pull request of github.org, read with gh. Prints it; prints nothing and
+# returns 1 when it cannot be read (no gh, an error, a reply that is not a 40 character hex). Never a value the caller supplies: the
+# ready gate binds its receipt to this, so a receipt cannot be reused for another head.
+cm_pr_head() {
+  local h
+  [ -n "${CM_ORG:-}" ] && [[ ${1:-} =~ ^[A-Za-z0-9._-]+$ ]] && [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || return 1
+  command -v gh >/dev/null 2>&1 || return 1
+  h="$(cm_timeout "${CM_GH_TIMEOUT:-10}" gh api "repos/$CM_ORG/$1/pulls/$2" --jq '.head.sha' 2>/dev/null | head -n 1)"
+  [[ $h =~ ^[0-9a-f]{40}$ ]] || return 1
+  printf '%s' "$h"
+}
+
 # cm_org_slug <remote-url>: prints "owner/name" when the remote is a repo of
 # the configured org ($CM_ORG) that no exclude glob matches, else prints
 # nothing, returns 1. An empty $CM_ORG matches nothing, and neither does a
