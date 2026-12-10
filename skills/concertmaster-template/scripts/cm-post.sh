@@ -18,6 +18,7 @@
 #   1. the repo is one of this project's (github.only_repos, exclude globs): else exit 2
 #   2. banned characters (post.banned_chars; default: the em-dash): any one in the text: exit 2, nothing posted, nothing sent.
 #      A ban list that is not a list of text (a malformed value) refuses the post; it never switches the check off
+#   2b. a go line (go_line.pattern) on the approval thread (go_line.thread): exit 2, nothing posted
 #   3. a credential-shaped text: exit 3, nothing posted
 #   4. the audit file (posts.log) must not be a symlink: else exit 1, nothing posted
 #   5. gh posts the comment (issues/<number>/comments, which also takes a pull request number). The body goes to gh from a
@@ -39,7 +40,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 
 die() { printf 'cm-post: %s\n' "$1" >&2; exit "${2:-1}"; }
-case "${1:-}" in -h|--help) sed -n '2,39p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,40p' "$0"; exit 0 ;; esac
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
 kind="${1:-}"
 case "$kind" in comment|ready) ;; *) die "usage: cm-post.sh comment|ready <repo> <number> [--step <step>] [--no-prefix] [--send <handle> [--host <name>]] <text | ->" 2 ;; esac
@@ -95,6 +96,14 @@ fi
 for c in ${bans[@]+"${bans[@]}"}; do
   case "$body" in *"$c"*) die "refused: the text holds the banned character '$c' (post.banned_chars); nothing was posted or sent" 2 ;; esac
 done
+# 2b. the go line is the owner's act: never typed on the approval thread (go_line.thread, go_line.pattern)
+gthread="${CM_GO_LINE_THREAD-$(cm_cfg .go_line.thread)}"; gpattern="${CM_GO_LINE_PATTERN-$(cm_cfg .go_line.pattern)}"
+if [ -n "$gthread" ] && [ -n "$gpattern" ] && { [ "$gthread" = "$repo#$num" ] || [ "$gthread" = "$num" ]; }; then
+  gtext="$(printf '%s' "$text" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  if printf '%s' "$gtext" | grep -Eiq -- "$gpattern" 2>/dev/null; then
+    die "refused: that text is a go line on the approval thread $gthread. The owner types it; no agent does (go_line.pattern)" 2
+  fi
+fi
 # 3. credentials
 if printf '%s' "$body" | cm_text_looks_secret; then die "refused: the text looks like it holds a credential; nothing was posted" 3; fi
 # 4. the audit file is never a symlink

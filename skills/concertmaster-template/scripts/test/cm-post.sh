@@ -183,5 +183,15 @@ receipt cutover true 10
 "$P" ready acme-app 20 --step cutover "banned $EM text" >/dev/null 2>&1; A=$?
 check "a fresh receipt does not bypass the banned-character check" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 1 ]'
 
+echo "--- the go line is the owner's act"
+G0="$(calls "$GHLOG")"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\ngo_line:\n  thread: "acme-app#99"\n  pattern: "^(go|approved)([ .!]|$)"\n'; } > "$ROOT/go.yaml"
+CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "go" >/dev/null 2>&1; A=$?
+CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "  Approved. ship it" >/dev/null 2>&1; B=$?
+check "a go line on the approval thread is refused (any case, padded): exit 2, nothing posted" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$(calls "$GHLOG")" = "$G0" ]'
+CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "status: gates green, waiting for the owner's go" >/dev/null 2>&1; A=$?
+CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 98 "go" >/dev/null 2>&1; B=$?
+check "status text on the thread and a go on another thread are posted" '[ "$A" = 0 ] && [ "$B" = 0 ] && [ "$(calls "$GHLOG")" = $((G0 + 2)) ]'
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

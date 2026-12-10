@@ -450,6 +450,13 @@ state:
   path: ~/.concertmaster/state.json   # [script] keep it under state_dir; env CM_STATE_FILE wins
   log_max_bytes: 65536                # [script] the log rotates to state-archive/ at this size
 
+# The go line is the owner's act (scripts/hooks/go-line-hook.sh, scripts/cm-post.sh): the owner is the required reviewer
+# on the production environment and no agent approves. An agent never types the go line on the approval thread. Both keys
+# set turns it on. [script]
+go_line:
+  thread: ""                       # [script] the approval thread, `<repo>#<number>` (e.g. acme-app#123); empty: off
+  pattern: ""                      # [script] ERE for a go line, matched case-insensitively, e.g. '^(go|approved|ship it)([ .!]|$)'; empty: off
+
 # What may leave the concertmaster without a human OK.
 outward_messages:
   owner_digest: autonomous
