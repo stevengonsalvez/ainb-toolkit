@@ -32,6 +32,8 @@ ci_gate, review_verdict) `{repo}` and `{head}` are never filled at spawn time, a
 | `{{org}}` | `github.org` |
 | `{{repo}}` | `github.main_repo` (or the repo the owner handed) |
 | `{{owner}}` | `project.owner.name` |
+| `{{time_box_min}}`, `{{wait_cap_min}}` | `brief_limits.time_box_min`, `brief_limits.wait_cap_min` (defaults 90 and 20) |
+| `{{lane_leave}}` | `lane_leave`: the leave classes, joined as `a, b, c` |
 | `{{owner_id}}` | `project.owner.id` |
 | `{{project}}` | `project.name` |
 | `{{terminology_lines}}` | `terminology.rules`, one line each: `User-facing copy says "<use>", never "<never>".` (empty list: drop the line) |
@@ -75,6 +77,36 @@ plugly worktree set --worktree active --comment "cm:<state> <detail>" --json
 
 Every `plugly` snippet in a brief runs on the worker's own host: resolve the CLI the same way
 (`$PLUGLY_CLI_COMMAND`, else `plugly`).
+
+## Lane leave
+
+A lane acts without asking the concertmaster in four classes and reports after, in its worktree comment (`cm:running`
+line with what it did). The list is `lane_leave` in the config; a class not listed is not granted.
+
+```text
+┌─────────────────────────────┐        ┌───────────────────────────────┐
+│ the four classes            │ act,   │ stays with the concertmaster  │
+│ local-read  fixture-read    │ report │ anything that writes to       │
+│ ci-read     draft-pr        │ after  │ production, spends, deletes,  │
+└─────────────────────────────┘        │ merges, deploys, or has no    │
+                                       │ rollback                      │
+                                       └───────────────────────────────┘
+```
+
+| class | what the lane may do without asking |
+|---|---|
+| `local-read` | reads in its own checkout, and runs that use stubs or fixtures only, never a live service |
+| `fixture-read` | reads of test fixtures and recorded data that stand in for production; never production data itself |
+| `ci-read` | read-only CI runs and log reads that run off production (no deploy step, no secret from production, no write to a shared system) |
+| `draft-pr` | opening a pull request as a DRAFT; never marking it ready, never merging it |
+
+Stays with the concertmaster, whatever the class: marking a pull request ready (it needs a clean pre-flight, see the
+ready gate), merging, any deploy, anything that touches production data or its credentials, spending money or quota
+beyond the lane's own budget, deleting anything, a store submission, and any action with no rollback. A lane that is
+unsure whether an action is inside a class treats it as outside and asks (`cm:ask`; the owner is paged only by the
+concertmaster, through `scripts/owner-ask.sh`).
+
+Every brief carries the leave as one line: `Leave without asking, report after: {{lane_leave}}. Everything else: ask.`
 
 ## Remote targets (a worktree on another host)
 
@@ -210,6 +242,12 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - {{terminology_lines}} No em-dashes anywhere.
 - Every wait is bounded and polls failure states too. Kill processes and tmux
   sessions by exact name only.
+- Time box: finish this task within {{time_box_min}} minutes. Wait cap: never wait more than {{wait_cap_min}} minutes
+  on one thing (CI, a tool, another lane); past the cap, report what you could not check in your worktree comment and
+  carry on with what does not depend on it.
+- Anything you must read from CI is printed to the job LOG (an `echo` in the step), not only written to the job
+  summary, and you read it from the log.
+- Leave without asking, report after: {{lane_leave}}. Everything else: ask (`references/lanes.md` § Lane leave).
 - Production data: {{production_data_rule}}.
 - If you spawn a worktree, pass --parent-worktree active for a local spawn or --parent-worktree id:<owner-id> --parent-environment local for a remote (paired-environment) spawn (never active on a remote spawn, never --no-parent; folder workspaces take no parent flags, link them with plugly reference add); successors are created by the concertmaster.
 ```
@@ -379,6 +417,9 @@ ops-sweeper, research-sweeper, release-tester, epic) is a standing lane: never t
 idle when empty. Single-task workers do not get this footer. Every lead brief also says:
 "Read the Lead charter first" (`references/lanes.md` § Lead charter: what a lead does and what
 its ticker does each tick).
+Every brief a lead writes for a subagent or a worker carries a time box and a wait cap (the two lines of the
+common footer, filled with `{{time_box_min}}` and `{{wait_cap_min}}`), and tells it to print anything it must read
+from CI to the job log, not only to the job summary.
 
 ```text
 ## Standing lane rules
@@ -716,9 +757,15 @@ docs-only included). pr-sweeper merges nothing whose current head has no such co
 1. Pick the tool: `/codex:review` where Codex works on this host (the codex plugin is set up
    and answers), otherwise `/review`. The second agent family reviews only; it does not write code.
 2. Fix or answer every finding (Medium or worse: fix in the code and push ONE batch; Minor:
-   fix or answer in the PR). After a push the head is new: re-run the review on the new head.
-3. Post ONE PR comment per head, exactly this one line, with `gh pr comment <N> --body-file
-   <file in your own scratchpad>`:
+   fix or answer in the PR). After a push the head is new: re-run the review on the new head, within the round cap: a
+   PR gets at most `review.max_rounds` (3) review rounds, one per head. Start each round with
+   `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (the full 40 character head; `references/review-briefs.md`):
+   round 1 carries the threat model and the full acceptance list, rounds 2 and 3 read the delta only. A refusal
+   (`cap reached: rule the residual risk or stop`) means no further round: report it in your worktree comment and let the
+   concertmaster write the residual risk. Every finding goes in ONE comment per head.
+3. Post ONE PR comment per head, exactly this one line, through the posting helper (it refuses a banned character
+   and a credential-shaped text before anything is posted, and writes the audit line; a lane passes `--no-prefix` so the
+   line stays exactly as below), `scripts/cm-post.sh comment <repo> <N> --no-prefix -` with the line on stdin:
 
    ```text
    in-session review: <tool> <verdict> at <sha>
@@ -732,7 +779,7 @@ docs-only included). pr-sweeper merges nothing whose current head has no such co
    findings and how each Medium-or-worse was fixed in the PR body or in a separate earlier
    comment, never in this line.
 
-4. Re-run and re-post on EVERY new head, including a merge of main into the branch. Only
+4. Re-run and re-post on every new head inside the round cap above, including a merge of main into the branch. Only
    `APPROVED` at the current head counts for the gate. The comment must come from a login in
    `merge.in_session_review_authors`.
 5. Set `cm:merge-ready #<PR> <sha12>` with the sha12 equal to the first 12 characters of the comment's sha, and keep it at

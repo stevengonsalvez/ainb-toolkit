@@ -216,6 +216,7 @@ tick:
     - { name: roster, cmd: 'scripts/roster.sh' }
     - { name: programme, needs: [discover], cmd: 'scripts/classify.sh < "$CM_HOME/last-discover.json" > "$CM_HOME/last-classify.json.new" && mv "$CM_HOME/last-classify.json.new" "$CM_HOME/last-classify.json" && scripts/programme-rollup.sh --classify "$CM_HOME/last-classify.json" --discover "$CM_HOME/last-discover.json" > "$CM_TICK_OUT/programmes.md"' }
     - { name: asks, cmd: 'scripts/asks.sh', requires: [python3, cli] }
+    - { name: owner-asks-overdue, cmd: 'scripts/owner-ask.sh overdue' }   # prints "apply default" for each owner ask past its deadline
     - { name: pane-stalls, cmd: 'scripts/pane-stalls.sh', requires: [python3, cli] }
     - { name: unlinked-prs, needs: [rate], cmd: 'scripts/unlinked-prs.sh', requires: [gh] }
     - { name: automations, cmd: 'scripts/automations-audit.sh', requires: [cli] }
@@ -381,6 +382,51 @@ messaging:
 digest:
   deploy_workflow: Production Deploy    # [script] the workflow name as `gh run list --workflow` takes it
   deploy_job: deploy-prod               # [script] the job name inside that workflow whose success means "prod deployed"
+
+# How the concertmaster asks the owner (scripts/owner-ask.sh, references/lanes.md). With a pager, a question goes out as
+# ONE page carrying a safe default and a deadline, and work carries on; when the deadline passes unanswered AND the owner
+# was paged, the tick prints "apply default". An ask the owner did not receive prints NOT PAGED and is never defaulted. [script]
+owner:
+  # menu | page. Ships as `menu`: a copy of this file must never deny every menu while no pager exists, or the owner cannot
+  # be reached at all. `page` is valid ONLY with a page_command below (scripts/config-check.sh refuses `page` without one);
+  # a fleet that has a pager sets `page`, and then scripts/hooks/no-menu-hook.sh refuses the question-menu tool.
+  asks: menu
+  # The command that pages the owner: ONE executable plus plain arguments, run without a shell. {text} and {to} become whole
+  # arguments (a word may hold one, e.g. --message={text}). No `;`, `&&`, `||`, pipe, redirect, quote or substitution: such a
+  # command can mask a pager failure, so it is refused. Authentication lives OUTSIDE the command (the tool's own login or
+  # environment); never put a token here. Example: page_command: "/usr/local/bin/notify-owner {to} {text}"
+  page_command: ""
+  page_to: ""                      # [script] the {to} value
+
+# The review cap (scripts/review-round.sh, references/review-briefs.md). One round is one review of one head. Round 1 has
+# the threat model and the full acceptance list; later rounds read the delta only. At the cap the concertmaster writes
+# the residual risk on the PR and proceeds, or stops; it never opens another round. [script]
+review:
+  max_rounds: 3                    # [script] whole number, 1 or more; env CM_REVIEW_MAX_ROUNDS wins
+
+# The one posting helper (scripts/cm-post.sh) and the comment watcher (scripts/comment-watch.sh). [script]
+post:
+  own_prefix: "[cm] "              # [script] put on every comment cm-post.sh posts
+  own_login: ""                    # [script] the GitHub login the concertmaster posts as. The watcher skips a comment only when it starts with
+                                   # own_prefix AND its author is this login; empty: no comment is skipped (env CM_OWN_LOGIN wins)
+  # Characters that must never reach a post: the check runs before any call, and a hit refuses with nothing posted.
+  # A list; [] turns the check off. Default (this key unset): the em-dash. Env CM_POST_BANNED (one character per line) wins.
+  # Left unset here because a round trip through yq turns the escape into the literal character, which config-check refuses.
+  # Example of a list that adds a character: banned_chars: ["\u2014", "\u2192"]
+
+# What a lane may do WITHOUT asking the concertmaster, reporting after in its worktree comment (references/lanes.md
+# § Lane leave). Four classes; delete a line to take that leave away. Everything else stays with the concertmaster.
+lane_leave:
+  - local-read          # local reads and stub runs
+  - fixture-read        # test-fixture reads off production
+  - ci-read             # read-only CI runs off production
+  - draft-pr            # opening draft pull requests
+
+# Limits every brief carries (references/lanes.md common footer): a time box for the whole task and a cap on any one wait.
+# They fill {{time_box_min}} and {{wait_cap_min}}.
+brief_limits:
+  time_box_min: 90
+  wait_cap_min: 20
 
 # What may leave the concertmaster without a human OK.
 outward_messages:

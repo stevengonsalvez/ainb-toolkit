@@ -433,6 +433,58 @@ cm_repo_excluded() {
   return 1
 }
 
+# cm_page_command_ok <command> [check-exec]: true when an owner pager command (config owner.page_command) has the one
+# accepted shape: ONE executable plus plain arguments, run without a shell. The words split on white space; each word is
+# `{text}`, `{to}` or plain characters (letters, digits and . _ / : = @ + , % -), or a plain word with a placeholder inside
+# it (`--message={text}`). No operator can occur in such a word, so `a; b`, `a || true`, a pipe, a redirect, a quote, a
+# substitution and an environment prefix are all refused (a masked pager failure was the reason). The first word is the
+# executable, never a placeholder and never a shell, a launcher or an interpreter (sh, bash, rbash, zsh, env, xargs, eval,
+# exec, sudo, nohup, timeout, python*, perl, ruby, node, php, lua, awk, pwsh, osascript and the like: `bash -c {text}` or
+# `python3 -c {text}` would make the question text executable). With check-exec=1 it must also exist (an absolute path that is executable, or a name on PATH).
+# Authentication lives outside the command: in the tool's own configuration or environment, never in this text.
+cm_page_command_ok() {
+  local c="$1" w first="" rest ok=0
+  [ -n "$c" ] || return 1
+  case "$c" in *[$'\n\r\t']*) return 1 ;; esac
+  set -f
+  for w in $c; do
+    [ -n "$first" ] || first="$w"
+    rest="${w//\{text\}/}"; rest="${rest//\{to\}/}"
+    [[ $rest =~ ^[A-Za-z0-9._/:=@+,%-]*$ ]] || { set +f; return 1; }
+    ok=1
+  done
+  set +f
+  [ "$ok" = 1 ] || return 1
+  case "$first" in *'{'*|*'}'*|*=*) return 1 ;; esac   # a placeholder or a VAR=value prefix is not an executable
+  # a shell or a launcher as the executable would turn the question text into code (`bash -c {text}`, `env sh -c ...`)
+  case "${first##*/}" in
+    sh|bash|rbash|zsh|dash|ash|ksh|mksh|csh|tcsh|fish|busybox|env|xargs|eval|exec|command|builtin|sudo|doas|su|nohup|nice|ionice|time|timeout|setsid|stdbuf|script|expect) return 1 ;;
+    python|python[0-9]*|pypy|pypy[0-9]*|perl|perl[0-9]*|ruby|ruby[0-9]*|node|nodejs|php|php[0-9]*|lua|lua[0-9]*|luajit|awk|gawk|mawk|nawk|pwsh|powershell|osascript) return 1 ;;   # an interpreter runs the ask text as code (`python3 -c {text}`, `awk {text}`)
+  esac
+  if [ "${2:-0}" = 1 ]; then
+    case "$first" in /*) [ -x "$first" ] && [ -f "$first" ] || return 1 ;; *) command -v "$first" >/dev/null 2>&1 || return 1 ;; esac
+  fi
+  return 0
+}
+
+# cm_in_project_scope <cwd>: true when a session in <cwd> is inside this project's checkouts: the path matches
+# worktrees.path_match (CM_PATH_MATCH), or its git origin is a repo of github.org (exclude patterns left out). Used by the
+# hooks, so a hook installed globally changes nothing in another project.
+cm_in_project_scope() {
+  local cwd="${1:-}" url
+  [ -n "$cwd" ] || return 1
+  if [ -n "${CM_PATH_MATCH:-}" ]; then
+    shopt -s nocasematch
+    if [[ "$cwd/" =~ $CM_PATH_MATCH ]]; then shopt -u nocasematch; return 0; fi
+    shopt -u nocasematch
+  fi
+  if [ -d "$cwd" ] && command -v git >/dev/null 2>&1; then
+    url="$(git -C "$cwd" remote get-url origin 2>/dev/null || true)"
+    if [ -n "$url" ] && cm_org_slug "$url" >/dev/null 2>&1; then return 0; fi
+  fi
+  return 1
+}
+
 # cm_org_slug <remote-url>: prints "owner/name" when the remote is a repo of
 # the configured org ($CM_ORG) that no exclude glob matches, else prints
 # nothing, returns 1. An empty $CM_ORG matches nothing, and neither does a

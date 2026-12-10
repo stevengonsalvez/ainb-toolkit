@@ -267,5 +267,18 @@ rm -f -- "${ROOT:?}/skill/config.yaml" "${ROOT:?}/home/config.yaml"
 cp "$DOCTOR" "$ROOT/skill/scripts/config-check.sh"
 if env -u CM_CONFIG CM_HOME="$ROOT/home" bash "$ROOT/skill/scripts/config-check.sh" >/dev/null 2>&1; then fail "doctor with no config" "rc 0"; else pass "doctor with no config at all fails"; fi
 
+# owner asks: the example ships menu; page is valid only with a pager command of the accepted shape
+yq '.owner.asks = "page"' "$ROOT/example.yaml" > "$ROOT/page-nocmd.yaml"
+doctor "owner.asks page with no page_command fails"             "$ROOT/page-nocmd.yaml" 1 'owner.asks is page but owner.page_command is empty'
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}"' "$ROOT/example.yaml" > "$ROOT/page-ok.yaml"
+doctor "owner.asks page with a plain pager command passes"      "$ROOT/page-ok.yaml" 0 'config-check: 0 failed'
+yq '.owner.asks = "page" | .owner.page_command = "notify {text} || true"' "$ROOT/example.yaml" > "$ROOT/page-compound.yaml"
+doctor "a compound pager command (|| true) fails"               "$ROOT/page-compound.yaml" 1 'ONE executable plus plain arguments'
+yq '.owner.asks = "menu" | .owner.page_command = "notify {text}; true"' "$ROOT/example.yaml" > "$ROOT/menu-compound.yaml"
+doctor "a compound pager command fails even with asks menu"     "$ROOT/menu-compound.yaml" 1 'ONE executable plus plain arguments'
+yq '.owner.asks = "pgae"' "$ROOT/example.yaml" > "$ROOT/asks-typo.yaml"
+doctor "owner.asks must be menu or page"                        "$ROOT/asks-typo.yaml" 1 'owner.asks must be menu or page'
+if grep -q '^  asks: menu' "$EXAMPLE"; then pass "the example ships owner.asks: menu"; else fail "the example ships owner.asks: menu" "not menu"; fi
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

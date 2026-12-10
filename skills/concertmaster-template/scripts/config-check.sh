@@ -213,6 +213,19 @@ done <<EOT
 $(LC_ALL=C grep -Eio -- "$KV_RE" "$CFG")
 EOT
 if [ -n "$LEAK" ]; then bad "no secret-looking text in $(basename "$CFG") ($LEAK)"; else ok "no secret-looking text in $(basename "$CFG")"; fi
+# owner asks (scripts/owner-ask.sh, scripts/hooks/no-menu-hook.sh): `page` is valid only with a pager command of the one accepted shape
+OASK="$(printf '%s' "$JSON" | jq -r '.owner.asks // empty | strings')"; OPAGE="$(printf '%s' "$JSON" | jq -r '.owner.page_command // empty | strings')"
+case "$OASK" in
+  ""|menu) ok "owner.asks is ${OASK:-unset}: question menus stay allowed" ;;
+  page)
+    if [ -z "$OPAGE" ]; then bad "owner.asks is page but owner.page_command is empty: every menu would be denied and no ask could be paged (set a pager, or use asks: menu)"
+    elif ! cm_page_command_ok "$OPAGE"; then bad "owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"
+    else ok "owner.asks is page with a pager command of the accepted shape"; fi ;;
+  *) bad "owner.asks must be menu or page, got '$OASK'" ;;
+esac
+if [ "$OASK" != page ] && [ -n "$OPAGE" ]; then
+  if cm_page_command_ok "$OPAGE"; then ok "owner.page_command has the accepted shape"; else bad "owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"; fi
+fi
 EMDASH="$(printf '\342\200\224')"
 if grep -q -- "$EMDASH" "$CFG"; then bad "no em-dash in $(basename "$CFG")"; else ok "no em-dash in $(basename "$CFG")"; fi
 
