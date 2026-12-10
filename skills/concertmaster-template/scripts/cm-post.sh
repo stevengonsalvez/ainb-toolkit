@@ -20,8 +20,8 @@
 #   6. one line is appended to $CM_HOME/posts.log for EVERY successful post: `<UTC> comment <repo>#<n> id=<comment id>
 #      sent=<handle|none|failed>`; a failed append exits 1 with the post kept
 #   7. with --send, one FIXED-FORMAT pointer goes to the lane terminal through the fleet CLI:
-#      `<prefix>post <repo>#<n> comment <id>`. It is built only from the validated repo name, the number and the numeric
-#      comment id: never the comment text, never any free text. A terminal that sits at a shell prompt therefore has
+#      `post <repo>#<n> comment <id>`. It is built only from the validated repo name, the number and the numeric
+#      comment id: never the comment text, never any free text, and never the prefix (configurable text). A terminal that sits at a shell prompt therefore has
 #      nothing to execute. The lane reads the comment itself. A failed send keeps the post and exits 1
 #
 # Config: post.own_prefix (default "[cm] "), post.banned_chars (a list of text; [] turns the check off; env CM_POST_BANNED,
@@ -69,12 +69,14 @@ if [ -n "${CM_POST_BANNED+x}" ]; then
 $CM_POST_BANNED
 BANS
 else
-  cfgbans="$(cm_cfg_json .post.banned_chars null)"
-  if [ "$cfgbans" = null ]; then bans=($'\xe2\x80\x94')
+  # read the raw key: cm_cfg_json treats false and null as unset, which would switch the check back to the default silently
+  cfgbans="$(printf '%s' "$CM_CFG_JSON" | jq -c 'if ((.post | type) == "object") and (.post | has("banned_chars")) then {set: .post.banned_chars} else {unset: true} end' 2>/dev/null)" \
+    || die "refused: the config could not be read, so the character check cannot run (nothing posted)" 2
+  if [ "$cfgbans" = '{"unset":true}' ]; then bans=($'\xe2\x80\x94')
   else
-    printf '%s' "$cfgbans" | jq -e 'type == "array" and all(.[]; type == "string")' >/dev/null 2>&1 \
-      || die "refused: post.banned_chars is not a list of text, so the character check cannot run; fix the config (nothing posted)" 2
-    while IFS= read -r c; do [ -z "$c" ] || bans+=("$c"); done < <(printf '%s' "$cfgbans" | jq -r '.[]')
+    printf '%s' "$cfgbans" | jq -e '.set | type == "array" and all(.[]; type == "string")' >/dev/null 2>&1 \
+      || die "refused: post.banned_chars is present but is not a list of text (a boolean, number, map or empty value), so the character check cannot run; fix the config (nothing posted)" 2
+    while IFS= read -r c; do [ -z "$c" ] || bans+=("$c"); done < <(printf '%s' "$cfgbans" | jq -r '.set[]')
   fi
 fi
 for c in ${bans[@]+"${bans[@]}"}; do
@@ -102,7 +104,7 @@ if [ -n "$handle" ]; then
   sent=failed; rc=1
   PLUGLY="$(cm_cli)" || PLUGLY=""
   if [ -n "$PLUGLY" ] && cm_cli_host_into hostargs "$host"; then
-    pointer="${prefix}post $repo#$num comment $cid"
+    pointer="post $repo#$num comment $cid"   # no prefix: it is configurable text, and a prefix such as [cm] is a shell glob at a prompt
     if cm_timeout 60 "$PLUGLY" terminal send --terminal "$handle" --text "$pointer" --enter ${hostargs[@]+"${hostargs[@]}"} --json </dev/null >/dev/null 2>&1; then
       sent="$handle"; rc=0
     fi

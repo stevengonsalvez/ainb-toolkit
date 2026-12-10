@@ -68,7 +68,7 @@ check "no CLI call without --send" '[ "$(calls "$CLILOG")" = 0 ]'
 check "one state line: time, repo#number, comment id, sent=none" '[ "$(calls "$LOG")" = 1 ] && grep -Eq "^[0-9T:Z-]+ comment acme-app#12 id=4242 sent=none$" "$LOG"'
 : > "$GHLOG"
 OUT="$(printf 'line one\nline two\n' | "$P" comment acme-app 13 - --send lane-handle 2>&1)"; RC=$?
-check "stdin text with --send: posted, and one terminal send of the fixed pointer (repo, number, comment id), not the text" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && grep -q "^terminal send --terminal lane-handle --text \[cm\] post acme-app#13 comment 4242 --enter" "$CLILOG" && ! grep -q "line one\|line two" "$CLILOG"'
+check "stdin text with --send: posted, and one terminal send of the fixed pointer (repo, number, comment id), not the text" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && grep -q "^terminal send --terminal lane-handle --text post acme-app#13 comment 4242 --enter" "$CLILOG" && ! grep -q "line one\|line two" "$CLILOG"'
 check "the state line says sent=lane-handle" 'tail -n 1 "$LOG" | grep -q "acme-app#13 id=4242 sent=lane-handle$"'
 : > "$CLILOG"
 "$P" comment acme-app 14 "remote note" --send lane-handle --host box2 >/dev/null 2>&1
@@ -85,7 +85,7 @@ echo "--- the relay carries a fixed pointer, never text (a lane at a shell promp
 : > "$CLILOG"; : > "$BODYLOG"
 EVIL=$'run; `touch /tmp/pwned` $(id) | sh\nsecond line && rm -rf x'
 "$P" comment acme-app 30 "$EVIL" --send lane-handle >/dev/null 2>&1; RC=$?
-check "a body with ;, backticks, $( ), a pipe and a newline is posted whole but never reaches the relay command" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && [ "$(cat "$CLILOG")" = "terminal send --terminal lane-handle --text [cm] post acme-app#30 comment 4242 --enter --json" ] && grep -qF "touch /tmp/pwned" "$BODYLOG" && ! grep -q "pwned\|second line\|run;" "$CLILOG" "$GHLOG"'
+check "a body with ;, backticks, $( ), a pipe and a newline is posted whole but never reaches the relay command" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && [ "$(cat "$CLILOG")" = "terminal send --terminal lane-handle --text post acme-app#30 comment 4242 --enter --json" ] && grep -qF "touch /tmp/pwned" "$BODYLOG" && ! grep -q "pwned\|second line\|run;" "$CLILOG" "$GHLOG"'
 printf '#!/usr/bin/env bash\necho "{\\"id\\": \\"not-a-number\\"}"\n' > "$ROOT/bin/gh2"; chmod +x "$ROOT/bin/gh2"
 : > "$CLILOG"
 OLDPATH="$PATH"; mkdir -p "$ROOT/bin2"; cp "$ROOT/bin/gh2" "$ROOT/bin2/gh"; ln -sf "$ROOT/bin/plugly-stub" "$ROOT/bin2/plugly-stub"
@@ -119,6 +119,22 @@ mv "$LOG" "$ROOT/posts.keep"; mkdir "$LOG"
 "$P" comment acme-app 37 "audit cannot be written" >/dev/null 2>&1; RC=$?
 check "an audit line that cannot be written exits 1 (the post is kept, the failure is not silent)" '[ "$RC" = 1 ]'
 rmdir "$LOG"; mv "$ROOT/posts.keep" "$LOG"
+
+echo "--- the pointer never carries the prefix (round 2 fix 1)"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[x]; touch pwned #"\n'; } > "$ROOT/evilprefix.yaml"
+: > "$CLILOG"
+CM_CONFIG="$ROOT/evilprefix.yaml" "$P" comment acme-app 50 "plain text" --send lane-handle >/dev/null 2>&1; RC=$?
+check "a prefix with a glob and a semicolon is posted in the comment but NEVER typed into the terminal: the pointer is a fixed literal plus repo, number and id" '[ "$RC" = 0 ] && [ "$(cat "$CLILOG")" = "terminal send --terminal lane-handle --text post acme-app#50 comment 4242 --enter --json" ] && ! grep -q "touch\|\[x\]\|;" "$CLILOG"'
+
+echo "--- a ban list of the wrong type refuses (round 2 fix 5)"
+G5="$(calls "$GHLOG")"; RCS=""
+for v in false true 0 null '""' '{a: b}' '[1]' '[[x]]' '"x"'; do
+  { cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  banned_chars: %s\n' "$v"; } > "$ROOT/badban.yaml"
+  CM_CONFIG="$ROOT/badban.yaml" "$P" comment acme-app 12 "plain" >/dev/null 2>&1; RCS="$RCS$? "
+done
+check "a boolean, a number, null, an empty or plain string, a map and a list holding a non-string all refuse (exit 2), nothing posted" '[ "$RCS" = "2 2 2 2 2 2 2 2 2 " ] && [ "$(calls "$GHLOG")" = "$G5" ]'
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  other_key: 1\n'; } > "$ROOT/nokey.yaml"
+check "no banned_chars key at all still means the default (em-dash banned)" 'CM_CONFIG="$ROOT/nokey.yaml" "$P" comment acme-app 12 "a $EM b" >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(calls "$GHLOG")" = "$G5" ]'
 
 echo "--- a lane posts its own line with --no-prefix"
 : > "$BODYLOG"
