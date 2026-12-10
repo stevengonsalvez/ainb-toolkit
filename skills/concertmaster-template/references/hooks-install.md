@@ -178,21 +178,24 @@ running fleet is each fleet's own step, after its own cutover.
 
 ## The go-line hook and the ready-gate hook
 
-Two more PreToolUse hooks with matcher `Bash`, both acting only inside this project's checkouts and both always exiting 0
-(the verdict is the JSON).
+Two more PreToolUse hooks with matcher `Bash`. Both read a command with `scripts/hooks/cmd-parse.py` (python3, standard library only)
+and both FAIL CLOSED: a command they cannot read, a payload that does not parse, no `jq`, no `python3`, or a missing piece of the
+install, denies a command that can post a comment or call a pull request ready (exit 2, the reason on stderr). Other commands pass.
 
-- `scripts/hooks/go-line-hook.sh`: refuses a `gh` or `cm-post.sh` command that comments on the approval thread
-  (`go_line.thread`) with text matching `go_line.pattern`. Off while either key is empty. It cannot read a body given as a file
-  or a heredoc; `scripts/cm-post.sh` refuses the same text itself. Test: `scripts/test/go-line-hook.sh`.
-- `scripts/hooks/ready-gate-hook.sh`: refuses `gh pr ready` and the ready GraphQL mutation unless `scripts/ready-gate.sh --check`
-  passes (the step in `ready_gate.hook_step`, else any step). It fails closed when `ready-gate.sh` is not beside it, so copy
-  `ready-gate.sh` and `parity.sh` with it. Test: `scripts/test/ready-gate-hook.sh`.
+- `scripts/hooks/go-line-hook.sh`: a comment on the approval thread (`go_line.thread`), or one that cannot be shown to be another thread,
+  passes only with a body that is readable inline in the command and is not a go line (`go_line.pattern`). A body from a file, stdin, a
+  here-document, a variable or an editor, and a GraphQL comment, are denied with a pointer to `scripts/cm-post.sh comment`, which
+  reads and checks the body and refuses a go line on the thread. Another number or another repository passes. Off while either config
+  key is empty. Test: `scripts/test/go-line-hook.sh`.
+- `scripts/hooks/ready-gate-hook.sh`: refuses `gh pr ready` unless that pull request has a fresh clean receipt at its current head
+  (`scripts/ready-gate.sh --check`; the step in `ready_gate.hook_step`, else any step). It reads the head with `gh`, so the hook needs
+  `gh` on its PATH and a longer timeout. Test: `scripts/test/ready-gate-hook.sh`.
 
-Install per host; idempotent, keeps every other hook:
+Install per host; idempotent, keeps every other hook. The ready-gate hook needs `ready-gate.sh`, `parity.sh` and `cmd-parse.py` beside it:
 ```bash
 SRC="$(git rev-parse --show-toplevel)/.agents/skills/concertmaster/scripts"
 mkdir -p ~/.concertmaster/bin
-cp "$SRC/lib.sh" "$SRC/ready-gate.sh" "$SRC/parity.sh" "$SRC/hooks/go-line-hook.sh" "$SRC/hooks/ready-gate-hook.sh" ~/.concertmaster/bin/
+cp "$SRC/lib.sh" "$SRC/ready-gate.sh" "$SRC/parity.sh" "$SRC/hooks/go-line-hook.sh" "$SRC/hooks/ready-gate-hook.sh" "$SRC/hooks/cmd-parse.py" ~/.concertmaster/bin/
 chmod +x ~/.concertmaster/bin/*.sh
 SETTINGS="$(readlink -f ~/.claude/settings.json 2>/dev/null || echo ~/.claude/settings.json)"
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
@@ -200,7 +203,7 @@ SETTINGS="$(readlink -f ~/.claude/settings.json 2>/dev/null || echo ~/.claude/se
 jq --arg a "$HOME/.concertmaster/bin/go-line-hook.sh" --arg b "$HOME/.concertmaster/bin/ready-gate-hook.sh" '
   def drop($h): map(.hooks = ((.hooks // []) | map(select(.command != $h)))) | map(select((.hooks | length) > 0));
   .hooks.PreToolUse = ((.hooks.PreToolUse // []) | drop($a) | drop($b)
-    + [{"matcher":"Bash","hooks":[{"type":"command","command":$a,"timeout":5},{"type":"command","command":$b,"timeout":5}]}])' \
+    + [{"matcher":"Bash","hooks":[{"type":"command","command":$a,"timeout":10},{"type":"command","command":$b,"timeout":20}]}])' \
   "$SETTINGS" > "$SETTINGS.new" && mv "$SETTINGS.new" "$SETTINGS"
 ```
 It takes effect for sessions started after the change. Rollback: restore `settings.json.bak-gates`. Applying the hooks to a

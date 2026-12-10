@@ -16,8 +16,8 @@ the `cm-post.sh ready` comment, `gh pr ready`, a `cm:merge-ready` line.
 ## Run it
 
 ```bash
-scripts/ready-gate.sh <step>            # runs preflight/<step>.yaml and scripts/parity.sh, writes the receipt
-scripts/ready-gate.sh --check <step>    # read only: fresh and clean?
+scripts/ready-gate.sh <step> --repo <repo> --pr <number>           # runs preflight/<step>.yaml and scripts/parity.sh, writes the receipt
+scripts/ready-gate.sh --check <step> --repo <repo> --pr <number>   # read only: fresh and clean, for this pull request at its current head?
 scripts/cm-post.sh ready <repo> <number> --step <step> "<text>"
 ```
 
@@ -31,8 +31,12 @@ not. Any difference, an unreadable side, or no pair configured is red.
 
 ## The receipt
 
-`$CM_HOME/receipts/<step>.json`. A red run writes a red receipt and replaces an older clean one, so a clean receipt can
-never outlive a later failure. It is fresh for `ready_gate.max_age_min` minutes (default 60); run the gate again after
+`$CM_HOME/receipts/<step>.<org>_<repo>_<number>.json`. A receipt is bound to its subject: the repository, the pull request number and
+the pull request's CURRENT head commit, which `ready-gate.sh` reads from `gh` itself (a caller never supplies it). A receipt for
+another pull request, or for an older head, does not pass. A run removes the earlier receipt first, so a failed or interrupted
+run can never leave an older green one in place, and a head that moves during a run refuses the run. A receipt passes only in its
+strict shape: a fixed set of keys, a non-empty list of checks that are all ok, parity ok, and clean true; a hand-written or edited
+one does not. It is fresh for `ready_gate.max_age_min` minutes (default 60); run the gate again after
 that, and again after any push that could change what a check reads.
 
 ## Who checks it
