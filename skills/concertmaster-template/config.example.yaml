@@ -393,6 +393,12 @@ owner:
   page_command: ""
   page_to: ""                      # [script] the {to} value
 
+# The review cap (scripts/review-round.sh, references/review-briefs.md). One round is one review of one head. Round 1 has
+# the threat model and the full acceptance list; later rounds read the delta only. At the cap the concertmaster writes
+# the residual risk on the PR and proceeds, or stops; it never opens another round. [script]
+review:
+  max_rounds: 3                    # [script] whole number, 1 or more; env CM_REVIEW_MAX_ROUNDS wins
+
 # What may leave the concertmaster without a human OK.
 outward_messages:
   owner_digest: autonomous
