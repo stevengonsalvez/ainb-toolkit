@@ -433,6 +433,33 @@ cm_repo_excluded() {
   return 1
 }
 
+# cm_page_command_ok <command> [check-exec]: true when an owner pager command (config owner.page_command) has the one
+# accepted shape: ONE executable plus plain arguments, run without a shell. The words split on white space; each word is
+# `{text}`, `{to}` or plain characters (letters, digits and . _ / : = @ + , % -), or a plain word with a placeholder inside
+# it (`--message={text}`). No operator can occur in such a word, so `a; b`, `a || true`, a pipe, a redirect, a quote, a
+# substitution and an environment prefix are all refused (a masked pager failure was the reason). The first word is the
+# executable, never a placeholder. With check-exec=1 it must also exist (an absolute path that is executable, or a name on PATH).
+# Authentication lives outside the command: in the tool's own configuration or environment, never in this text.
+cm_page_command_ok() {
+  local c="$1" w first="" rest ok=0
+  [ -n "$c" ] || return 1
+  case "$c" in *[$'\n\r\t']*) return 1 ;; esac
+  set -f
+  for w in $c; do
+    [ -n "$first" ] || first="$w"
+    rest="${w//\{text\}/}"; rest="${rest//\{to\}/}"
+    [[ $rest =~ ^[A-Za-z0-9._/:=@+,%-]*$ ]] || { set +f; return 1; }
+    ok=1
+  done
+  set +f
+  [ "$ok" = 1 ] || return 1
+  case "$first" in *'{'*|*'}'*|*=*) return 1 ;; esac   # a placeholder or a VAR=value prefix is not an executable
+  if [ "${2:-0}" = 1 ]; then
+    case "$first" in /*) [ -x "$first" ] && [ -f "$first" ] || return 1 ;; *) command -v "$first" >/dev/null 2>&1 || return 1 ;; esac
+  fi
+  return 0
+}
+
 # cm_org_slug <remote-url>: prints "owner/name" when the remote is a repo of
 # the configured org ($CM_ORG) that no exclude glob matches, else prints
 # nothing, returns 1. An empty $CM_ORG matches nothing, and neither does a
