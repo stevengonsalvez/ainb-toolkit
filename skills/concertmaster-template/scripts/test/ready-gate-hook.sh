@@ -1,79 +1,128 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2016  # the command texts below are data, not shell
-# ready-gate-hook.sh test: `gh pr ready` and the GraphQL ready mutation are refused with no receipt, a red receipt or a
-# stale one, and allowed with a fresh clean receipt (any step, or the configured hook_step only); `--undo`, other commands,
-# other tools, a session outside the project and garbage input are allowed; a hook with no ready-gate.sh beside it refuses.
-# Touches nothing outside a mktemp dir.
+# ready-gate-hook.sh test: a stub gh serves the head of a pull request. A ready call (gh pr ready, -R before or after pr, the URL form,
+# the plain form with the repository read from the checkout) is refused with no receipt, a red, stale, other-pull-request or older-head
+# receipt, and allowed with a fresh clean receipt for that repo, number and head (any step, or the configured hook_step only).
+# Fails closed: a compound command, a target that is not a number or URL, the GraphQL mutation, a truncated payload, no jq, no lib.sh,
+# no cmd-parse.py, no ready-gate.sh and no cwd with no repository all DENY (exit 2). --undo exempts ONE simple command only. Other
+# commands and tools, another organisation's repository, and a command that merely mentions the words are allowed.
 #
 #   scripts/test/ready-gate-hook.sh        # exit 0 when every case passes
 set -uo pipefail
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-fail=0
-export CM_PATH_MATCH="/acme-app/" CM_ORG=acme
-unset CM_READY_HOOK_STEP CM_NOW
+export CM_PATH_MATCH="/acme-app/"
+unset CM_READY_HOOK_STEP CM_NOW CM_ORG
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-readyhook.XXXXXX")" || exit 1
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
-mkdir -p "$ROOT/noproj/scripts/hooks"
-cp "$SCRIPTS/lib.sh" "$SCRIPTS/ready-gate.sh" "$ROOT/noproj/scripts/"; cp "$SCRIPTS/hooks/ready-gate-hook.sh" "$ROOT/noproj/scripts/hooks/"
-HOOK="$ROOT/noproj/scripts/hooks/ready-gate-hook.sh"
-export CM_HOME="$ROOT/home" HOME="$ROOT/h"; mkdir -p "$CM_HOME/receipts" "$HOME"
+command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 || { echo "missing dependency: jq, yq or python3" >&2; exit 1; }
+INST="$ROOT/noproj/scripts"; mkdir -p "$INST/hooks"
+cp "$SCRIPTS/lib.sh" "$SCRIPTS/ready-gate.sh" "$SCRIPTS/parity.sh" "$INST/"; cp "$SCRIPTS/hooks/ready-gate-hook.sh" "$SCRIPTS/hooks/cmd-parse.py" "$INST/hooks/"
+HOOK="$INST/hooks/ready-gate-hook.sh"
+export CM_HOME="$ROOT/home" HOME="$ROOT/h" CM_TEST=1; mkdir -p "$CM_HOME/receipts" "$HOME" "$ROOT/bin"
+H1="$(printf '1%.0s' $(seq 1 40))"; H2="$(printf '2%.0s' $(seq 1 40))"
+cat > "$ROOT/bin/gh" <<STUB
+#!/usr/bin/env bash
+case "\$*" in "api repos/AcmeOrg/"*"/pulls/"*" --jq .head.sha") echo "\${STUB_HEAD:-$H1}"; exit 0 ;; esac
+echo "unexpected gh call: \$*" >&2; exit 1
+STUB
+chmod +x "$ROOT/bin/gh"; export PATH="$ROOT/bin:$PATH"
+# a checkout whose origin is a repository of the organisation
+WORK="$ROOT/work/acme-app/lane"; mkdir -p "$WORK"; git -C "$WORK" init -q; git -C "$WORK" remote add origin https://github.com/AcmeOrg/acme-app.git
 cp "$HERE/fixtures/config.test.yaml" "$ROOT/plain.yaml"
 { cat "$HERE/fixtures/config.test.yaml"; printf 'ready_gate:\n  hook_step: cutover\n'; } > "$ROOT/step.yaml"
-CWD="/home/user/plugly/workspaces/acme-app/lane"
-run() { # $1 = config, $2 = tool, $3 = command, $4 = cwd, $5 = hook path
-  jq -n --arg t "$2" --arg c "$3" --arg w "${4:-$CWD}" '{hook_event_name:"PreToolUse",tool_name:$t,cwd:$w,tool_input:{command:$c}}' | CM_CONFIG="$1" "${5:-$HOOK}" 2>/dev/null
-}
-want() { # $1 = deny|allow, $2 = config, $3 = command, $4 = tool, $5 = cwd, $6 = hook
-  local out got=allow
-  out="$(run "$2" "${4:-Bash}" "$3" "${5:-}" "${6:-}")"
-  [ -n "$out" ] && got=deny
-  if [ "$got" = deny ] && [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" != deny ]; then got=malformed; fi
-  if [ "$got" = "$1" ]; then echo "ok   $1: $3 ($2)"; else echo "FAIL want $1 got $got: $3 ($2)"; fail=1; fi
-}
-receipt() { # $1 = step, $2 = clean, $3 = age in seconds
-  jq -n --arg s "$1" --argjson c "$2" --argjson at "$(( $(date +%s) - $3 ))" '{step: $s, at: $at, clean: $c, checks: [], parity: {ok: $c, lines: []}}' > "$CM_HOME/receipts/$1.json"
-}
 P="$ROOT/plain.yaml"; S="$ROOT/step.yaml"
-echo "--- no receipt"
-want deny  "$P" 'gh pr ready 12'
-want deny  "$P" 'cd repo && gh pr ready'
-want deny  "$P" 'gh api graphql -f query="mutation { markPullRequestReadyForReview(input: {pullRequestId: \"x\"}) { clientMutationId } }"'
-want allow "$P" 'gh pr ready 12 --undo'
-want allow "$P" 'gh pr view 12'
-want allow "$P" 'echo already ready'
-want allow "$P" 'gh pr ready 12' Read
-want allow "$P" 'gh pr ready 12' Bash /home/user/other-project
-echo "--- red and stale receipts"
-receipt cutover false 10
-want deny  "$P" 'gh pr ready 12'
-receipt cutover true 7200
-want deny  "$P" 'gh pr ready 12'
-echo "--- a fresh clean receipt"
-receipt cutover true 10
-want allow "$P" 'gh pr ready 12'
-want allow "$P" 'gh api graphql -f query="mutation { markPullRequestReadyForReview(input: {}) { clientMutationId } }"'
-want allow "$S" 'gh pr ready 12'
-rm -f "$CM_HOME/receipts/cutover.json"; receipt other true 10
-want allow "$P" 'gh pr ready 12'
-want deny  "$S" 'gh pr ready 12'
-out="$(CM_READY_HOOK_STEP=other run "$S" Bash 'gh pr ready 12')"
-[ -z "$out" ] && echo "ok   allow: env CM_READY_HOOK_STEP=other beats the config" || { echo "FAIL env step"; fail=1; }
-echo "--- fails closed: no jq, no cwd"
-mkdir -p "$ROOT/nojq"; for t in bash env cat grep sed tr dirname basename printf git head awk sort wc date id mktemp rm mkdir yq; do p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$ROOT/nojq/$t"; done
-nojq() { jq -n --arg c "$1" --arg w "$CWD" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$w,tool_input:{command:$c}}' | CM_CONFIG="$P" env PATH="$ROOT/nojq" bash "$HOOK" 2>"$ROOT/err.txt"; echo "rc=$?"; }
-receipt cutover true 10
-[ "$(nojq 'gh pr ready 12')" = "rc=2" ] && grep -q "jq is not installed" "$ROOT/err.txt" && echo "ok   deny: no jq, gh pr ready (even with a fresh receipt: it cannot be checked)" || { echo "FAIL no jq ready"; fail=1; }
-[ "$(nojq 'gh api graphql -f query=mutation{markPullRequestReadyForReview}')" = "rc=2" ] && echo "ok   deny: no jq, the ready mutation" || { echo "FAIL no jq mutation"; fail=1; }
-[ "$(nojq 'gh pr ready 12 --undo')" = "rc=0" ] && [ "$(nojq 'gh pr view 12')" = "rc=0" ] && echo "ok   allow: no jq, --undo and an unrelated command" || { echo "FAIL no jq allow"; fail=1; }
-nocwd="$(jq -n '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"gh pr ready 12"}}' | CM_CONFIG="$P" "$HOOK" 2>"$ROOT/err2.txt"; echo "rc=$?")"
-[ "$nocwd" = "rc=2" ] && grep -q "no cwd" "$ROOT/err2.txt" && echo "ok   deny: gh pr ready with no cwd (cannot be placed), even with a fresh receipt" || { echo "FAIL no cwd: $nocwd"; fail=1; }
-echo "--- fails closed, garbage"
-mkdir -p "$ROOT/bare/scripts/hooks"; cp "$SCRIPTS/lib.sh" "$ROOT/bare/scripts/"; cp "$SCRIPTS/hooks/ready-gate-hook.sh" "$ROOT/bare/scripts/hooks/"
-want deny  "$P" 'gh pr ready 12' Bash "" "$ROOT/bare/scripts/hooks/ready-gate-hook.sh"
-[ -z "$(printf 'not json' | CM_CONFIG="$P" "$HOOK" 2>/dev/null)" ] && echo "ok   garbage input allowed" || { echo "FAIL garbage"; fail=1; }
-rm -f "$CM_HOME"/receipts/*.json
-out="$(run "$P" Bash 'gh pr ready 12')"
-printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'scripts/ready-gate.sh' && echo "ok   the refusal points to ready-gate.sh" || { echo "FAIL refusal text"; fail=1; }
-exit $fail
+fail=0
+payload() { jq -n --arg t "$1" --arg c "$2" --arg w "${3-$WORK}" '{hook_event_name:"PreToolUse",tool_name:$t,cwd:$w,tool_input:{command:$c}} | if .cwd == "" then del(.cwd) else . end'; }
+verdict() { # $1 = config, stdin = payload, HOOKRUN = what to run
+  local out rc err="$ROOT/stderr.txt"
+  out="$(CM_CONFIG="$1" "${HOOKRUN[@]}" 2>"$err")"; rc=$?
+  if [ "$rc" = 2 ] && [ -s "$err" ] && [ -z "$out" ]; then echo deny-exit2
+  elif [ "$rc" = 0 ] && [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" = deny ]; then echo deny-json
+  elif [ "$rc" = 0 ] && [ -z "$out" ]; then echo allow
+  else echo "odd(rc=$rc)"; fi
+}
+HOOKRUN=("$HOOK")
+want() { # $1 = expected, $2 = label, $3 = config, stdin = payload
+  local got; got="$(verdict "$3")"
+  if [ "$got" = "$1" ]; then echo "ok   $1: $2"; else echo "FAIL want $1 got $got: $2"; fail=1; : > "$ROOT/failed"; fi
+}
+receipt() { # $1 = step, $2 = clean, $3 = age in seconds, $4 = number (12), $5 = head (H1)
+  local n="${4:-12}" h="${5:-$H1}"
+  jq -n --arg s "$1" --argjson c "$2" --argjson at "$(( $(date +%s) - $3 ))" --arg k "acmeorg/acme-app#$n" --arg h "$h" \
+    '{version: 1, step: $s, key: $k, head: $h, at: $at, clean: $c, checks: [{name: "c", ok: $c}], parity: {ok: $c, lines: []}}' > "$CM_HOME/receipts/$1.acmeorg_acme-app_$n.json"
+}
+noreceipts() { rm -f "$CM_HOME"/receipts/*.json; }
+B() { payload Bash "$1" "${2-$WORK}"; }
+
+echo "--- no receipt: every spelling of a ready call is refused"
+noreceipts
+B 'gh pr ready 12'                                        | want deny-json  "gh pr ready 12 (repository read from the checkout)" "$P"
+B 'gh pr ready 12 -R AcmeOrg/acme-app'                    | want deny-json  "-R after the number" "$P"
+B 'gh -R AcmeOrg/acme-app pr ready 12'                    | want deny-json  "-R before pr" "$P"
+B 'gh pr -R AcmeOrg/acme-app ready 12'                    | want deny-json  "-R between pr and ready" "$P"
+B 'gh pr ready --repo=AcmeOrg/acme-app 12'                | want deny-json  "--repo=" "$P"
+B 'gh pr ready https://github.com/AcmeOrg/acme-app/pull/12' | want deny-json "the pull request URL form" "$P"
+echo "--- fails closed: the call cannot be read"
+B 'gh pr ready'                                           | want deny-exit2 "no argument (the current branch)" "$P"
+B 'gh pr ready $N'                                        | want deny-exit2 "a variable" "$P"
+B 'gh pr ready my-branch'                                 | want deny-exit2 "a branch name" "$P"
+B 'cd repo && gh pr ready 12'                             | want deny-exit2 "a compound command" "$P"
+B 'gh pr ready 12 | cat'                                  | want deny-exit2 "a pipe" "$P"
+B 'gh pr ready 12; echo done'                             | want deny-exit2 "a semicolon" "$P"
+B 'gh pr ready 5 && echo --undo'                          | want deny-exit2 "--undo in another command of a chain does not exempt the ready call" "$P"
+B 'gh pr ready $(echo 12)'                                | want deny-exit2 "a command substitution" "$P"
+B 'gh api graphql -f query="mutation { markPullRequestReadyForReview(input: {}) { clientMutationId } }"' | want deny-exit2 "the GraphQL ready mutation" "$P"
+B 'gh pr ready 12' ""                                     | want deny-exit2 "no cwd and no repository named: the pull request cannot be placed" "$P"
+printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"%s","tool_input":{"command":"gh pr ready 12"' "$WORK" | want deny-exit2 "a truncated payload that holds a ready call" "$P"
+echo "--- allowed"
+B 'gh pr ready 12 --undo'                                 | want allow "--undo as the one simple command's own argument" "$P"
+B 'gh pr view 12'                                         | want allow "an unrelated command" "$P"
+B 'echo "gh pr ready 12"'                                 | want allow "another program that merely mentions the words" "$P"
+B 'gh -R OtherOrg/other pr ready 3'                       | want allow "another organisation's repository" "$P"
+payload Read 'gh pr ready 12'                             | want allow "another tool whose text mentions a ready call" "$P"
+printf 'not json'                                          | want allow "garbage that holds no ready call" "$P"
+echo "--- receipts"
+noreceipts; receipt cutover false 10
+B 'gh pr ready 12' | want deny-json "a red receipt" "$P"
+noreceipts; receipt cutover true 7200
+B 'gh pr ready 12' | want deny-json "a stale receipt" "$P"
+noreceipts; receipt cutover true 10 13
+B 'gh pr ready 12' | want deny-json "a clean fresh receipt for ANOTHER pull request (#13)" "$P"
+noreceipts; receipt cutover true 10 12 "$H2"
+B 'gh pr ready 12' | want deny-json "a clean fresh receipt for an OLDER head" "$P"
+noreceipts; receipt cutover true 10 12
+STUB_HEAD="$H2" B 'gh pr ready 12' | STUB_HEAD="$H2" want deny-json "the head has moved on since the receipt" "$P"
+printf '{"step":"cutover","at":%s,"clean":true}' "$(date +%s)" > "$CM_HOME/receipts/cutover.acmeorg_acme-app_12.json"
+B 'gh pr ready 12' | want deny-json "a hand-written receipt" "$P"
+noreceipts; receipt cutover true 10 12
+B 'gh pr ready 12'                         | want allow "a fresh clean receipt for this repo, number and head" "$P"
+B 'gh -R AcmeOrg/acme-app pr ready 12'     | want allow "the same, -R before pr" "$P"
+B 'gh pr ready 12'                         | want allow "the configured hook_step has it" "$S"
+noreceipts; receipt other true 10 12
+B 'gh pr ready 12' | want allow "no hook_step: any step's receipt will do" "$P"
+B 'gh pr ready 12' | want deny-json "hook_step cutover set: another step's receipt does not count" "$S"
+B 'gh pr ready 12' | CM_READY_HOOK_STEP=other want allow "env CM_READY_HOOK_STEP=other beats the config" "$S"
+echo "--- fails closed: a broken install"
+noreceipts; receipt cutover true 10 12
+mkdir -p "$ROOT/nojq"; for t in bash env cat grep sed tr dirname basename printf git head awk sort wc date id mktemp rm mkdir python3 yq; do p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$ROOT/nojq/$t"; done
+HOOKRUN=(env PATH="$ROOT/nojq" bash "$HOOK")
+B 'gh pr ready 12' | want deny-exit2 "no jq (even with a fresh receipt: the call cannot be read)" "$P"
+B 'ls -la'         | want allow "no jq, a command that is not a ready call" "$P"
+HOOKRUN=("$HOOK")
+mk() { rm -rf "$ROOT/$1"; mkdir -p "$ROOT/$1/scripts/hooks"; cp "$SCRIPTS/hooks/ready-gate-hook.sh" "$ROOT/$1/scripts/hooks/"; }
+mk nolib;  cp "$SCRIPTS/ready-gate.sh" "$ROOT/nolib/scripts/"; cp "$SCRIPTS/hooks/cmd-parse.py" "$ROOT/nolib/scripts/hooks/"
+mk noparse; cp "$SCRIPTS/lib.sh" "$SCRIPTS/ready-gate.sh" "$ROOT/noparse/scripts/"
+mk nogate; cp "$SCRIPTS/lib.sh" "$ROOT/nogate/scripts/"; cp "$SCRIPTS/hooks/cmd-parse.py" "$ROOT/nogate/scripts/hooks/"
+for d in nolib noparse nogate; do
+  HOOKRUN=("$ROOT/$d/scripts/hooks/ready-gate-hook.sh")
+  B 'gh pr ready 12' | want deny-exit2 "$d: a piece of the install is missing (fails closed)" "$P"
+  B 'gh pr view 12'  | want allow "$d: a command that is not a ready call" "$P"
+done
+HOOKRUN=("$HOOK")
+echo "--- the refusal"
+noreceipts
+out="$(B 'gh pr ready 12' | CM_CONFIG="$P" "$HOOK")"
+printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'scripts/ready-gate.sh <step> --repo acme-app --pr 12' && echo "ok   the refusal names the exact command to run" || { echo "FAIL refusal text"; fail=1; : > "$ROOT/failed"; }
+[ "$fail" = 0 ] && [ ! -e "$ROOT/failed" ]
