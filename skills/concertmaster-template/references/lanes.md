@@ -216,7 +216,8 @@ recommended option, and ends its turn. The answer arrives as a typed message.
   Standing lane rules below instead; never cm:done. Do not start adjacent work.
 - Gates and evidence before every `cm:merge-ready`, never a review of your own (owner rule, #247 T3): the
   merging lane runs the ONE review of record per head (§ Review of record). Run the local gates at the final
-  head and post ONE comment `Local gates @<sha12>: PASS` (or `FAIL`) with the commands and counts. Fix EVERY
+  head and post ONE comment `Local gates @<sha12>: PASS` (or `FAIL`) with the commands and counts; set `cm:merge-ready` only
+  on PASS (the evidence command stays NOT_READY on `review=` until the merging lane posts the review). Fix EVERY
   finding of the review of record in ONE push: every push voids the verdict.
 - Screenshot gate before every `cm:merge-ready`: if the diff touches visible UI, the PR carries
   before/after screenshots (§ Screenshot gate: UI changes). A diff with no visible UI change says
@@ -525,7 +526,7 @@ Load .agents/skills/pr-sweep/SKILL.md and run it with these interview answers
   5 end state: stop at merged. Never ship; deploys belong to concertmaster.
   6 cadence: 15-minute ticks, no stop condition (persistent lane).
 Group workers drive each PR with .agents/skills/ready-to-ship/SKILL.md until
-`{{evidence_cmd}}` says {{ready_value}}.
+`{{evidence_cmd}}` says {{ready_value}}; its review= part is the review of record you post yourself (§ Review of record).
 
 Fleet state (every tick, before any merge): `scripts/fleet-state.sh check --worktree <your worktree> --apply`.
 Exit 1 means no merge: `freeze=on` in a fresh `cm:state` line, or a missing, malformed, ambiguous or stale line
@@ -646,7 +647,8 @@ supervise it: read its worktree comment every 15 minutes, answer what you can
 from the issue text and the repo, and relay anything else to the concertmaster
 as "cm:blocked <worker>: <question>".
 
-Each item ends at a non-draft PR that ready-to-ship verified at the merge gate,
+Each item ends at a non-draft PR that ready-to-ship verified at the merge gate on everything except `review=` (the review of record is the pr-sweeper's, after `cm:merge-ready`),
+
 on its own branch from origin/main (never reuse the branch of an open PR). The
 worktree comment is one slot, so keep every PR you have raised in it:
 "cm:running <what now> | ready: #a <sha12> #b <sha12>". The pr-sweeper sweeps
@@ -682,7 +684,7 @@ item when items are independent; investigate yourself when it is one short read.
 Production data writes, PII exports and anything the runbook marks as needing
 approval: set "cm:blocked <item>: <exact proposed change + blast radius>" and
 wait. Never send PII through any channel that logs query text. A code fix
-becomes a PR driven to the merge gate (then cm:merge-ready). Each item ends with
+becomes a PR driven to the merge gate on everything except `review=` (the review of record is the pr-sweeper's, after `cm:merge-ready`) (then cm:merge-ready). Each item ends with
 an incident note in the issue or PR: symptom, cause (fact vs inference), fix,
 follow-ups. Boundary per item: fixed or escalated. When the queue is empty, set
 "cm:idle <n> open beads <summary>" and wait for more items; never cm:done.
@@ -760,7 +762,7 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    (`scripts/cm-post.sh comment <repo> <N> --no-prefix -`): first line `Local gates @<sha12>: PASS` (or `FAIL`), then the
    commands run and their counts. A failing suite is not called "baseline" unless the same failure is shown on the
    default branch at the same base sha.
-2. Set `cm:merge-ready #<PR> <sha12>` (the same 12 characters), and keep it at the start of every later comment until
+2. Only on a PASS gates line, set `cm:merge-ready #<PR> <sha12>` (the same 12 characters), and keep it at the start of every later comment until
    the PR is merged. Several PRs: one comment, `cm:merge-ready #12 ea0f8b55a992 #13 2ae2328fad26`.
 3. When the review of record lists findings, fix EVERY one in ONE push (`references/review-briefs.md`, author brief),
    run the gates again on the new head, post the new gates line and set `cm:merge-ready` again. Every push voids the
@@ -770,13 +772,15 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
 
 **Merging lane side (the review of record).**
 
-1. Start the round: `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (full 40 character head). Rounds are
+1. Start when a PR shows `cm:merge-ready` AND a `Local gates @<sha12>: PASS` comment at that head (the evidence command is
+   NOT_READY on `review=` until this review is posted: that is expected, never a reason for the author to review). The
+   merging lane owns the round record: `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (full 40 character head). Rounds are
    capped at `review.max_rounds` (3); at the cap the concertmaster rules the residual risk (`references/review-briefs.md`).
 2. A FRESH reviewer of each family per round (never a resumed one: a resume re-reads the whole history for a small
    delta). Round 1 gets the full diff, the threat model and the acceptance list; rounds 2 and 3 get the previous verdict
    and the delta only (`references/review-briefs.md`, reviewer brief). Opus is one family; Codex (`/codex:review`)
    is the other where it works on the host.
-3. Post ONE findings comment per head, after both families returned: first line
+3. Post ONE findings comment per head, after both families returned (or Codex is noted unavailable, step 4): first line
    `Review verdict @<sha>: <CLEAN|MINOR|MAJOR|BLOCKER>` (at least 12 hex of the head; only CLEAN and MINOR pass), then
    every finding of both families, each tagged with its family and severity. When the two families disagree on a
    finding, the comment carries the ruling on its own line, `ruling: <finding>: stands|dropped, <the evidence read in
@@ -792,7 +796,11 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    `CHANGES_REQUESTED`. `<sha>` is the FULL 40-character head for `APPROVED`; a `CHANGES_REQUESTED` may use 7 to 40.
    Both comments come from a login in `merge.in_session_review_authors`. `scripts/review-verdict.sh` is the single
    source of this grammar.
-5. A finding inside the diff is fixed, never deferred to win an approval; only code outside the diff may be deferred,
+5. Count only your own lines: the gate reads the machine line from any login in `merge.in_session_review_authors`, and the
+   author lanes post from the same fleet account, so the merging lane never accepts a verdict or machine line it did not
+   post itself for this round. Record the ids of the findings comment and the machine line you posted in your lane journal
+   (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id>"`) and merge only on those.
+6. A finding inside the diff is fixed, never deferred to win an approval; only code outside the diff may be deferred,
    with its follow-up issue named.
 
 An extra independent subagent pass stays optional on top of this; it never replaces the review of record.
@@ -1010,7 +1018,8 @@ You are a single-task worker, spawned by the {{spawner}} for:
 Ticket link: this worktree is linked to the task's issue (the spawn passed it). Check it in the worktree list; if the link is missing, set it with the fleet CLI's `worktree set --worktree active --issue <n>` for the issue the task names. When your PR exists, `worktree set --worktree active --pr <n>`. If the task names no issue, do no work: set "cm:blocked no issue for this task" (no ticket, no work).
 Model: `claude-sonnet-5-5`, effort high. Work in this worktree only. For anything non-trivial write a short plan first
 (/plan), then implement, then drive it with .agents/skills/ready-to-ship/SKILL.md
-until {{evidence_cmd}} says {{ready_value}}. Run no review of your own: the pr-sweeper runs the one review of
+until {{evidence_cmd}} is ready on everything except review= (the review of record is the pr-sweeper's and starts
+after your cm:merge-ready). Run no review of your own: the pr-sweeper runs the one review of
 record per head (references/lanes.md § Review of record). Before cm:merge-ready run the local gates at the final
 head and post ONE PR comment "Local gates @<sha12>: PASS" (or FAIL) with the commands and counts. Before cm:merge-ready, if the diff touches
 visible UI (references/lanes.md § Screenshot gate: UI changes), attach before/after screenshots

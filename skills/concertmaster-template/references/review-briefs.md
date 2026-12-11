@@ -15,7 +15,7 @@ below stop that.
 
 ## The cap
 
-`review.max_rounds` (default 3) in the config. Before a review starts, the concertmaster records it:
+`review.max_rounds` (default 3) in the config. Before a review starts, the merging lane (pr-sweeper) records it:
 
 ```bash
 scripts/review-round.sh <repo> <pr> <head-sha> --round <N>   # records the round, or prints "cap reached: rule the residual risk or stop"

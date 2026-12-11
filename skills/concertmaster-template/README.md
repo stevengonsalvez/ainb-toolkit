@@ -69,7 +69,8 @@ copy them into the new project or replace them with equivalents.
 | `plugly-cli` | every Plugly call (worktree, terminal, host) | global skill |
 | beads (`bd`) | epics, the beads gate | CLI + global `beads` skill |
 | `gh` | PRs, issues, repo list | CLI |
-| `/commit`, `/review`, `/research`, `/interview`, `/codex:rescue` | worker and lead steps | global skills / plugins |
+| `/commit`, `/research`, `/interview`, `/codex:rescue` | worker and lead steps | global skills / plugins |
+| `/review`, `/codex:review` | the merging lane's review of record only (`references/lanes.md` § Review of record) | global skills / plugins |
 | ops route skills (`cfg.ops.route`) | ops-sweeper routing | project-specific; null routes mean "investigate yourself" |
 
 ## Update a project (public engine, private config)

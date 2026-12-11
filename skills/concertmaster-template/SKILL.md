@@ -1167,8 +1167,8 @@ audits each `cm:merged` against GitHub. All required, at the current head sha:
    themes and widths that hook names, taken from a non-production environment with TEST
    accounts only and no real user data, published with `cfg.evidence.publish_cmd` (empty:
    attach through GitHub and say so). A PR with no visible UI change says "no visible UI
-   change" in its body. A visible UI change without them is REFUSED like a missing in-session
-   review. Rule and file naming: `references/lanes.md` § Screenshot gate: UI changes. All
+   change" in its body. A visible UI change without them is REFUSED like a missing review of
+   record. Rule and file naming: `references/lanes.md` § Screenshot gate: UI changes. All
    agent-produced evidence (this, a deploy worker's staging checks, post-release walks)
    follows the same standard, and screenshots of real users stay local: hard rule 22,
    `references/lanes.md` § Evidence standard.
