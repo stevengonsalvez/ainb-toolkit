@@ -126,7 +126,7 @@ or briefs.
    | live count | status | action |
    |---|---|---|
    | 0, agent is claude | dead | step 5 |
-   | 0, agent is codex, agy or unset | manual | resume by hand, claude --continue would start the wrong agent |
+   | 0, agent is codex, agy or unset | manual | resume by hand, claude --continue would start the wrong agent: start that agent in the worktree with the lane brief and `scripts/lane-handover.sh read <lane>` as its first input |
    | 1 | live | leave alone |
    | 2 or more | duplicate | send to neither, ask the owner which one keeps going (rule 4) |
 

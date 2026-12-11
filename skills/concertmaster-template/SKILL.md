@@ -559,6 +559,10 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
      and makes no gh call when it is the same, so calling it for an unchanged lane is free. A non-zero exit (a gh error,
      a refused line, the ledger not written) is a report row, never a stop. Not the fleet `cm:state freeze=...` line
      above: that one lives in your worktree comment, this one on a GitHub issue and names a lane.
+     Then `scripts/lane-handover.sh post <lane>` for the same lanes: one `cm:handover <lane>` comment with the lead, its
+     agent and worktree, its open PRs and heads, the queue, its children and the lane rules, posted only when it changed
+     (no gh call otherwise). A lead swapped to another vendor, host or account starts from the lane brief plus
+     `scripts/lane-handover.sh read <lane>`, never from a hand-rewritten brief.
    - **Asks and blockers.** Run `scripts/asks.sh` ONCE per tick first: it reads EVERY line of
      EVERY lane's comment on EVERY host (each line also split on " | ") for `cm:ask`,
      `cm:blocked` and `cm:waiting-owner`, lists unreachable hosts instead of treating them as
@@ -1763,6 +1767,8 @@ shellcheck clean.
 | `scripts/test/tick-runner.sh` | stub `gh` and `crontab`, test config: tick exit 0 on a good newest sync row, 1 on a failed, unreadable, torn or `good pending` one, `on_fail` stop, timeouts and bad timeouts, `needs` skips, stale output cleared, lock held (4) and not inherited by a background child, comment-fold, install `--dry-run` and a real write; temp dir only |
 | `scripts/pr-evidence.sh <pr> <head sha> [--json]` | merge-gate evidence for one PR pinned to one head sha: checks, local gates, migration and rail rules, per-repo policy `cfg.merge.per_repo.<repo>`; runs `review-verdict.sh` itself and prints `READY` or `NOT_READY` with the reasons; exit 2 on a missing or malformed argument (§ Merge gate) |
 | `scripts/review-verdict.sh <pr> <head sha>` | the two-review gate for the PR's current head and the single source of the verdict grammar: an Opus `Review verdict @<sha>: <severity>` comment and a `in-session review: <tool> <verdict> at <sha>` comment, both from `cfg.merge.in_session_review_authors` |
+| `scripts/lane-handover.sh build\|post\|read <lane>` | the lane's working state as one `cm:handover <lane>` comment on its lane issue (lead, agent, model, host and worktree; the lead's open PRs and heads; queue; children; the `## lane: <lane>` overlay rules; how to resume on any vendor); `post` only on a change; `read` the newest trusted block; `@` never reaches the text; a credential-shaped block is refused |
+| `scripts/test/lane-handover.sh` | stub gh, synthetic ledger and overlay: the block's fields, post once and no gh call when unchanged, no issue refused, a credential refused, read ignores a stranger's newer block |
 | `scripts/verify-merged.sh <pr>` | proves the PR landed on origin's default branch (merge commit reachable from it) |
 | `scripts/test/merge-gate.sh` | stub `gh`, test config: evidence, billing-fallback never-start waivers, review pair at the head, stale and mismatched heads, per-repo policy |
 | `scripts/test/resume-close-dead.sh` | stub plugly: `resume.sh` closes the worktree's dead saved tabs only after the resume terminal exists, and fails open on an old CLI, an error, garbage output or a hang |
