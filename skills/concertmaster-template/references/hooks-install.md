@@ -195,6 +195,8 @@ too: that is the price of a rule that does not depend on spelling.
   Another number (compared as an integer: `099` is `99`) or another repository (`-R [HOST/]OWNER/REPO` or a URL; another host is another
   repository) passes. An empty `CM_GO_LINE_THREAD` or `CM_GO_LINE_PATTERN` falls back to the config. Off while either config key is empty.
   Without `jq` only a command that can post is denied. Test: `scripts/test/go-line-hook.sh`.
+  `gh issue comment --edit-last` (and `--editor`) is denied: the body is not on the command line. The supported path to edit the
+  concertmaster's own newest comment is `scripts/cm-post.sh edit <repo> <number> <text | ->`, which runs the same checks as `comment`.
 - `scripts/hooks/ready-gate-hook.sh`: refuses `gh pr ready` unless that pull request has a fresh clean receipt at its current head
   (`scripts/ready-gate.sh --check`; the step in `ready_gate.hook_step`, else any step). The last `--undo` wins. It reads the head from `gh`
   ONCE (8 s) and hands it to each check, so its `gh` time stays under its limit; the install sets the limits to 10 s and 20 s, and a hook
