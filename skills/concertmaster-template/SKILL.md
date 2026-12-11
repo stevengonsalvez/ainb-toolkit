@@ -693,7 +693,7 @@ queued ─▶ spawning ─▶ running ─▶ done ─▶ retired ─▶ teardown
 ```
 
 Timings come from `cfg.schedule` (`stuck_minutes`, `max_nudges`,
-`stuck_respawn_hours`). `done ─▶ retired ─▶ teardown` is the single-task path.
+`stuck_respawn_hours`). The drive ladder (`schedule.stall_rungs_min`) decides when a stuck session is acted on (`references/tick-card.md` § Stall ladder). `done ─▶ retired ─▶ teardown` is the single-task path.
 Standing lanes never leave the loop below, and "done" anywhere needs every bead
 in the epic closed:
 
@@ -1007,7 +1007,7 @@ $PLUGLY worktree create $ENV --repo name:<cfg.worktrees.plugly_repo> \
 
 A worker is **stuck** when it is mid-task (live agent or status
 working/permission/waiting) and has produced no output for
-`cfg.schedule.stuck_minutes` (45). A standing lane whose comment reads `cm:idle`
+`cfg.schedule.stuck_minutes` (45). That label is all it does: WHEN to nudge, restart or ask is decided by the one drive ladder (`scripts/stall.sh`, `schedule.stall_rungs_min`, tick step 4); the steps below say HOW. A standing lane whose comment reads `cm:idle`
 is never stuck: it is `standing-idle` (classify reads the ledger). A standing
 lane that is stuck mid-task follows the rule below, but step 4 always respawns
 it in the same worktree; it is never retired or torn down.

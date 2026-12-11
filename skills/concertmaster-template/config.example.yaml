@@ -172,7 +172,7 @@ schedule:
   deploy_windows: ["11:00", "16:00"]   # [script] quote each HH:MM (an unquoted 11:00 may be read as a number by some parsers); clock-check.sh reads this
   digest_times: ["08:00", "18:00"]
   tick_delays_s: { busy: 600, running: 1200, quiet: 1800 }
-  stuck_minutes: 45                # CM_STUCK_MIN
+  stuck_minutes: 45                # CM_STUCK_MIN; only labels a session stuck (classify): the drive ladder below acts
   stuck_respawn_hours: 2
   max_nudges: 2
   stall_rungs_min: [30, 60, 90]    # [script] scripts/stall.sh drive ladder: minutes with no progress for rung 1 (nudge), 2 (restart or re-place), 3 (independent verdict, then act)
