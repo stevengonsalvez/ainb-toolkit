@@ -287,8 +287,8 @@ host. A lead may run on any agent and may move hosts; the protocol must not chan
 ### Model
 
 - Run on `claude-sonnet-5-5` at effort high (`cfg.lanes[].model`). Spawn your workers the same
-  way unless the concertmaster says otherwise in writing. A stronger model only for an
-  independent review pass.
+  way unless the concertmaster says otherwise in writing. A stronger model only when the concertmaster
+  asks for one in writing (the review of record is the pr-sweeper's, never a lead's).
 
 ### Ticket link (no ticket, no spawn)
 Before you spin ANY work (a worker, a research session, a fix), look for it first: open AND closed
@@ -425,7 +425,7 @@ from CI to the job log, not only to the job summary.
   and never end the lane yourself. Your charter is `references/lanes.md` § Lead charter:
   read it first and follow it every tick.
 - Model: you run `claude-sonnet-5-5` at effort high, and so does every worker you spawn
-  (SKILL.md § Spawn recipe). A stronger model only for an independent review pass.
+  (SKILL.md § Spawn recipe). A stronger model only when the concertmaster asks for one in writing (the review of record is the pr-sweeper's).
 - Lane health, every loop: run `scripts/lane-health.sh --lead <your worker id> --act --line` and put the
   `cm:health ...` line it prints in your comment. It resumes a child that stopped after running fine ONCE
   on its own session id; act on every child it calls stopped, stuck or waiting on you. Never clean up, retire
@@ -998,8 +998,8 @@ post that plan as "cm:blocked plan ready: <path>" once, before spawning, so
 {{owner}} can approve it. Then spawn one worker per PR (single-task brief), at
 most {{max_parallel}} at once, stacked only when the plan says so. Every worker
 runs `claude-sonnet-5-5` at effort high (SKILL.md § Spawn recipe); a stronger model only
-for an independent review pass. Each PR ends
-at the merge gate; the pr-sweeper merges. Keep a running plan file with each
+when the concertmaster asks for one in writing. Each PR ends at cm:merge-ready on a PASS gates line, ready on
+everything except review= (no review of its own); the pr-sweeper runs the review of record and merges. Keep a running plan file with each
 PR's state, and mirror each planned PR as a bead under epic {{beads_epic}}
 (an epic lead always has one; create it first if the goal file names none).
 Boundary: every planned PR merged or explicitly dropped AND every bead under
