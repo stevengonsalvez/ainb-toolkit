@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# merge.sh <pr> <40-hex head sha> [--dry-run]: the merge gate and the merge in ONE call, pinned to one head (#247 P-T12).
+# The same five steps were typed by hand every merge (3 merge variants in one session, a gate living in a temp folder that
+# a reboot lost). It runs, in order, and stops at the first that fails:
+#   1. evidence   cfg.merge.gates.evidence with {pr} {org} {repo} {head} filled (default: scripts/pr-evidence.sh {pr} {head}
+#                 --json, which also runs scripts/review-verdict.sh): exit 0 AND its output names cfg.merge.gates.ready_value
+#                 (default MERGE_READY)
+#   2. ci gate    cfg.merge.gates.ci_gate, filled: exit 0 (empty: skipped, said so)
+#   3. merge      cfg.merge.env_prefix + cfg.merge.command, filled; the command must carry --match-head-commit {head}
+#                 (config-check requires {head} there), so a push after step 1 fails the merge
+#   4. verify     cfg.merge.gates.verify_merged, filled (default: scripts/verify-merged.sh {pr}): exit 0
+#   5. journal    one line in the pr-sweeper lane journal (scripts/lane-journal.sh append pr-sweeper ...)
+# The placeholders are filled only with checked values (a whole number, 40 hex, the configured org and repo); each command is
+# run by `bash -c` from config the owner wrote, never from PR text. --dry-run runs steps 1 and 2 and prints the merge
+# command it would run.
+# Output: one line per step `<step>: ok|FAIL|skipped <detail>`, then `merged #<pr> at <head12>` or `REFUSED #<pr>: <step>`.
+# Exit: 0 merged (or --dry-run passed steps 1 and 2); 1 refused at evidence or ci gate (nothing merged); 3 the merge command
+# failed (nothing merged, or a moved head); 4 merged but not verified on the default branch: look now; 2 usage.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib.sh
+. "$HERE/lib.sh"
+PR="${1:-}"; HEAD="${2:-}"; DRY=0
+[ "${3:-}" = --dry-run ] && DRY=1
+[[ "$PR" =~ ^[0-9]+$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] && { [ $# -eq 2 ] || [ "$DRY" = 1 ]; } \
+  || { cm_warn "usage: merge.sh <pr> <40-hex head sha> [--dry-run]"; exit 2; }
+[ "${CM_CFG_BROKEN:-0}" -eq 0 ] || { echo "REFUSED #$PR: config unreadable"; exit 1; }
+[[ "$CM_ORG" =~ ^[A-Za-z0-9._-]+$ && "$CM_REPO" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "REFUSED #$PR: org or repo is not a plain name"; exit 1; }
+fill() { local c="$1"; c="${c//\{pr\}/$PR}"; c="${c//\{head\}/$HEAD}"; c="${c//\{org\}/$CM_ORG}"; c="${c//\{repo\}/$CM_REPO}"; printf '%s' "$c"; }
+run() { # run <step> <command>: prints the step line, returns the command's exit code; output kept in $OUT
+  OUT="$(bash -c "$2" 2>&1)"; local rc=$?
+  return "$rc"
+}
+
+EVID="$(cm_cfg .merge.gates.evidence "")"; [ -n "$EVID" ] || EVID="'$HERE/pr-evidence.sh' {pr} {head} --json"
+READY="$(cm_cfg .merge.gates.ready_value MERGE_READY)"
+if run evidence "$(fill "$EVID")" && grep -qF -- "$READY" <<<"$OUT"; then echo "evidence: ok $READY"
+else echo "evidence: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "REFUSED #$PR: evidence"; exit 1; fi
+
+CI="$(cm_cfg .merge.gates.ci_gate "")"
+if [ -z "$CI" ]; then echo "ci gate: skipped (merge.gates.ci_gate is empty)"
+elif run ci "$(fill "$CI")"; then echo "ci gate: ok"
+else echo "ci gate: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "REFUSED #$PR: ci gate"; exit 1; fi
+
+MCMD="$(cm_cfg .merge.command "")"
+case "$MCMD" in *--match-head-commit*\{head\}*) ;; *) echo "merge: FAIL merge.command has no --match-head-commit {head}"; echo "REFUSED #$PR: merge"; exit 1 ;; esac
+PREFIX="$(cm_cfg .merge.env_prefix "")"
+M="${PREFIX:+$PREFIX }$(fill "$MCMD")"
+if [ "$DRY" = 1 ]; then echo "merge: would run: $M"; exit 0; fi
+if run merge "$M"; then echo "merge: ok"
+else echo "merge: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "REFUSED #$PR: merge (a push after the gate fails here)"; exit 3; fi
+
+VER="$(cm_cfg .merge.gates.verify_merged "")"; [ -n "$VER" ] || VER="'$HERE/verify-merged.sh' {pr}"
+if run verify "$(fill "$VER")"; then echo "verify: ok $(printf '%s' "$OUT" | tail -n 1 | cut -c1-120)"
+else echo "verify: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "merged #$PR at ${HEAD:0:12} but NOT VERIFIED on the default branch: look now"; exit 4; fi
+
+"$HERE/lane-journal.sh" append pr-sweeper "merged #$PR at $HEAD (scripts/merge.sh)" >/dev/null 2>&1 \
+  && echo "journal: ok" || echo "journal: FAIL (merge stands; add the line by hand)"
+echo "merged #$PR at ${HEAD:0:12}"
+exit 0
