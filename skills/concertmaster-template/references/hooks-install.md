@@ -233,3 +233,22 @@ Candidates to become hooks or scripts that refuse, in the order they are cheapes
 a clean receipt; a `cm:merge-ready` line on a head that is not the head the gates ran on; a tag push when a tag-triggered
 workflow uploads to a store; a second revert of shared host state by the same session; a brief sent with an unfilled
 `{{placeholder}}`; a worker brief with no time box or wait cap; an away-window decision outside the rules the owner listed.
+
+## Checked against the real gh
+
+Two forms in `scripts/hooks/cmd-parse.py` were first derived from reading the `gh` source. They were run against the real binary
+(`gh version 2.106.1 (2026-12-04)`, Linux) on 2026-12-11. Nothing was posted: the host checks used an invalid token (`GH_TOKEN=invalid-for-check
+GH_DEBUG=api`), so GitHub refused every request with 401; the body check used a throwaway local HTTPS listener (a self-signed
+certificate trusted through `SSL_CERT_FILE`, a `GH_HOST` of `localhost:<port>`, an invalid enterprise token), so no request left the host.
+
+| Command | What gh sent | `cmd-parse.py` reads | Agrees |
+|---|---|---|---|
+| `gh issue comment 1 -R octocat/hello-world -b=go` | the comment mutation with `"body": "go"` (not `=go`); `-bgo` and `--body=go` send the same | `body` inline, text `go` (`-b=go` and `-bgo` both mean `go`) | yes |
+| `gh issue comment 1 -R api.github.com/octocat/hello-world -b x` | `POST https://api.github.com/graphql`, `Host: api.github.com` | `host` empty: the default host | yes |
+| `gh issue comment 1 -R foo.github.com/octocat/hello-world -b x` | `POST https://api.github.com/graphql`, `Host: api.github.com` | `host` empty: the default host (`norm_host` drops every `*.github.com`) | yes |
+
+Notes:
+- With an invalid token the body of `-b=go` cannot be seen: gh first looks the issue up over GraphQL, gets 401, and stops before it builds
+  the comment mutation. That is why the body check used the local listener.
+- Only `api.github.com` and `foo.github.com` were run. A host outside `github.com` was not, and `norm_host` keeps it as another host.
+- This is one gh version. Re-run the three commands after a major gh upgrade; a disagreement means `cmd-parse.py` needs a change, not this table.
