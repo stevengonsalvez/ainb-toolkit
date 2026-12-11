@@ -32,6 +32,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 num() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]]; }
+# a boolean would read as unset and fall back to the default: refuse it (config-check.sh also wants a number)
+[ "$(cm_cfg_json '.hosts.min_free_disk_gb | type' '"null"')" != '"boolean"' ] || { cm_warn "host-health.sh: hosts.min_free_disk_gb is a boolean, not a number"; exit 2; }
 DISK_MIN="${CM_HEALTH_MIN_FREE_DISK_GB:-$(cm_cfg .hosts.min_free_disk_gb 8)}"
 LOAD_MAX="${CM_HEALTH_MAX_LOAD_PER_CORE:-$(cm_cfg .health.max_load_per_core 2.0)}"
 MEM_MIN="${CM_HEALTH_MIN_MEM_AVAILABLE_PCT:-$(cm_cfg .health.min_mem_available_pct 15)}"
