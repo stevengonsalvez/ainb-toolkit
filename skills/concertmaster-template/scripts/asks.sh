@@ -84,6 +84,9 @@ while IFS="$(printf '\t')" read -r hname wl; do
     | capture("^cm:(?<tag>ask|blocked|waiting-owner)(?::|\\s+|$)\\s*(?<text>.*)$")
     | {host: $host, worktree: ($n | clean), path: ($w.path // null), tag: ("cm:" + .tag),
        text: ((.text | clean | sub("^\\s+"; "") | sub("\\s+$"; "")) | if . == "" then "(no text)" else .[0:300] end)}
+    # a lane ask carries its safe default and deadline (#247 W-R12): `<question>; default: <option>; deadline: <UTC>`
+    | . + {default: ((.text | capture(";\\s*default:\\s*(?<d>[^;]+)")? | .d | sub("\\s+$"; "")) // null),
+           deadline: ((.text | capture(";\\s*deadline:\\s*(?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z)")? | .t) // null)}
   ' "$wl" >> "$TMP/items.ndjson" 2>"$TMP/jq-$i.err" || {
     jq -cn --arg h "$hname" --arg e "comments unreadable: $(head -c 120 "$TMP/jq-$i.err")" '{where:$h, host:$h, error:$e}' >> "$TMP/unreach.ndjson"
   }
@@ -107,6 +110,8 @@ jq -n --slurpfile items "$TMP/items.ndjson" --slurpfile prev "$PREV" --slurpfile
       . as $i | ($p[$i.key] // null) as $o
       | $i + {firstSeen: ($o.firstSeen // $now),
          runs: (if $peek == 1 then ([($o.runs // 0), 1] | max) else (($o.runs // 0) + 1) end)}
+      | . + {overdue: (.deadline != null and ((.deadline | if test(":[0-9]{2}:[0-9]{2}Z$") then . else sub("Z$"; ":00Z") end
+                                                   | fromdateiso8601?) // 0) < $nows)}
       | . + {olderThanOneTick: (.runs >= 2),
              ageMinutes: ((($nows - ((.firstSeen | fromdateiso8601? ) // $nows)) / 60) | floor)})) as $rows
   | ($p | to_entries | map(select((.value.host // "") as $h
@@ -133,12 +138,15 @@ if [ "$JSON" -eq 1 ]; then
         unreachable: ($u | map({host: (.host // .where), error})),
         count: ($rows | length),
         olderThanOneTick: ($rows | map(select(.olderThanOneTick)) | length),
-        asks: ($rows | map({host, worktree, path, tag, text, firstSeen, runs, olderThanOneTick, ageMinutes})) }'
+        overdue: ($rows | map(select(.overdue)) | length),
+        asks: ($rows | map({host, worktree, path, tag, text, default, deadline, overdue, firstSeen, runs, olderThanOneTick, ageMinutes})) }'
   exit 0
 fi
 
 printf 'HOST\tWORKTREE\tTAG\tTEXT\tAGE\n'
-jq -r '.rows[] | [.host, .worktree, .tag, .text, (if .olderThanOneTick then "older-than-1-tick \(.ageMinutes)m" else "new" end)] | @tsv' "$TMP/result.json"
-jq -r '"asks: \(.rows | length) open, \([.rows[] | select(.olderThanOneTick)] | length) older than 1 tick"' "$TMP/result.json"
+jq -r '.rows[] | [.host, .worktree, .tag, .text, ((if .olderThanOneTick then "older-than-1-tick \(.ageMinutes)m" else "new" end)
+    + (if .overdue then "; OVERDUE: apply the default (\(.default // "none given: escalate"))" elif .deadline != null then "; default by \(.deadline)"
+       elif .tag == "cm:ask" then "; no default or deadline" else "" end))] | @tsv' "$TMP/result.json"
+jq -r '"asks: \(.rows | length) open, \([.rows[] | select(.olderThanOneTick)] | length) older than 1 tick, \([.rows[] | select(.overdue)] | length) past their deadline"' "$TMP/result.json"
 jq -r '"unreachable: \(.host // .where) (\(.error))"' "$TMP/unreach.ndjson"
 exit 0

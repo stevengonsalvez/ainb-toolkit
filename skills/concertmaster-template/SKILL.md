@@ -564,7 +564,10 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
      `cm:blocked` and `cm:waiting-owner`, lists unreachable hosts instead of treating them as
      clean, and marks any item seen on two consecutive runs `older-than-1-tick`. Every row is
      answered (factual or already decided) or escalated this tick; every blocker older than 1 tick that only
-     the owner can clear is a Blocked on you row with its age (§ Reporting). (An older scan read only lines
+     the owner can clear is a Blocked on you row with its age (§ Reporting). A lane `cm:ask` carries
+     `; default: <option>; deadline: <UTC>`: a row asks.sh marks `OVERDUE` gets its default applied this tick (an
+     instruction to the lane naming it, a Moved row) unless the ask is owner-only (`scripts/ask-deny.sh`), which stays a
+     Blocked row; an ask with no default is flagged `no default or deadline` and answered or escalated as before. (An older scan read only lines
      starting `cm:ask`, so a `cm:blocked` on line 2 or after a " | " sat unseen for hours.)
      Then `cm:blocked` comments and `awaiting-input` flags: answer what is factual
      or already decided; the rest becomes a Blocked on you row `<feature> | WAITING: <owner>, <question and recommended option>, <age>`

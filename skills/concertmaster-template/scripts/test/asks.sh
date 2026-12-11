@@ -184,5 +184,28 @@ J9="$(PLUGLY_CLI_COMMAND="$BIN/plugly-dup" CM_ASKS_SEEN="$ROOT/seen9.json" "$S/a
 jq -e '.count == 2 and ([.asks[].path] | unique | length == 2)' <<<"$J9" >/dev/null 2>&1 \
   && pass "same display name and text on two paths: both blockers kept" || fail "duplicate blockers collapsed" "$J9"
 
+# #247 W-R12: a lane ask carries its default and deadline; a passed deadline is overdue (its own stub, so the counts above hold)
+cat > "$BIN/plugly-defaults" <<'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "host list") printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}]}}' ;;
+  "worktree list") printf '%s' '{"ok":true,"result":{"worktrees":[
+      {"path":"/w/acme/lane-n","displayName":"lane-n","comment":"cm:running\ncm:ask pick A or B; default: A; deadline: 2020-01-01T00:00Z"},
+      {"path":"/w/acme/lane-o","displayName":"lane-o","comment":"cm:ask ship now or wait; default: wait; deadline: 2999-01-01T00:00:00Z"},
+      {"path":"/w/acme/lane-p","displayName":"lane-p","comment":"cm:ask which colour"}]}}' ;;
+esac
+STUB
+chmod +x "$BIN/plugly-defaults"
+JD="$(PLUGLY_CLI_COMMAND="$BIN/plugly-defaults" CM_ASKS_SEEN="$ROOT/seen-def.json" "$S/asks.sh" --json 2>/dev/null)"
+jq -e '.asks[] | select(.worktree == "lane-n") | .default == "A" and .deadline == "2020-01-01T00:00Z" and .overdue == true' <<<"$JD" >/dev/null \
+  && pass "a lane ask with a default and a passed deadline is overdue, its default read" || fail "overdue" "$(jq -c '.asks' <<<"$JD")"
+jq -e '.asks[] | select(.worktree == "lane-o") | .default == "wait" and .overdue == false' <<<"$JD" >/dev/null \
+  && pass "a deadline still ahead is not overdue" || fail "ahead" "$(jq -c '.asks' <<<"$JD")"
+jq -e '.asks[] | select(.worktree == "lane-p") | .default == null and .deadline == null and .overdue == false' <<<"$JD" >/dev/null \
+  && pass "an ask with no default or deadline has none and is never overdue" || fail "none" "$(jq -c '.asks' <<<"$JD")"
+jq -e '.overdue == 1' <<<"$JD" >/dev/null && pass "the JSON counts the overdue asks" || fail "count overdue" "$(jq -c '.overdue' <<<"$JD")"
+TD="$(PLUGLY_CLI_COMMAND="$BIN/plugly-defaults" CM_ASKS_SEEN="$ROOT/seen-def.json" "$S/asks.sh" --peek 2>/dev/null)"
+grep -q 'lane-n.*OVERDUE: apply the default (A)' <<<"$TD" && grep -q 'lane-p.*no default or deadline' <<<"$TD" && grep -q '1 past their deadline' <<<"$TD" \
+  && pass "the table says OVERDUE with the default, flags an ask with none, and counts them" || fail "table defaults" "$TD"
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

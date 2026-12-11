@@ -209,8 +209,10 @@ recommended option, and ends its turn. The answer arrives as a typed message.
   (Lead charter, Ticket link below), then spawn with its number (`scripts/spawn-guard.sh --issue <n>`
   and `--issue <n>` on the worktree create). Replacing the dead session of an existing worker in its
   own worktree is a resume, never a new spawn.
-- Never use AskUserQuestion. To ask, set "cm:blocked <question>", print the
-  question with options (recommended first), and end your turn.
+- Never use AskUserQuestion (the no-menu hook denies it in a lane session). To ask, set "cm:blocked <question>"
+  or "cm:ask <question>; default: <the safe option>; deadline: <UTC, YYYY-MM-DDTHH:MMZ>", print the question with
+  options (recommended first), and end your turn. Past its deadline the concertmaster applies the default unless the
+  ask is owner-only; an ask with no default waits for an answer.
 - Stop at your boundary: {{boundary}}. Single-task worker: when you reach it,
   set cm:done or cm:merge-ready and end your turn. Standing lead: follow the
   Standing lane rules below instead; never cm:done. Do not start adjacent work.
