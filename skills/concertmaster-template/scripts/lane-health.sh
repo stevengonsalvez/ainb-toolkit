@@ -769,9 +769,10 @@ esac
 # lanes through the fleet CLI.
 CLI_ONLY="$(cm_cli_only_hosts | tr '\n' ' ')"
 if [ -n "${CLI_ONLY// /}" ] && [ "$MODE" != sleep ] && [ "$MODE" != wake ]; then
-  jq --arg co " $CLI_ONLY" 'map(select((" " + (.host // "local") + " ") as $h | ($co + " ") | contains($h) | not))' "$TMP/rows.json" > "$TMP/rows.n.json" \
+  # an exact name match (a list of names, never a substring of a joined string)
+  jq --argjson co "$(cm_cli_only_hosts | jq -R . | jq -sc .)" 'map(select((.host // "local") as $h | $co | index($h) | not))' "$TMP/rows.json" > "$TMP/rows.n.json" \
     && mv "$TMP/rows.n.json" "$TMP/rows.json"
-  echo "lane-health: cli_only host(s) not scanned (no ssh, hosts.per_host.<h>.cli_only):$CLI_ONLY; scripts/lane-wake-check.sh judges their lanes" >&2
+  echo "lane-health: cli_only host(s) not scanned (no ssh, hosts.per_host.<h>.cli_only): $CLI_ONLY; scripts/lane-wake-check.sh reports a live worker there with no agent terminal" >&2
 fi
 case "$MODE" in sleep|wake)
   jq -e --arg t "$TARGET" 'any(.[]; .id == $t)' "$TMP/rows.json" >/dev/null 2>&1 || { cm_warn "lane-health.sh $MODE: no live ledger worker \"$TARGET\""; exit 1; }

@@ -264,6 +264,11 @@ OUTCO="$(CM_CLI_ONLY_HOSTS=host-g lhj --all --no-write)"
 check "cli_only host: not probed, its lanes left out, named once on stderr" \
   '[ -z "$(jq -c ".hosts[] | select(.host == \"host-g\")" <<<"$OUTCO")" ] && [ -z "$(jq -c ".sessions[] | select(.host == \"host-g\")" <<<"$OUTCO")" ] && [ -n "$(jq -c ".sessions[] | select(.host == \"host-m\")" <<<"$OUTCO")" ] && grep -q "cli_only host(s) not scanned.*host-g" "$ROOT/lh.err"' \
   "$(jq -c '[.hosts[].host]' <<<"$OUTCO") $(cat "$ROOT/lh.err")"
+# the cli_only match is on the whole name: a configured host named "x host-m" (a space in it) never hides host-m
+sed 's/^    host-e: { hostname: Alpha-Laptop-5 }$/    host-e: { hostname: Alpha-Laptop-5 }\n    "x host-m": { cli_only: true }/' "$ROOT/config.yaml" > "$ROOT/cfg-co.yaml"
+OUTCO2="$(CM_CONFIG="$ROOT/cfg-co.yaml" lhj --all --no-write)"
+check "cli_only host: a name that contains another host's name hides only itself" \
+  'grep -q "x host-m" "$ROOT/cfg-co.yaml" && [ -n "$(jq -c ".sessions[] | select(.host == \"host-m\")" <<<"$OUTCO2")" ]' "$(jq -c '[.sessions[].host] | unique' <<<"$OUTCO2")"
 check "(d) retired work that is running again is still reported (it is not expected to run, but it does)" \
   '[ "$(word "$OUT" w-retired-2)" = unknown ] && meaning "$OUT" w-retired-2 | grep -q "retired work came back"'
 V="$("$SCRIPTS/cm-status.sh" 2>&1)"; VRC=$?

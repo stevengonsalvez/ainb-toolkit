@@ -340,7 +340,7 @@ cm_wt_dedupe() {
 # cm_cli_only_hosts: the hosts marked `hosts.per_host.<h>.cli_only: true` (reachable by the fleet CLI, never by ssh), one
 # per line. Env CM_CLI_ONLY_HOSTS (space separated) wins. A script that would ssh to one skips it and says so, never fails on it.
 cm_cli_only_hosts() {
-  if [ -n "${CM_CLI_ONLY_HOSTS+x}" ]; then printf '%s\n' $CM_CLI_ONLY_HOSTS | grep -v '^$' || true; return 0; fi
+  if [ -n "${CM_CLI_ONLY_HOSTS+x}" ]; then tr ' ' '\n' <<<"$CM_CLI_ONLY_HOSTS" | grep -v '^$' || true; return 0; fi
   cm_cfg_json '.hosts.per_host | objects | to_entries | map(select(.value | type == "object" and .cli_only == true) | .key)' '[]' \
     | jq -r '.[]' 2>/dev/null || true
 }
