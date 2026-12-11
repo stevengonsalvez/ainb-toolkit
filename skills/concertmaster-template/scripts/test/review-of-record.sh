@@ -136,7 +136,7 @@ lint() {
   ror="$(sect "$L" 'Review of record' | flat)"
   for need in 'ONE review of record per head' 'ONE findings comment per head' 'FRESH reviewer' 'ruling: <finding>' \
               'A finding inside the diff is fixed' 'never accepts a verdict or machine line it did not' \
-              'Local gates @<sha12>: PASS comment at that head' 'Only on a PASS gates line' 'lane-journal.sh append pr-sweeper' \
+              'Local gates @<sha12>: PASS comment at that head' 'Only on a PASS gates line' 'lane-journal.sh append <journal_lane>' \
               'from the owner or a collaborator has no lane and no gates line' 'findings=<id> line=<id> [unavailable=<id>]' \
               'only on a PASS gates line, set cm:merge-ready #<pr> <sha12> for it in your own worktree comment' \
               'on a new head you post the gates line at that head and set it again' 'or a CHANGES REQUESTED or BLOCK lands on it'; do
@@ -144,7 +144,7 @@ lint() {
   done
   sw="$(sect "$L" 'pr-sweeper' | flat)"
   grep -qF 'you run the review of record' <<<"$sw" || echo "pr-sweeper brief lacks: you run the review of record"
-  grep -qF 'lane-journal.sh append pr-sweeper' <<<"$sw" || echo "pr-sweeper merge gate lacks the journal clause"
+  grep -qF 'lane-journal.sh append <journal_lane>' <<<"$sw" || echo "pr-sweeper merge gate lacks the journal clause"
   for need in 'so count ONLY the machine line' 'findings=<id> line=<id> [unavailable=<id>]' \
               'Neither the concertmaster nor that verdict waives a pertinent Critical or Major' \
               'at the cap the concertmaster rules (references/review-briefs.md § The cap)' \
@@ -219,7 +219,7 @@ mutate "ops-sweeper back to 'driven to the merge gate'" references/lanes.md "$(s
 mutate "dev-flow back to the review loop" companions/dev-flow.md "$(sub '(comment fixes,' '(review loop, comment fixes,')" "dev-flow still drives to merge-ready through a review loop"
 mutate "'Only on a PASS gates line' removed" references/lanes.md "$(sub 'Only on a PASS gates line, set' 'Set')" "Review of record lacks: Only on a PASS gates line"
 mutate "the footer's 'only on PASS' removed" references/lanes.md "$(sub 'set `cm:merge-ready` only' 'set `cm:merge-ready`')" "common footer lacks: cm:merge-ready only on PASS"
-mutate "the journal clause removed from the review of record" references/lanes.md "s = s.replace('(\`scripts/lane-journal.sh append pr-sweeper \"review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]\"\`) and merge', 'and merge', 1)" "Review of record lacks: lane-journal.sh append pr-sweeper"
+mutate "the journal clause removed from the review of record" references/lanes.md "s = s.replace('(\`scripts/lane-journal.sh append <journal_lane> \"review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]\"\`) and merge', 'and merge', 1)" "Review of record lacks: lane-journal.sh append <journal_lane>"
 mutate "self-review by design back in the checklist" references/lanes.md "$(sub 'cannot approve by posting it). That login' 'cannot approve by posting it; the fleet account may post it: self-review by design). That login')" "self-review by design"
 mutate "the owner and collaborator start removed" references/lanes.md "$(sub 'A PR
    from the owner or a collaborator has no lane and no gates line' 'A PR

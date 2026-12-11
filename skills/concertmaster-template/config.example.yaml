@@ -413,6 +413,7 @@ owner:
 # the residual risk on the PR and proceeds, or stops; it never opens another round. [script]
 review:
   max_rounds: 3                    # [script] whole number, 1 or more; env CM_REVIEW_MAX_ROUNDS wins
+  journal_lane: pr-sweeper         # [script] the merging lane whose journal holds the review ids review-verdict.sh counts
 
 # The one posting helper (scripts/cm-post.sh) and the comment watcher (scripts/comment-watch.sh). [script]
 post:
