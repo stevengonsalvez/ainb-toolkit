@@ -226,6 +226,7 @@ tick:
     - { name: owner-asks-overdue, cmd: 'scripts/owner-ask.sh overdue' }   # prints "apply default" for each owner ask past its deadline
     - { name: state-check, cmd: 'scripts/state.sh check', on_fail: fail }   # refuses a state path that does not exist
     - { name: pane-stalls, cmd: 'scripts/pane-stalls.sh', requires: [python3, cli] }
+    - { name: watch-check, cmd: 'scripts/watch-check.sh' }   # a dead or missing event watch (lane-watch, pr-watch): re-arm it
     - { name: unlinked-prs, needs: [rate], cmd: 'scripts/unlinked-prs.sh', requires: [gh] }
     - { name: automations, cmd: 'scripts/automations-audit.sh', requires: [cli] }
     - { name: journal-rotate, cmd: 'scripts/lane-journal.sh rotate' }
