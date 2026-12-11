@@ -27,14 +27,16 @@
 # 3. Only journaled comments count (#247): the author lanes post from the same login, so a comment counts only when
 #    the merging lane's journal (review.journal_lane, default pr-sweeper; the last 500 entries, the journal's own
 #    keep_lines default) names it. The entry is the NEWEST row for this PR at this head, found by what makes it
-#    one: it holds the word "review" and the head's first 7 hex (any case, anywhere, whatever separates them), and
-#    the first number after a "#" in it is this PR (leading zeros allowed) or there is none. That row must read
-#    exactly, byte for byte after the journal timestamp,
+#    one at the row's start: lower-cased, with every byte but a-z and 0-9 dropped, the row begins with the
+#    timestamp's digits, a word starting "review", this PR (any leading zeros) or no number, and the head's first 7
+#    hex. A status line that only mentions a review further on is not an entry. That row must read exactly, byte
+#    for byte after the journal timestamp,
 #      review #<pr> <head sha12> findings=<id> line=<id>[ unavailable=<id>]
 #    in that order, single spaces, each id a plain decimal number with no leading zero; any other form (a tab, an
 #    NBSP, punctuation, a double space, a short sha, upper case, fields out of order) is malformed and voids the
 #    decision: nothing counts, an older row included. A row for another PR, or for a head with other first 7 hex,
-#    is not this one; another head that shares the first 7 hex reads as malformed here (NOT_READY, never ready).
+#    is not this one; another head (or PR digits run together with a head) that reads the same after the
+#    normalising reads as malformed here (NOT_READY, never ready).
 #    Each id counts only
 #    for its own role: findings= only as the "Review verdict" line, line= only as the machine line, unavailable= only
 #    as the "Codex review unavailable" note. The id is the number after "#issuecomment-" in the comment's url (the id
@@ -61,32 +63,21 @@ JHINT=""; F='[]'; LI='[]'; U='[]'
 if ! JRAW="$("$HERE/lane-journal.sh" tail "$JLANE" 500 2>/dev/null)"; then
   JHINT="the $JLANE journal could not be read"
 else
-  # the newest row for this PR at this head decides, found by what makes it this head's, not by its grammar: a row that
-  # holds the word "review" and the head's first 7 hex (any case, anywhere, any separators) and whose first PR number
-  # (the first digits after a "#") is this PR, or that names no number. It must then read exactly
-  # "<ts> review #<pr> <sha12> findings=<id> line=<id>[ unavailable=<id>]", byte for byte (C locale), or it is malformed
-  # and nothing counts. Another head sharing the first 7 hex also reads as malformed: NOT_READY, never ready.
+  # the newest row for this PR at this head decides, found by what makes it one, anchored at the row's start: lower-case
+  # it and keep only [a-z0-9]; it is this head's row when that starts with the timestamp's digits, then a word that
+  # begins with "review", then this PR (any leading zeros) or no number, then the head's first 7 hex. So NBSP, punctuation, a
+  # fractional or offset timestamp, upper case, "reviewed" or a split sha still select it, while a status line that only
+  # mentions a review ("cm:running review of #1 at <sha>") does not. That row must then read exactly
+  # "<ts> review #<pr> <sha12> findings=<id> line=<id>[ unavailable=<id>]", byte for byte, or nothing counts.
   TS='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'; H7="${WANT:0:7}"
-  ENTRY=""
-  while IFS= read -r row; do
-    n="$(LC_ALL=C sed -nE 's/^[^#]*#[^0-9]*([0-9]+).*$/\1/p' <<<"$row")"
-    if [ -z "$n" ] || [ "$((10#${n:0:18}))" = "$PRN" ]; then ENTRY="$row"; fi
-  done < <(LC_ALL=C grep -iE "(^|[^a-z])review([^a-z]|\$)" <<<"$JRAW" | LC_ALL=C grep -iF -- "$H7" || true)
+  ENTRY="$(LC_ALL=C awk -v want="^[0-9tz]*review[a-z]*(0*${PRN})?[a-z]*${H7}" '{ n = tolower($0); gsub(/[^a-z0-9]/, "", n); if (n ~ want) last = $0 } END { printf "%s", last }' <<<"$JRAW")"
   if [ -z "$ENTRY" ]; then
     JHINT="no review entry for #$PRN at $H12 in the $JLANE journal"
   else
-    f=""; l=""; u=""; ok=1; set -f; rest=""
-    canon="^$TS review #$PRN $H12( findings=[1-9][0-9]* line=[1-9][0-9]*( unavailable=[1-9][0-9]*)?)\$"
+    f=""; l=""; u=""; ok=1
+    canon="^$TS review #$PRN $H12 findings=([1-9][0-9]*) line=([1-9][0-9]*)( unavailable=([1-9][0-9]*))?\$"
     # the pattern is plain ASCII, so an NBSP or any other byte where a space belongs never matches
-    if [[ "$ENTRY" =~ $canon ]]; then rest="${BASH_REMATCH[1]}"; else ok=0; fi
-    for t in $rest; do
-      case "$t" in
-        findings=*) v="${t#*=}"; if [[ "$v" =~ ^[1-9][0-9]*$ ]] && [ -z "$f" ]; then f="$v"; else ok=0; fi ;;
-        line=*) v="${t#*=}"; if [[ "$v" =~ ^[1-9][0-9]*$ ]] && [ -z "$l" ]; then l="$v"; else ok=0; fi ;;
-        unavailable=*) v="${t#*=}"; if [[ "$v" =~ ^[1-9][0-9]*$ ]] && [ -z "$u" ]; then u="$v"; else ok=0; fi ;;
-        *) ok=0 ;;
-      esac
-    done; set +f
+    if [[ "$ENTRY" =~ $canon ]]; then f="${BASH_REMATCH[1]}"; l="${BASH_REMATCH[2]}"; u="${BASH_REMATCH[4]}"; else ok=0; fi
     [ -n "$f" ] && [ -n "$l" ] || ok=0   # an entry names both the verdict and the machine line
     # ids compared as strings: no precision is lost on a build whose numbers are doubles
     if [ "$ok" = 1 ]; then F="[\"${f}\"]"; LI="[\"${l}\"]"; U="[${u:+\"$u\"}]"
