@@ -46,7 +46,7 @@ CLI_ONLY=" $(cm_cli_only_hosts | tr '\n' ' ') "
 # The probe prints three numbers: free GB of the root, load per core, MemAvailable percent. Self-contained (shipped over ssh).
 probe() {
   local proc="${1:-/proc}" root="${2:-/}" free load cores ma mt
-  free="$(df -Pk -- "$root" 2>/dev/null | awk 'NR == 2 { printf "%.1f", $4 / 1048576 }')"
+  free="$(df -Pk -- "$root" 2>/dev/null | awk 'NR == 2 { printf "%.1f", int($4 / 104857.6) / 10 }')"
   load="$(awk '{ print $1 }' "$proc/loadavg" 2>/dev/null)"
   cores="$(grep -c '^processor' "$proc/cpuinfo" 2>/dev/null)"; [ "${cores:-0}" -gt 0 ] || cores=1
   ma="$(awk '$1 == "MemAvailable:" { print $2 }' "$proc/meminfo" 2>/dev/null)"; mt="$(awk '$1 == "MemTotal:" { print $2 }' "$proc/meminfo" 2>/dev/null)"

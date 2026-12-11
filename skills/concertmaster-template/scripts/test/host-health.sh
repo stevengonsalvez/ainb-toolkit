@@ -57,6 +57,10 @@ OUT="$(CM_PROC_ROOT="$ROOT/p-local" CM_DF_ROOT="$ROOT" FAKE_REMOTE_PROC="$ROOT/p
 [ "$RC" = 1 ] && grep -q '^HOST local .* WARN load,memory$' <<<"$OUT" && pass "load 40 on 8 cores and 6% memory: WARN load,memory, exit 1" || fail "warn" "rc=$RC $OUT"
 OUT="$(CM_HEALTH_MIN_FREE_DISK_GB=999999 CM_PROC_ROOT="$ROOT/p-remote" CM_DF_ROOT="$ROOT" "$H" --host local 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'WARN disk$' <<<"$OUT" && pass "free disk under the floor: WARN disk" || fail "disk" "rc=$RC $OUT"
+# 7.96 GiB free against an 8 GiB floor: the shown value is cut, never rounded up to 8.0 and passed
+mkdir -p "$ROOT/dfbin"; printf '#!/usr/bin/env bash\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/x 100000000 1 8346665 1%% /\\n"\n' > "$ROOT/dfbin/df"; chmod +x "$ROOT/dfbin/df"
+OUT="$(PATH="$ROOT/dfbin:$PATH" CM_HEALTH_MIN_FREE_DISK_GB=8 CM_PROC_ROOT="$ROOT/p-remote" "$H" --host local 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'disk_free=7.9G.*WARN disk$' <<<"$OUT" && pass "7.96 GiB free is 7.9G and under an 8 GiB floor (no round-up)" || fail "disk round" "rc=$RC $OUT"
 OUT="$(CM_SSH_TARGET=down-host "$H" --host build-b 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q '^HOST build-b UNREAD' <<<"$OUT" && pass "a host ssh cannot reach is UNREAD (exit 3)" || fail "down" "rc=$RC $OUT"
 mkdir -p "$ROOT/p-empty"
