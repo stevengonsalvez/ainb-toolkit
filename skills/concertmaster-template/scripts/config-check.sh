@@ -214,17 +214,32 @@ $(LC_ALL=C grep -Eio -- "$KV_RE" "$CFG")
 EOT
 if [ -n "$LEAK" ]; then bad "no secret-looking text in $(basename "$CFG") ($LEAK)"; else ok "no secret-looking text in $(basename "$CFG")"; fi
 # owner asks (scripts/owner-ask.sh, scripts/hooks/no-menu-hook.sh): `page` is valid only with a pager command of the one accepted shape
+# whose executable is on owner.page_allow
 OASK="$(printf '%s' "$JSON" | jq -r '.owner.asks // empty | strings')"; OPAGE="$(printf '%s' "$JSON" | jq -r '.owner.page_command // empty | strings')"
+# the allow-list as THIS file has it (not the config lib.sh loaded), one entry per line; an empty value still counts as set
+CM_PAGE_ALLOW="$(printf '%s' "$JSON" | jq -r '.owner.page_allow | arrays | .[] | strings')"; export CM_PAGE_ALLOW
+PALLOW_ERR=""
+if printf '%s' "$JSON" | jq -e '(.owner.page_allow // []) | type == "array" and all(.[]; type == "string" and test("^(/[A-Za-z0-9._/:=@+,%-]+|[A-Za-z0-9._:=@+,%-]+)$"))' >/dev/null 2>&1; then
+  if printf '%s' "$JSON" | jq -e '.owner | has("page_allow")' >/dev/null 2>&1; then ok "owner.page_allow is a list of program names and absolute paths"; fi
+else
+  PALLOW_ERR=1; bad "owner.page_allow must be a list of bare program names or absolute paths (no relative path, no quote, no other type)"
+fi
+page_shape_msg="owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"
+page_allow_msg="owner.page_command's program is not on owner.page_allow: list the program (a bare name or its absolute path), exactly as the command spells it"
 case "$OASK" in
   ""|menu) ok "owner.asks is ${OASK:-unset}: question menus stay allowed" ;;
   page)
     if [ -z "$OPAGE" ]; then bad "owner.asks is page but owner.page_command is empty: every menu would be denied and no ask could be paged (set a pager, or use asks: menu)"
-    elif ! cm_page_command_ok "$OPAGE"; then bad "owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"
-    else ok "owner.asks is page with a pager command of the accepted shape"; fi ;;
+    elif ! cm_page_command_shape_ok "$OPAGE"; then bad "$page_shape_msg"
+    elif [ -z "$CM_PAGE_ALLOW" ]; then bad "owner.asks is page but owner.page_allow is empty or missing: every pager would be refused (list the pager program in owner.page_allow, or use asks: menu)"
+    elif ! cm_page_program_allowed "$OPAGE"; then bad "$page_allow_msg"
+    else ok "owner.asks is page with a pager command of the accepted shape on owner.page_allow"; fi ;;
   *) bad "owner.asks must be menu or page, got '$OASK'" ;;
 esac
 if [ "$OASK" != page ] && [ -n "$OPAGE" ]; then
-  if cm_page_command_ok "$OPAGE"; then ok "owner.page_command has the accepted shape"; else bad "owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"; fi
+  if ! cm_page_command_shape_ok "$OPAGE"; then bad "$page_shape_msg"
+  elif ! cm_page_program_allowed "$OPAGE"; then bad "$page_allow_msg"
+  else ok "owner.page_command has the accepted shape and is on owner.page_allow"; fi
 fi
 EMDASH="$(printf '\342\200\224')"
 if grep -q -- "$EMDASH" "$CFG"; then bad "no em-dash in $(basename "$CFG")"; else ok "no em-dash in $(basename "$CFG")"; fi

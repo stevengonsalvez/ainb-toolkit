@@ -389,7 +389,7 @@ digest:
 # was paged, the tick prints "apply default". An ask the owner did not receive prints NOT PAGED and is never defaulted. [script]
 owner:
   # menu | page. Ships as `menu`: a copy of this file must never deny every menu while no pager exists, or the owner cannot
-  # be reached at all. `page` is valid ONLY with a page_command below (scripts/config-check.sh refuses `page` without one);
+  # be reached at all. `page` is valid ONLY with a page_command and a page_allow below (scripts/config-check.sh refuses `page` without them);
   # a fleet that has a pager sets `page`, and then scripts/hooks/no-menu-hook.sh refuses the question-menu tool.
   asks: menu
   # The command that pages the owner: ONE executable plus plain arguments, run without a shell. {text} and {to} become whole
@@ -397,6 +397,11 @@ owner:
   # command can mask a pager failure, so it is refused. Authentication lives OUTSIDE the command (the tool's own login or
   # environment); never put a token here. Example: page_command: "/usr/local/bin/notify-owner {to} {text}"
   page_command: ""
+  # The programs allowed to be the pager: bare program names or absolute paths. The FIRST WORD of page_command must equal an entry
+  # exactly (a bare name matches only that bare name, an absolute path only that path), else owner-ask.sh refuses the ask and
+  # scripts/config-check.sh fails. An empty list refuses every pager, and `asks: page` needs it non-empty. Example:
+  # page_allow: ["/usr/local/bin/notify-owner"]
+  page_allow: []                   # [script] programs allowed as the pager
   page_to: ""                      # [script] the {to} value
 
 # The review cap (scripts/review-round.sh, references/review-briefs.md). One round is one review of one head. Round 1 has

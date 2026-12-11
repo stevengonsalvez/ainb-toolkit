@@ -28,7 +28,7 @@ STUB
 chmod +x "$ROOT/bin/pager"
 CFG="$ROOT/config.yaml"
 { cat "$HERE/fixtures/config.test.yaml"
-  printf 'owner:\n  page_to: owner-handle\n  page_command: "%s/bin/pager {to} {text}"\n' "$ROOT"; } > "$CFG"
+  printf 'owner:\n  page_to: owner-handle\n  page_command: "%s/bin/pager {to} {text}"\n  page_allow: ["%s/bin/pager"]\n' "$ROOT" "$ROOT"; } > "$CFG"
 export CM_CONFIG="$CFG"
 
 PASS=0; FAIL=0
@@ -90,17 +90,17 @@ for c in "$ROOT/bin/pager {text}; touch $ROOT/pwned2" "$ROOT/bin/pager {text} ||
 done
 check "each compound, piped, redirected, quoted, substituted or env-prefixed command is refused with exit 2" '[ "$RCS" = "2 2 2 2 2 2 2 2 2 2 " ]'
 check "none recorded an ask and the shell tail never ran" '[ "$(wc -l < "$F" | tr -d " ")" = "$N1" ] && [ ! -e "$ROOT/pwned2" ] && [ ! -e "$ROOT/out" ]'
-check "the same shape is what lib.sh accepts: a plain path, flags and a placeholder inside a word" '. "$SCRIPTS/lib.sh"; cm_page_command_ok "/usr/bin/true --to={to} --message={text} -q" && ! cm_page_command_ok "" && ! cm_page_command_ok "a;b"'
+check "the same shape is what lib.sh accepts: a plain path, flags and a placeholder inside a word" '. "$SCRIPTS/lib.sh"; CM_PAGE_ALLOW=/usr/bin/true; cm_page_command_ok "/usr/bin/true --to={to} --message={text} -q" && ! cm_page_command_ok "" && ! cm_page_command_ok "a;b"'
 
-echo "--- a shell or launcher is not a pager (round 2 fix 2)"
+echo "--- a shell or launcher is not a pager unless the owner lists it (round 2 fix 2, now by the allow-list)"
 N5="$(wc -l < "$F" | tr -d ' ')"; RCS=""
 for c in "bash -c {text}" "/bin/sh -c {text}" "zsh -c {text}" "dash -c {text}" "env sh -c {text}" "/usr/bin/env {text}" "xargs {text}" "eval {text}" "sudo $ROOT/bin/pager {text}" "nohup $ROOT/bin/pager {text}" "timeout 5 $ROOT/bin/pager {text}" "busybox sh -c {text}"; do
   CM_OWNER_PAGE_COMMAND="$c" "$A" add "q" --default "d" --deadline 5 >/dev/null 2>&1; RCS="$RCS$? "
 done
 check "a shell, env, xargs, eval, sudo, nohup, timeout and busybox as the executable are refused (exit 2) and record nothing" '[ "$RCS" = "2 2 2 2 2 2 2 2 2 2 2 2 " ] && [ "$(wc -l < "$F" | tr -d " ")" = "$N5" ]'
-check "lib.sh refuses them too, so config-check does" '. "$SCRIPTS/lib.sh"; ! cm_page_command_ok "bash -c {text}" && ! cm_page_command_ok "/usr/bin/env sh {text}" && cm_page_command_ok "/usr/local/bin/notify {to} {text}"'
+check "lib.sh refuses them too, so config-check does" '. "$SCRIPTS/lib.sh"; CM_PAGE_ALLOW=/usr/local/bin/notify; ! cm_page_command_ok "bash -c {text}" && ! cm_page_command_ok "/usr/bin/env sh {text}" && cm_page_command_ok "/usr/local/bin/notify {to} {text}"'
 
-echo "--- round 3 fix 2: interpreters are not pagers either"
+echo "--- round 3 fix 2: interpreters are not pagers either (not on the list)"
 N7="$(wc -l < "$F" | tr -d ' ')"; RCS=""; NAMES=""
 for x in rbash python python2 python3 python3.11 pypy3 perl perl5 ruby ruby3.2 node nodejs php php8 lua lua5.4 luajit awk gawk mawk nawk pwsh powershell osascript /usr/bin/python3 /usr/bin/perl; do
   CM_OWNER_PAGE_COMMAND="$x -c {text}" "$A" add "q" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
@@ -108,7 +108,32 @@ for x in rbash python python2 python3 python3.11 pypy3 perl perl5 ruby ruby3.2 n
 done
 check "rbash, python*, pypy, perl, ruby, node, php, lua, awk variants, pwsh and osascript as the executable are each refused (exit 2)" '[ -z "$NAMES" ]'
 check "none of them recorded an ask" '[ "$(wc -l < "$F" | tr -d " ")" = "$N7" ]'
-check "lib.sh refuses them too (so config-check does), and still accepts an ordinary notifier" '. "$SCRIPTS/lib.sh"; ! cm_page_command_ok "python3 -c {text}" && ! cm_page_command_ok "/usr/bin/perl -e {text}" && ! cm_page_command_ok "awk {text}" && ! cm_page_command_ok "rbash -c {text}" && cm_page_command_ok "/usr/local/bin/notify-owner --to={to} {text}" && cm_page_command_ok "notify {text}"'
+check "lib.sh refuses them too (so config-check does), and still accepts an ordinary notifier on the list" '. "$SCRIPTS/lib.sh"; CM_PAGE_ALLOW=$'"'"'/usr/local/bin/notify-owner\nnotify'"'"'; ! cm_page_command_ok "python3 -c {text}" && ! cm_page_command_ok "/usr/bin/perl -e {text}" && ! cm_page_command_ok "awk {text}" && ! cm_page_command_ok "rbash -c {text}" && cm_page_command_ok "/usr/local/bin/notify-owner --to={to} {text}" && cm_page_command_ok "notify {text}"'
+
+echo "--- owner.page_allow: only a program on the list can be a pager (#249)"
+allowcfg() { # <name> <yaml list text, e.g. "[notify]">: the base config with owner.page_allow set
+  { cat "$HERE/fixtures/config.test.yaml"; printf 'owner:\n  page_to: owner-handle\n  page_allow: %s\n' "$2"; } > "$ROOT/$1.yaml"
+}
+allowcfg al-name '[notify]'; allowcfg al-path '["/opt/pager/bin/notify"]'; allowcfg al-empty '[]'
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'owner:\n  page_to: owner-handle\n'; } > "$ROOT/al-missing.yaml"
+allowcfg al-rel '["bin/notify", "./notify"]'; allowcfg al-both '[notify, "/opt/pager/bin/notify", pager2]'
+pageok() { (CM_CONFIG="$ROOT/$1.yaml"; . "$SCRIPTS/lib.sh"; cm_page_command_ok "$2"); }
+check "a program on the list is accepted: a bare name, and an absolute path" 'pageok al-name "notify --to={to} {text}" && pageok al-path "/opt/pager/bin/notify {to} {text}" && pageok al-both "pager2 {text}"'
+check "a program that is not on the list is refused" '! pageok al-name "other {text}" && ! pageok al-path "/opt/pager/bin/other {text}" && ! pageok al-both "notify2 {text}"'
+check "an empty list, and no list at all, refuse every pager" '! pageok al-empty "notify {text}" && ! pageok al-missing "notify {text}" && ! pageok al-missing "/usr/local/bin/notify {to} {text}"'
+check "a bare name on the list does not accept an absolute path of another program with that name" '! pageok al-name "/tmp/evil/notify {text}" && ! pageok al-name "/usr/bin/notify {text}"'
+check "an absolute path on the list does not accept the bare name, or the same name in another directory" '! pageok al-path "notify {text}" && ! pageok al-path "/tmp/evil/notify {text}" && ! pageok al-path "/opt/pager/bin/../bin/notify {text}"'
+check "a relative path with a slash is refused even when the list holds it" '! pageok al-rel "bin/notify {text}" && ! pageok al-rel "./notify {text}"'
+check "the shape checks still apply to a listed program: a compound, a quote, a placeholder or a VAR=value as the executable" '! pageok al-name "notify {text}; true" && ! pageok al-name "notify {text} || true" && ! pageok al-name "notify \"{text}\"" && ! pageok al-name "{text} notify" && ! pageok al-name "" && ! pageok al-name "FOO=1 notify {text}"'
+check "a listed shell or interpreter is the owner's own choice: the list, not a built-in name list, decides" 'allowcfg al-sh "[bash]"; pageok al-sh "bash {text}"'
+check "check-exec still wants the program to exist" '(CM_CONFIG="$ROOT/al-name.yaml"; . "$SCRIPTS/lib.sh"; ! cm_page_command_ok "notify {text}" 1)'
+N8="$(wc -l < "$F" | tr -d ' ')"; : > "$PAGED"
+CM_CONFIG="$ROOT/al-empty.yaml" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {to} {text}" "$A" add "q" --default "d" --deadline 5 >"$ROOT/o1" 2>&1; RC1=$?
+CM_CONFIG="$ROOT/al-name.yaml" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {to} {text}" "$A" add "q" --default "d" --deadline 5 >"$ROOT/o2" 2>&1; RC2=$?
+check "owner-ask.sh add refuses a pager that is not on the list (exit 2), names owner.page_allow, records nothing and never pages" '[ "$RC1" = 2 ] && [ "$RC2" = 2 ] && grep -q "owner.page_allow" "$ROOT/o1" && grep -q "owner.page_allow" "$ROOT/o2" && [ "$(wc -l < "$F" | tr -d " ")" = "$N8" ] && [ ! -s "$PAGED" ]'
+allowcfg al-run "[\"$ROOT/bin/pager\"]"
+CM_CONFIG="$ROOT/al-run.yaml" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {to} {text}" "$A" add "q on the list" --default "d" --deadline 5 >"$ROOT/o3" 2>&1; RC3=$?
+check "owner-ask.sh add pages through a program on the list" '[ "$RC3" = 0 ] && [ "$(wc -l < "$PAGED" | tr -d " ")" = 1 ] && grep -q "^2|owner-handle|" "$PAGED"'
 
 echo "--- a failed JSON encode writes nothing and exits non-zero (round 2 fix 2)"
 REALJQ="$(command -v jq)"; mkdir -p "$ROOT/badjq"

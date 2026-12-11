@@ -270,12 +270,26 @@ if env -u CM_CONFIG CM_HOME="$ROOT/home" bash "$ROOT/skill/scripts/config-check.
 # owner asks: the example ships menu; page is valid only with a pager command of the accepted shape
 yq '.owner.asks = "page"' "$ROOT/example.yaml" > "$ROOT/page-nocmd.yaml"
 doctor "owner.asks page with no page_command fails"             "$ROOT/page-nocmd.yaml" 1 'owner.asks is page but owner.page_command is empty'
-yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}"' "$ROOT/example.yaml" > "$ROOT/page-ok.yaml"
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner"]' "$ROOT/example.yaml" > "$ROOT/page-ok.yaml"
 doctor "owner.asks page with a plain pager command passes"      "$ROOT/page-ok.yaml" 0 'config-check: 0 failed'
 yq '.owner.asks = "page" | .owner.page_command = "notify {text} || true"' "$ROOT/example.yaml" > "$ROOT/page-compound.yaml"
 doctor "a compound pager command (|| true) fails"               "$ROOT/page-compound.yaml" 1 'ONE executable plus plain arguments'
 yq '.owner.asks = "menu" | .owner.page_command = "notify {text}; true"' "$ROOT/example.yaml" > "$ROOT/menu-compound.yaml"
 doctor "a compound pager command fails even with asks menu"     "$ROOT/menu-compound.yaml" 1 'ONE executable plus plain arguments'
+# owner.page_allow (#249): a pager needs a program on the allow-list
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = []' "$ROOT/example.yaml" > "$ROOT/page-noallow.yaml"
+doctor "owner.asks page with an empty page_allow fails, naming the key"  "$ROOT/page-noallow.yaml" 1 'owner.page_allow'
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | del(.owner.page_allow)' "$ROOT/example.yaml" > "$ROOT/page-noallowkey.yaml"
+doctor "owner.asks page with no page_allow key fails, naming the key"    "$ROOT/page-noallowkey.yaml" 1 'owner.page_allow'
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["notify-owner"]' "$ROOT/example.yaml" > "$ROOT/page-otherprog.yaml"
+doctor "a page_command whose program is not on page_allow fails"        "$ROOT/page-otherprog.yaml" 1 'owner.page_allow'
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner"]' "$ROOT/example.yaml" > "$ROOT/page-listed.yaml"
+doctor "a page_command whose program is on page_allow passes"           "$ROOT/page-listed.yaml" 0 'config-check: 0 failed'
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner", "bin/relative", 7]' "$ROOT/example.yaml" > "$ROOT/page-badentry.yaml"
+doctor "a page_allow entry that is not a name or an absolute path fails" "$ROOT/page-badentry.yaml" 1 'owner.page_allow'
+yq '.owner.asks = "menu" | .owner.page_allow = "notify"' "$ROOT/example.yaml" > "$ROOT/allow-notlist.yaml"
+doctor "page_allow that is not a list fails even with asks menu"        "$ROOT/allow-notlist.yaml" 1 'owner.page_allow'
+if grep -q '^  page_allow: \[\]' "$EXAMPLE"; then pass "the example ships owner.page_allow: []"; else fail "the example ships owner.page_allow: []" "missing"; fi
 yq '.owner.asks = "pgae"' "$ROOT/example.yaml" > "$ROOT/asks-typo.yaml"
 doctor "owner.asks must be menu or page"                        "$ROOT/asks-typo.yaml" 1 'owner.asks must be menu or page'
 if grep -q '^  asks: menu' "$EXAMPLE"; then pass "the example ships owner.asks: menu"; else fail "the example ships owner.asks: menu" "not menu"; fi

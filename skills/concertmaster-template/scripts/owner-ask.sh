@@ -18,7 +18,8 @@
 # arguments, run without a shell (lib.sh cm_page_command_ok): `{text}` and `{to}` (owner.page_to) are substituted as whole
 # arguments, so the question can never become command text, and no operator can occur in the command: `a; b`, `a || true`, a
 # pipe, a redirect, a quote or a substitution is refused (exit 2, nothing recorded), because such a command can mask a pager
-# failure. Authentication lives OUTSIDE the command (the pager tool's own login or environment): never put a token in it.
+# failure. The executable must also be on owner.page_allow (a list of bare program names or absolute paths; the first word must
+# equal an entry exactly; an empty or missing list refuses every pager). Authentication lives OUTSIDE the command (the pager tool's own login or environment): never put a token in it.
 # With no command the ask is recorded as NOT PAGED and the exit is 1: the caller knows the owner was not told.
 #
 # The question, default and close answer are one line each (at most 500, 200 and 500 characters) and never credential-shaped.
@@ -91,8 +92,11 @@ case "$cmd" in
     [ "${#dflt}" -le 200 ] || die "refused: the default is longer than 200 characters" 3
     if printf '%s\n%s' "$question" "$dflt" | cm_text_looks_secret; then die "refused: the question or default looks like it holds a credential" 3; fi
     pc="${CM_OWNER_PAGE_COMMAND-$(cm_cfg .owner.page_command)}"
-    if [ -n "$pc" ] && ! cm_page_command_ok "$pc"; then
+    if [ -n "$pc" ] && ! cm_page_command_shape_ok "$pc"; then
       die "refused: owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions); nothing was recorded" 2
+    fi
+    if [ -n "$pc" ] && ! cm_page_program_allowed "$pc"; then
+      die "refused: the pager program is not on owner.page_allow (the list is empty, missing or does not name it); nothing was recorded" 2
     fi
     id="ask-$(date -u +%Y%m%dT%H%M%SZ)-$$"
     due=$((NOW + 10#$mins * 60))

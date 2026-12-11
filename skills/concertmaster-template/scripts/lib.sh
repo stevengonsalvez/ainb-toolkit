@@ -433,16 +433,24 @@ cm_repo_excluded() {
   return 1
 }
 
-# cm_page_command_ok <command> [check-exec]: true when an owner pager command (config owner.page_command) has the one
+# cm_page_allow_list: the programs allowed to be the owner's pager, one per line: config owner.page_allow (a list of bare program
+# names or absolute paths), or, when CM_PAGE_ALLOW is set (even empty), that value, one entry per line. config-check sets it from
+# the file it is checking. A value that is not text is dropped. An empty or missing list allows nothing.
+cm_page_allow_list() {
+  if [ -n "${CM_PAGE_ALLOW+x}" ]; then printf '%s\n' "$CM_PAGE_ALLOW"; return 0; fi
+  [ -n "${CM_CFG_JSON:-}" ] || return 0
+  printf '%s' "$CM_CFG_JSON" | jq -r '.owner.page_allow | arrays | .[] | strings' 2>/dev/null || true
+}
+
+# cm_page_command_shape_ok <command> [check-exec]: true when an owner pager command (config owner.page_command) has the one
 # accepted shape: ONE executable plus plain arguments, run without a shell. The words split on white space; each word is
 # `{text}`, `{to}` or plain characters (letters, digits and . _ / : = @ + , % -), or a plain word with a placeholder inside
 # it (`--message={text}`). No operator can occur in such a word, so `a; b`, `a || true`, a pipe, a redirect, a quote, a
 # substitution and an environment prefix are all refused (a masked pager failure was the reason). The first word is the
-# executable, never a placeholder and never a shell, a launcher or an interpreter (sh, bash, rbash, zsh, env, xargs, eval,
-# exec, sudo, nohup, timeout, python*, perl, ruby, node, php, lua, awk, pwsh, osascript and the like: `bash -c {text}` or
-# `python3 -c {text}` would make the question text executable). With check-exec=1 it must also exist (an absolute path that is executable, or a name on PATH).
-# Authentication lives outside the command: in the tool's own configuration or environment, never in this text.
-cm_page_command_ok() {
+# executable: never a placeholder, never a VAR=value prefix, and a path only when absolute (a relative path with a slash is
+# refused). With check-exec=1 it must also exist (an absolute path that is executable, or a name on PATH). The shape says
+# nothing about WHICH program: that is cm_page_command_ok.
+cm_page_command_shape_ok() {
   local c="$1" w first="" rest ok=0
   [ -n "$c" ] || return 1
   case "$c" in *[$'\n\r\t']*) return 1 ;; esac
@@ -456,15 +464,35 @@ cm_page_command_ok() {
   set +f
   [ "$ok" = 1 ] || return 1
   case "$first" in *'{'*|*'}'*|*=*) return 1 ;; esac   # a placeholder or a VAR=value prefix is not an executable
-  # a shell or a launcher as the executable would turn the question text into code (`bash -c {text}`, `env sh -c ...`)
-  case "${first##*/}" in
-    sh|bash|rbash|zsh|dash|ash|ksh|mksh|csh|tcsh|fish|busybox|env|xargs|eval|exec|command|builtin|sudo|doas|su|nohup|nice|ionice|time|timeout|setsid|stdbuf|script|expect) return 1 ;;
-    python|python[0-9]*|pypy|pypy[0-9]*|perl|perl[0-9]*|ruby|ruby[0-9]*|node|nodejs|php|php[0-9]*|lua|lua[0-9]*|luajit|awk|gawk|mawk|nawk|pwsh|powershell|osascript) return 1 ;;   # an interpreter runs the ask text as code (`python3 -c {text}`, `awk {text}`)
-  esac
+  case "$first" in /*|*/*) case "$first" in /*) ;; *) return 1 ;; esac ;; esac   # a path must be absolute: a relative one depends on the cwd
   if [ "${2:-0}" = 1 ]; then
     case "$first" in /*) [ -x "$first" ] && [ -f "$first" ] || return 1 ;; *) command -v "$first" >/dev/null 2>&1 || return 1 ;; esac
   fi
   return 0
+}
+
+# cm_page_program_allowed <command>: true when the executable (the first word) EQUALS an entry of cm_page_allow_list. Exactly:
+# a bare name matches only that bare name, an absolute path only that path. An empty or missing list allows nothing.
+cm_page_program_allowed() {
+  local first e
+  first="$(printf '%s' "$1" | awk '{print $1; exit}')"
+  [ -n "$first" ] || return 1
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    case "$e" in /*) ;; */*) continue ;; esac   # an entry with a relative path never matches
+    [ "$e" = "$first" ] && return 0
+  done <<EOF
+$(cm_page_allow_list)
+EOF
+  return 1
+}
+
+# cm_page_command_ok <command> [check-exec]: true when the command has the accepted shape (cm_page_command_shape_ok) AND its
+# executable is on owner.page_allow (cm_page_program_allowed). The allow-list replaced a list of refused shells, launchers and
+# interpreters: a pager the owner did not name is refused, whatever it is called. Authentication lives outside the command: in
+# the tool's own configuration or environment, never in this text.
+cm_page_command_ok() {
+  cm_page_command_shape_ok "$@" && cm_page_program_allowed "$1"
 }
 
 # cm_in_project_scope <cwd>: true when a session in <cwd> is inside this project's checkouts: the path matches
