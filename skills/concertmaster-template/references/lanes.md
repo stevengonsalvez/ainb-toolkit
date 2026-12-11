@@ -39,13 +39,13 @@ ci_gate, review_verdict) `{repo}` and `{head}` are never filled at spawn time, a
 | `{{terminology_lines}}` | `terminology.rules`, one line each: `User-facing copy says "<use>", never "<never>".` (empty list: drop the line) |
 | `{{merge_command}}` | `merge.env_prefix` + `merge.command` with `{org}` filled, `{pr}` left as `<n>`, `{repo}` as `<repo>`, `{head}` as `<full head sha>` |
 | `{{evidence_cmd}}`, `{{ready_value}}` | `merge.gates.evidence` (`{pr}` as `<n>`, `{repo}` as `<repo>`, `{head}` as `<full head sha>`), `merge.gates.ready_value` |
-| `{{review_verdict_cmd}}` | `merge.gates.review_verdict` (`{pr}`, `{repo}`, `{head}` left as `<n>`, `<repo>`, `<full head sha>`; unused while no automated review pipeline runs; the gate is then the in-session review comment, § In-session review) |
+| `{{review_verdict_cmd}}` | `merge.gates.review_verdict` (`{pr}`, `{repo}`, `{head}` left as `<n>`, `<repo>`, `<full head sha>`; unused while no automated review pipeline runs; the gate is then the machine line of the review of record, § Review of record) |
 | `{{evidence_publish_cmd}}` | `evidence.publish_cmd` (a command that takes the PR number and the image paths and prints markdown links; may be empty: § Evidence standard) |
 | `{{ci_gate_cmd}}` | `merge.gates.ci_gate` (`{pr}`, `{repo}`, `{head}` left as `<n>`, `<repo>`, `<full head sha>`) |
 | `{{migrations_dir}}` | `deploy.migrations_dir` (default `supabase/migrations`) |
 | `{{migration_bases}}` | `merge.migration_check.bases`, backticked and comma separated (default `main`) |
 | `{{verify_merged_cmd}}` | `merge.gates.verify_merged` |
-| `{{review_round_cap}}` | `merge.review_round_cap` |
+| `{{review_round_cap}}` | `review.max_rounds` |
 | `{{approved_only_classes}}` | `merge.approved_only_classes` |
 | `{{rails_list}}` | `deploy.rails[].name` and `note`, comma separated |
 | `{{collaborators}}` | `messaging.collaborators[].github` |
@@ -214,13 +214,10 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - Stop at your boundary: {{boundary}}. Single-task worker: when you reach it,
   set cm:done or cm:merge-ready and end your turn. Standing lead: follow the
   Standing lane rules below instead; never cm:done. Do not start adjacent work.
-- In-session review before every `cm:merge-ready` (owner rule; no automated review pipeline is
-  assumed): run `/codex:review` where Codex works on this host, else `/review`, on the PR diff
-  at the final head. Fix or answer every finding. Post the PR comment exactly
-  `in-session review: <tool> <verdict> at <sha>` (`<tool>` is `/codex:review` or `/review`,
-  `<verdict>` is `APPROVED` or `CHANGES_REQUESTED`, `<sha>` is the FULL 40-character PR head;
-  a `CHANGES_REQUESTED` may use 7 to 40 characters) and re-run and re-post it on EVERY new head.
-  pr-sweeper refuses a head with no such comment (§ In-session review).
+- Gates and evidence before every `cm:merge-ready`, never a review of your own (owner rule, #247 T3): the
+  merging lane runs the ONE review of record per head (§ Review of record). Run the local gates at the final
+  head and post ONE comment `Local gates @<sha12>: PASS` (or `FAIL`) with the commands and counts. Fix EVERY
+  finding of the review of record in ONE push: every push voids the verdict.
 - Screenshot gate before every `cm:merge-ready`: if the diff touches visible UI, the PR carries
   before/after screenshots (§ Screenshot gate: UI changes). A diff with no visible UI change says
   "no visible UI change" in the PR body.
@@ -228,8 +225,8 @@ recommended option, and ends its turn. The answer arrives as a typed message.
   reopens it. Run the query in § Relaying review verdicts on your PR every 10 minutes, bounded (about
   2 hours). It reads trusted authors only and names the verdict for the FULL 40-hex head sha
   (`APPROVED`, `CHANGES REQUESTED`, `BLOCK`, `none` or `UNKNOWN`). On CHANGES REQUESTED or BLOCK set
-  line 1 back to `cm:running <step>` at once, fix, push, re-run the in-session review on the new head,
-  then set `cm:merge-ready` again. Never leave line 1 at `cm:merge-ready` while either is open on the
+  line 1 back to `cm:running <step>` at once, fix every finding in one push, run the gates again on the
+  new head and post its gates line, then set `cm:merge-ready` again. Never leave line 1 at `cm:merge-ready` while either is open on the
   PR, or while you work on another PR. A lead reads the verdict within the hour and relays it once
   per comment id. Why: a PR sat at merge-ready for a CHANGES REQUESTED the worker had not read while
   it worked on its next PR.
@@ -433,10 +430,10 @@ from CI to the job log, not only to the job summary.
   on its own session id; act on every child it calls stopped, stuck or waiting on you. Never clean up, retire
   or tear down a lead (yours or another's): only {{owner}} does that, after confirming it; a lead that must
   stop is put to sleep (SKILL.md hard rule 27).
-- In-session review: before any `cm:merge-ready` (yours or a worker's), the PR head carries the
-  comment `in-session review: <tool> <verdict> at <sha>` (full 40-character head) from `/codex:review` (where Codex
-  works on that host) or `/review` (§ In-session review). Re-run and re-post on every new head;
-  fix or answer every finding; make sure every worker you spawn does the same.
+- Gates and evidence only: before any `cm:merge-ready` (yours or a worker's) the PR head carries a
+  `Local gates @<sha12>: PASS` comment with the commands and counts; no review of your own and none from your
+  workers. The pr-sweeper runs the one review of record per head (§ Review of record); fix all of its findings
+  in one push, and make sure every worker you spawn does the same.
 - Screenshot gate: a PR whose diff touches visible UI carries before/after screenshots
   (§ Screenshot gate: UI changes) before any `cm:merge-ready`, yours or a worker's.
 - Beads gate: {{beads_epic_line: "your epic is <epic id>" or "you own no beads epic"}}. Before any status that
@@ -522,8 +519,8 @@ Load .agents/skills/pr-sweep/SKILL.md and run it with these interview answers
   1 scope: all open non-draft PRs, ANY author ({{owner}} and {{collaborators}}
     included), minus bots and other machines' automated PRs.
   2 grouping: class, then file overlap; data class stays out (rails ASK).
-  3 adapter: plugly, agent claude per group (codex for a second opinion and for the
-    in-session review where it works on the host).
+  3 adapter: plugly, agent claude per group (codex as the second model family of the
+    review of record where it works on the host).
   4 merge policy: the concertmaster merge gate below, not approved-only.
   5 end state: stop at merged. Never ship; deploys belong to concertmaster.
   6 cadence: 15-minute ticks, no stop condition (persistent lane).
@@ -580,7 +577,9 @@ Merge gate, ALL at the current head sha:
   deploy workflows carry. Why: a merged
   migration that the deploy pre-check STOPs on costs the whole deploy window, because an applied file cannot be
   edited.
-- The in-session review at that head: a PR comment whose whole body matches
+- The review of record at that head: you run the review of record (§ Review of record: two model
+  families, a fresh reviewer per round, ONE findings comment per head, then the machine line); the gate reads
+  its machine line, a PR comment whose whole body matches
   `^in-session review: (/codex:review|/review) (APPROVED at [0-9a-f]{40}|CHANGES_REQUESTED at [0-9a-f]{7,40})$`,
   authored by a login in `merge.in_session_review_authors` (config; the review must come from an account
   named there. The fleet account that authored the PR may post it: self-review by design. A
@@ -588,8 +587,8 @@ Merge gate, ALL at the current head sha:
   CURRENT head in full (all 40 characters for `APPROVED`; read both: `gh pr view <n> --json
   headRefOid,comments`), and whose NEWEST such comment for that head is `APPROVED`, plus
   `cm:merge-ready <pr> <sha>`. A head with no such comment, an older head's comment, a wrong
-  author, or `CHANGES_REQUESTED` newest is NOT mergeable: do not merge, send the worker back to
-  run it (§ In-session review). Merge with `--match-head-commit <full head sha you verified>`.
+  author, or `CHANGES_REQUESTED` newest is NOT mergeable: do not merge; review that head, or send the
+  findings back to the author (§ Review of record). Merge with `--match-head-commit <full head sha you verified>`.
   Review findings are fixed and verified, not just labelled. An automated review verdict
   ({{review_verdict_cmd}}) is required only when the project runs such a pipeline and its config
   says so; when it is off there is no bot verdict to wait for.
@@ -597,7 +596,7 @@ Merge gate, ALL at the current head sha:
   If any is a UI path (§ Screenshot gate: UI changes), the PR body or a comment must carry
   before/after screenshots published per § Evidence standard, or the body must say "no visible UI
   change" and the diff must bear that out. A PR with a visible UI change and no screenshots is NOT
-  mergeable: do not merge, send the worker back (the same rule as a missing in-session review).
+  mergeable: do not merge, send the worker back (the same rule as a missing review of record).
 - CI gates run locally where Actions did not run; {{ci_gate_cmd}} passes.
 - Review loop ends only when a round reports ONLY Minor findings. Any Critical
   or Major finding pertinent to the diff blocks the merge until fixed. Rounds
@@ -748,50 +747,55 @@ or marked unanswerable with what would settle it. An empty queue means idle;
 never cm:done.
 ```
 
-## In-session review (every PR, before cm:merge-ready)
+## Review of record (merging lane, every head)
 
-Owner rule: no automated review pipeline is assumed, so every PR is reviewed IN-SESSION by the
-worker or lead that built it, on the PR diff at the final head. No PR skips it (beads-only and
-docs-only included). pr-sweeper merges nothing whose current head has no such comment.
+Owner rule (#247, T3): ONE review of record per head. The merging lane (pr-sweeper) runs it, with two model
+families, and posts every finding in ONE comment per head. The author (a worker, a lead, a dev-sweeper) runs gates
+and evidence only: no `/review`, no `/codex:review`, no review comment of its own. Why: the author and the merger
+each ran two reviews, so a head carried four, and every small follow-up push voided all four.
 
-1. Pick the tool: `/codex:review` where Codex works on this host (the codex plugin is set up
-   and answers), otherwise `/review`. The second agent family reviews only; it does not write code.
-2. Fix or answer every finding (Medium or worse: fix in the code and push ONE batch; Minor:
-   fix or answer in the PR). After a push the head is new: re-run the review on the new head, within the round cap: a
-   PR gets at most `review.max_rounds` (3) review rounds, one per head. Start each round with
-   `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (the full 40 character head; `references/review-briefs.md`):
-   round 1 carries the threat model and the full acceptance list, rounds 2 and 3 read the delta only. A refusal
-   (`cap reached: rule the residual risk or stop`) means no further round: report it in your worktree comment and let the
-   concertmaster write the residual risk. Every finding goes in ONE comment per head.
-3. Post ONE PR comment per head, exactly this one line, through the posting helper (it refuses a banned character
-   and a credential-shaped text before anything is posted, and writes the audit line; a lane passes `--no-prefix` so the
-   line stays exactly as below), `scripts/cm-post.sh comment <repo> <N> --no-prefix -` with the line on stdin:
+**Author side (gates and evidence only).**
+
+1. Run the project's local gates at the final head. Post ONE comment per head, through the posting helper
+   (`scripts/cm-post.sh comment <repo> <N> --no-prefix -`): first line `Local gates @<sha12>: PASS` (or `FAIL`), then the
+   commands run and their counts. A failing suite is not called "baseline" unless the same failure is shown on the
+   default branch at the same base sha.
+2. Set `cm:merge-ready #<PR> <sha12>` (the same 12 characters), and keep it at the start of every later comment until
+   the PR is merged. Several PRs: one comment, `cm:merge-ready #12 ea0f8b55a992 #13 2ae2328fad26`.
+3. When the review of record lists findings, fix EVERY one in ONE push (`references/review-briefs.md`, author brief),
+   run the gates again on the new head, post the new gates line and set `cm:merge-ready` again. Every push voids the
+   verdict, so never push twice for one round.
+4. PR body links its issue (`Closes #N` or `Part of #N`); a visible UI change carries the screenshots first
+   (§ Screenshot gate: UI changes).
+
+**Merging lane side (the review of record).**
+
+1. Start the round: `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (full 40 character head). Rounds are
+   capped at `review.max_rounds` (3); at the cap the concertmaster rules the residual risk (`references/review-briefs.md`).
+2. A FRESH reviewer of each family per round (never a resumed one: a resume re-reads the whole history for a small
+   delta). Round 1 gets the full diff, the threat model and the acceptance list; rounds 2 and 3 get the previous verdict
+   and the delta only (`references/review-briefs.md`, reviewer brief). Opus is one family; Codex (`/codex:review`)
+   is the other where it works on the host.
+3. Post ONE findings comment per head, after both families returned: first line
+   `Review verdict @<sha>: <CLEAN|MINOR|MAJOR|BLOCKER>` (at least 12 hex of the head; only CLEAN and MINOR pass), then
+   every finding of both families, each tagged with its family and severity. When the two families disagree on a
+   finding, the comment carries the ruling on its own line, `ruling: <finding>: stands|dropped, <the evidence read in
+   the code>`, so the author gets one list and never two that contradict.
+4. Then the machine line, a comment of its own, exactly:
 
    ```text
    in-session review: <tool> <verdict> at <sha>
    ```
 
-   `<tool>` is `/codex:review` or `/review`. `<verdict>` is `APPROVED` (no finding left open)
-   or `CHANGES_REQUESTED`. `<sha>` is the FULL 40-character PR head at the time of the review
-   (`gh pr view <N> --json headRefOid --jq .headRefOid`). A pass with a shorter sha is read as
-   malformed, not as a pass, because 12 characters (48 bits) can be matched by a second commit
-   built to share them; a `CHANGES_REQUESTED` may use 7 to 40 characters. Put the
-   findings and how each Medium-or-worse was fixed in the PR body or in a separate earlier
-   comment, never in this line.
+   `<tool>` is `/codex:review` (or `/review` when Codex is out, beside a comment starting
+   `Codex review unavailable @<sha12>:` with the reason). `<verdict>` is `APPROVED` (no finding left open) or
+   `CHANGES_REQUESTED`. `<sha>` is the FULL 40-character head for `APPROVED`; a `CHANGES_REQUESTED` may use 7 to 40.
+   Both comments come from a login in `merge.in_session_review_authors`. `scripts/review-verdict.sh` is the single
+   source of this grammar.
+5. A finding inside the diff is fixed, never deferred to win an approval; only code outside the diff may be deferred,
+   with its follow-up issue named.
 
-4. Re-run and re-post on every new head inside the round cap above, including a merge of main into the branch. Only
-   `APPROVED` at the current head counts for the gate. The comment must come from a login in
-   `merge.in_session_review_authors`.
-5. Set `cm:merge-ready #<PR> <sha12>` with the sha12 equal to the first 12 characters of the comment's sha, and keep it at
-   the start of every later comment until the PR is merged. Several PRs: one comment,
-   `cm:merge-ready #12 ea0f8b55a992 #13 2ae2328fad26`.
-6. PR body links its issue (`Closes #N` or `Part of #N`) and carries the E2E screenshots and
-   marker the project's ship skill asks for (`/ready-to-ship`). Batch fixes: one push per
-   review round.
-7. Visible UI change: attach the screenshots first (§ Screenshot gate: UI changes).
-
-An extra independent subagent pass stays optional on top of this; it never replaces the
-in-session review comment.
+An extra independent subagent pass stays optional on top of this; it never replaces the review of record.
 
 ## Evidence standard (every agent, every lane)
 
@@ -827,8 +831,8 @@ under the § Evidence standard. pr-sweeper refuses to merge one that lacks them.
   non-production environment with TEST accounts only. No real person's data in any frame.
 - How: publish per § Evidence standard, one step name per before and per after
   (`01-home-before-light.png`, `01-home-after-light.png`), and link the resulting URLs in a PR
-  comment. This is the worker's self-review step before `cm:merge-ready`, next to the
-  in-session review comment.
+  comment. This is the worker's evidence step before `cm:merge-ready`, next to the
+  local gates line.
 - Escape: a PR with no visible UI change says "no visible UI change" in its body.
 - pr-sweeper checks the changed-file list against this; a UI path with neither screenshots nor
   that sentence is sent back.
@@ -852,7 +856,7 @@ are read, and the NEWEST of either kind at the PR head wins:
 - an in-session review comment, a line of its own,
   `in-session review: <tool> <APPROVED|CHANGES REQUESTED|BLOCK> at <sha>` (no marker; `<tool>`
   is `/codex:review`, `/review`, `codex`, `claude` or `review`; the underscore form
-  `CHANGES_REQUESTED` of § In-session review is read as CHANGES REQUESTED). Its head is the
+  `CHANGES_REQUESTED` of § Review of record is read as CHANGES REQUESTED). Its head is the
   sha (40 characters for APPROVED; a shorter APPROVED is ignored). So an older APPROVED marker review does not hide a newer in-session CHANGES REQUESTED,
   and the reverse.
 
@@ -1006,12 +1010,9 @@ You are a single-task worker, spawned by the {{spawner}} for:
 Ticket link: this worktree is linked to the task's issue (the spawn passed it). Check it in the worktree list; if the link is missing, set it with the fleet CLI's `worktree set --worktree active --issue <n>` for the issue the task names. When your PR exists, `worktree set --worktree active --pr <n>`. If the task names no issue, do no work: set "cm:blocked no issue for this task" (no ticket, no work).
 Model: `claude-sonnet-5-5`, effort high. Work in this worktree only. For anything non-trivial write a short plan first
 (/plan), then implement, then drive it with .agents/skills/ready-to-ship/SKILL.md
-until {{evidence_cmd}} says {{ready_value}}. Before cm:merge-ready run the in-session
-review on the PR diff: /codex:review where Codex works on this host, else /review. Fix or
-answer every finding, then post the PR comment exactly
-"in-session review: <tool> <verdict> at <sha>" (<tool> is /codex:review or /review,
-<verdict> is APPROVED or CHANGES_REQUESTED, <sha> is the FULL 40-character PR head; a
-CHANGES_REQUESTED may use 7 to 40), and re-run and re-post it on EVERY new head. Before cm:merge-ready, if the diff touches
+until {{evidence_cmd}} says {{ready_value}}. Run no review of your own: the pr-sweeper runs the one review of
+record per head (references/lanes.md § Review of record). Before cm:merge-ready run the local gates at the final
+head and post ONE PR comment "Local gates @<sha12>: PASS" (or FAIL) with the commands and counts. Before cm:merge-ready, if the diff touches
 visible UI (references/lanes.md § Screenshot gate: UI changes), attach before/after screenshots
 published per § Evidence standard and link them in the PR; a PR with no visible UI change says
 "no visible UI change" in its body. Set "cm:running <step>" at each checkpoint and
@@ -1019,8 +1020,8 @@ published per § Evidence standard and link them in the PR; a PR with no visible
 run the query in references/lanes.md § Relaying review verdicts every 10 minutes, bounded (about 2 hours). It
 reads only trusted authors and names the verdict for the FULL 40-hex head sha
 (verdict=APPROVED|CHANGES REQUESTED|BLOCK|none|UNKNOWN). On CHANGES REQUESTED or BLOCK set line 1 back to
-"cm:running <step>" at once, fix, push, re-run the in-session review on the new head, then set cm:merge-ready
-again. Never leave line 1 at cm:merge-ready while a CHANGES REQUESTED or BLOCK is open on the PR or while you
+"cm:running <step>" at once, fix every finding in one push, run the gates again and post the new gates line, then
+set cm:merge-ready again. Never leave line 1 at cm:merge-ready while a CHANGES REQUESTED or BLOCK is open on the PR or while you
 work on another PR. For investigation-only tasks the deliverable is the written answer; set "cm:done <where it is>".
 Migrations: right before every push, re-stamp any new migration file above BOTH origin/main's
 highest stamp AND every open PR's stamps: `git fetch origin main`, then list the highest stamp
