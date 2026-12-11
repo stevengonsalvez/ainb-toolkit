@@ -319,7 +319,7 @@ under another project.
    its PR is merged.
 3. Keeps its own comment as the single source of truth: first line `cm:<state>`, then
    `WORKERS I OWN: ...`, `cm:child` lines, open `cm:followup` lines, and any
-   `cm:merge-ready #N <sha12>` after ` | ` on line 1 until merged.
+   `cm:merge-ready #N <sha12>` after ` | ` on line 1 until merged, or until a CHANGES REQUESTED or BLOCK lands on it.
 4. Owns migration hygiene for its PRs: the generic rule is the re-stamp rule in the single-task
    worker brief (a new migration file is re-stamped above origin/main AND every open PR's stamps
    right before every push); how a migration file is shaped (locks, timeouts, rollback file) is
@@ -661,7 +661,8 @@ Each item ends at a non-draft PR that ready-to-ship verified at the merge gate o
 on its own branch from origin/main (never reuse the branch of an open PR). The
 worktree comment is one slot, so keep every PR you have raised in it:
 "cm:running <what now> | cm:merge-ready #a <sha12> #b <sha12>" (the marker lists every PR whose
-gates line is PASS at its head; a PR still being driven joins it on its PASS). The pr-sweeper sweeps
+gates line is PASS at its head; a PR still being driven joins it on its PASS, and a PR leaves it until merged
+or until a CHANGES REQUESTED or BLOCK lands on it, then rejoins after the fixed head's PASS). The pr-sweeper sweeps
 every open non-draft PR itself, so no other handoff is needed. A bead stays open
 until its PR merges (the item's bead is `in_progress` with a "waiting on merge"
 note). You are the epic owner and own closing it: each time you wake, run
