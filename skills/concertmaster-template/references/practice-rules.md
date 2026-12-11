@@ -14,7 +14,7 @@ A rule that CAN be checked mechanically moves to a hook or a script, not into a 
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
 4. [P-R5] After every key sent to a menu or a dialog, read the screen again before the next key; never confirm a screen you did not just read.
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
-5. [P-R6] Before any tag or release, read every workflow the tag triggers; a job that uploads to a store or deploys makes the tag an owner decision.
+5. [P-R6] Before any tag or release, read every workflow the tag triggers; a job that uploads to a store or deploys makes the tag an owner decision, unless it is the deploy of an open deploy window with clear rails or a class listed in `drive.delegated_classes` (§ Autonomy and guardrails).
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
 6. [P-R7] Shared host state (an active account, a global config) has one owner; on the second time it changes back under you, stop, find the other actor and report it, never fight it.
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
@@ -22,21 +22,21 @@ A rule that CAN be checked mechanically moves to a hook or a script, not into a 
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
 8. [W-R10] Relay a "ready" or a go request from another lane or fleet only after every precondition it names is posted as passed.
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
-9. [W-R13] A direct question from a stakeholder gets a draft answer to the owner within 30 minutes, whatever the channel's digest rule says.
+9. [W-R13] A direct question to the fleet from a collaborator (`messaging.collaborators`) or a member of a channel the owner named gets a draft answer within 30 minutes, as a Blocked on you row or an `asks[]` entry for the owner to send; the digest text rules still bind anything sent to a channel.
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
-10. [I-R11] A memory or lessons edit replaces or deletes the entry it supersedes; an entry with an expiry date is removed on that date.
+10. [I-R11] A memory entry (the agent's own notes, never the lessons log) that is superseded is updated or deleted, and one with an expiry date is removed on that date; a lessons-log entry is never edited after it merges (`references/lessons-log.md`: a bad one is rolled back through the blocklist).
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
-11. [E-R15, D-R18] Each tick, set every idle lane against the independent work in the queue and assign it, or park the lane with a reason; never let one lane carry work another idle lane could take.
+11. [E-R15, D-R18] Each tick, set every idle lane against the independent work its own routing would take (§ Lanes: its intake, a lead's own queue and children) and hand it that work; otherwise leave it idle with the reason in its lane journal. Never park a lane (parked is an owner state) and never move work across lane ownership.
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
-12. [E-R16] Probe and test messages go only to a test room or channel named in the overlay; a probe that lands elsewhere is reported and its clean-up proposed.
+12. [E-R16] Probe and test messages go only to the test room named in `references/project-local.md` (a `## test-room` section); a probe that lands elsewhere is reported and its clean-up proposed.
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
 13. [D-R15] No build ruling on a diagnosis that has not been reproduced: a diagnosis is labelled hypothesis, with what would falsify it.
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
 14. [D-R16] Read an issue's checklist and its open rows before closing it.
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
-15. [D-T30] Live work files (prompts, verdicts in flight, briefs) live under `$CM_HOME`, never only in a session temp folder.
+15. [D-T30] The concertmaster's own live work files (prompts, verdicts in flight, briefs) live under `$CM_HOME`, never only in a session temp folder (a lane is never told to read `$CM_HOME`: hard rule 24).
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
-16. [P-T9] An owner-away window changes no row of § Autonomy and guardrails: merges under the gate go on; a waiver, a deploy outside `drive.delegated_classes`, anything with no rollback, spend, deletes and store submissions still wait for the owner.
+16. [P-T9] An owner-away window changes no row of § Autonomy and guardrails: every row applies as written, ASK, NEVER and STOP rows included; the window adds no permission and removes none (hard rule 16 decides own-scope choices only).
    Provenance: who: #247 triage (lead, from the fleet reflections); when: 2026-12-11; link: https://github.com/stevengonsalvez/ainb-toolkit/issues/247#issuecomment-7604383136
 
 ## Enforcement
@@ -46,16 +46,16 @@ A rule that CAN be checked mechanically moves to a hook or a script, not into a 
 | 1 [P-R1] | text only | no script or hook checks it |
 | 2 [P-R2] | text only | no script or hook checks it |
 | 3 [P-R3] | text only | no script or hook checks it |
-| 4 [P-R5] | hard rule 3 (read before send) | no hook reads after each key |
+| 4 [P-R5] | text only, beside hard rule 3 (read before a send) | no hook reads the screen after each key |
 | 5 [P-R6] | text only | no script or hook checks it |
 | 6 [P-R7] | text only | no script or hook checks it |
 | 7 [P-R8] | text only | no script or hook checks it |
-| 8 [W-R10] | text only | no script or hook checks it |
-| 9 [W-R13] | none | no script or hook checks it |
+| 8 [W-R10] | partly: `scripts/hooks/ready-gate-hook.sh` and `scripts/cm-post.sh ready` refuse a ready call without a fresh clean receipt | a peer fleet's ready is not checked |
+| 9 [W-R13] | text only | no script or hook checks it |
 | 10 [I-R11] | text only | no script or hook checks it |
 | 11 [E-R15, D-R18] | text only | no script or hook checks it |
 | 12 [E-R16] | text only | no script or hook checks it |
 | 13 [D-R15] | text only | no script or hook checks it |
 | 14 [D-R16] | text only | no script or hook checks it |
 | 15 [D-T30] | text only | no script or hook checks it |
-| 16 [P-T9] | rule 16 and the drive ladder (scripts/stall.sh) | no script or hook checks the window itself |
+| 16 [P-T9] | hard rule 16 and the drive ladder (scripts/stall.sh) | no script or hook checks the window itself |
