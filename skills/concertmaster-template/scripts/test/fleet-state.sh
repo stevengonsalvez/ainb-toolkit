@@ -42,14 +42,15 @@ done
 [ "\$wt" != active ] || wt="name:\${STUB_ACTIVE:-concertmaster}"
 name="\${wt#name:}"; name="\${name#path:/w/acme/}"
 case "\$1 \$2" in
-  "host list") if [ -e "\$FX/hl-kindless" ]; then printf '{"ok":true,"result":{"hosts":[{"name":"host-a"}]}}'; exit 0; fi
+  "host list") if [ -e "\$FX/hl-fail-once" ]; then mv -f "\$FX/hl-fail-once" "\$FX/hl-failed"; echo "host list failed" >&2; exit 1; fi
+     if [ -e "\$FX/hl-kindless" ]; then printf '{"ok":true,"result":{"hosts":[{"name":"host-a"}]}}'; exit 0; fi
      printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"kind":"environment","name":"host-a"},{"kind":"environment","name":"host-b"}]}}' ;;
   "worktree list")
     if [ -z "\$env" ]; then
       for f in "\$FX"/own/*.comment; do n="\$(basename "\$f" .comment)"; jq -cn --arg n "\$n" --rawfile c "\$f" '{path:("/w/acme/"+\$n), displayName:\$n, comment:(\$c | sub("\\n\$";""))}'; done | jq -sc '{ok:true,result:{worktrees:.}}'
     else f="\$FX/\$env.json"
       # <host>.fail-once: that host's NEXT list fails once (a transient miss), then it answers again
-      if [ -e "\$FX/\$env.fail-once" ]; then mv -f "\$FX/\$env.fail-once" "\$FX/\$env.failed"; echo "host unreachable" >&2; exit 1; fi
+      if [ -e "\$FX/\$env.fail-once" ]; then mv -f "\$FX/\$env.fail-once" "\$FX/\$env.failed"; [ -z "\${STUB_AFTER_FAIL:-}" ] || "\$STUB_AFTER_FAIL"; echo "host unreachable" >&2; exit 1; fi
       [ -r "\$f" ] || { echo "host unreachable" >&2; exit 1; }; cat "\$f"; fi ;;
   "worktree show") f="\$FX/own/\$name.comment"; [ -r "\$f" ] || { echo "no such worktree" >&2; exit 1; }
      jq -cn --arg n "\$name" --rawfile c "\$f" '{ok:true,result:{worktree:{displayName:\$n, path:("/w/acme/"+\$n), comment:(\$c | sub("\\n\$";""))}}}' ;;
@@ -302,6 +303,25 @@ OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 
 mv -f "$FX/host-b.json" "$FX/host-b.json.off"
 OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "pinned self_host=host-b unread on the retry too: BLOCK host-unread" || fail "m6b two misses" "rc=$RC $OUT"
+mv -f "$FX/host-b.json.off" "$FX/host-b.json"
+# fails twice (the first read and the one retry): host-unread, never a third read
+touch "$FX/host-b.fail-once"; cp "$FX/host-b.json" "$FX/host-b.keep"
+printf '#!/usr/bin/env bash\nmv -f "%s/host-b.keep" "%s/host-b.fail-once"\n' "$FX" "$FX" > "$ROOT/refail"; chmod +x "$ROOT/refail"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 STUB_AFTER_FAIL="$ROOT/refail" "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "pinned host fails its read and its one retry: BLOCK host-unread (exactly one retry)" || fail "m6b fail twice" "rc=$RC $OUT"
+# a cut-off (truncated) list of the pinned host holds one fresh freeze=off row: never GO, its unread rows could disagree
+jq -c '.result.truncated = true' "$FX/host-b.json" > "$FX/host-b.t" && mv -f "$FX/host-b.t" "$FX/host-b.json"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "a truncated read of the pinned host (first and retry) is host-unread, never GO" || fail "m6b truncated" "rc=$RC $OUT"
+# a bad CM_FLEET_RETRY_S never hangs (inf) and never errors: it reads as 10 s; bounded here by timeout 30
+touch "$FX/host-b.fail-once"; jq -c 'del(.result.truncated)' "$FX/host-b.json" > "$FX/host-b.t" && mv -f "$FX/host-b.t" "$FX/host-b.json"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=inf timeout 30 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "CM_FLEET_RETRY_S=inf is read as 10 s: the retry runs and ends (GO)" || fail "m6b inf" "rc=$RC $OUT"
+# the host LIST fails once: only the local host was read, so the pinned host-b is unread and gets its one retry too
+touch "$FX/hl-fail-once"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && [ -e "$FX/hl-failed" ] && pass "a failed host list is retried once for the pinned host: GO on its fresh line" || fail "m6b host list" "rc=$RC $OUT"
+mv -f "$FX/host-b.json" "$FX/host-b.json.off"
 setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:58:00Z)"
 jq -cn --arg c "$(st on 2026-11-01T15:00Z v1.4.58 2026-11-01T09:59:00Z)" '{ok:true,result:{worktrees:[{path:"/w/acme/concertmaster",displayName:"concertmaster",comment:$c}]}}' > "$FX/host-a.json"
 OUT="$(CM_SELF_HOST=local "$F" check --worktree name:lane-a 2>&1)"; RC=$?
