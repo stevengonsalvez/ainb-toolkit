@@ -1169,7 +1169,8 @@ audits each `cm:merged` against GitHub. All required, at the current head sha:
    merge, review that head or send its findings back to its lead. The login is shared with the author lanes, so on every PR
    the gate counts only the machine line whose id the pr-sweeper journaled for the round (`findings=<id> line=<id>
    [unavailable=<id>]`). For a collaborator's PR the pr-sweeper's group worker runs the review and posts it under the
-   fleet account, and the pr-sweeper journals the ids of those lines. Add `--match-head-commit <the full head sha
+   fleet account, and the pr-sweeper journals the ids of those lines. `scripts/review-verdict.sh` reads the ids from that
+   journal and counts nothing else. Add `--match-head-commit <the full head sha
    you verified>` to the merge command so a push between this check and the merge fails the
    merge. Format and procedure: `references/lanes.md` § Review of record. Review findings
    are fixed and verified, not just labelled. A project that also runs an automated review
@@ -1789,7 +1790,7 @@ shellcheck clean.
 | `scripts/test/lane-wake-check.sh` | stub Plugly, synthetic ledger: claude and codex lanes on two hosts judged by their own loop, nothing queued, asleep and single-task rows quiet, no agent, no output time, an unread host |
 | `scripts/host-health.sh [--host <name>]...` | runner step: per host (this one and every `hosts.per_host` host, over ssh; `cli_only` hosts not read) free disk, load per core and `MemAvailable` share against `hosts.min_free_disk_gb`, `health.max_load_per_core`, `health.min_mem_available_pct`: `HOST <h> ... ok`, `WARN <disk,load,memory>` (exit 1), `UNREAD` (exit 3) |
 | `scripts/test/host-health.sh` | a fake /proc and a stub ssh: ok, WARN by kind, cli_only and unreachable hosts unread, unreadable /proc, a bad threshold |
-| `scripts/review-verdict.sh <pr> <head sha>` | the two-review gate for the PR's current head and the single source of the verdict grammar: an Opus `Review verdict @<sha>: <severity>` comment and a `in-session review: <tool> <verdict> at <sha>` comment, both from `cfg.merge.in_session_review_authors` |
+| `scripts/review-verdict.sh <pr> <head sha>` | the two-review gate for the PR's current head and the single source of the verdict grammar: an Opus `Review verdict @<sha>: <severity>` comment and a `in-session review: <tool> <verdict> at <sha>` comment, both from `cfg.merge.in_session_review_authors`, each counted only when the merging lane's newest journal entry for that head names it in its own field (`findings=`, `line=`, `unavailable=`) and it was never edited; a `hint:` on stderr says why nothing counted |
 | `scripts/verify-merged.sh <pr>` | proves the PR landed on origin's default branch (merge commit reachable from it) |
 | `scripts/test/merge-gate.sh` | stub `gh`, test config: evidence, billing-fallback never-start waivers, review pair at the head, stale and mismatched heads, per-repo policy |
 | `scripts/test/resume-close-dead.sh` | stub plugly: `resume.sh` closes the worktree's dead saved tabs only after the resume terminal exists, and fails open on an old CLI, an error, garbage output or a hang |
