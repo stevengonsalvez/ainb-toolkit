@@ -1,22 +1,36 @@
 #!/usr/bin/env bash
-# merge.sh <pr> <40-hex head sha> [--dry-run]: the merge gate and the merge in ONE call, pinned to one head (#247 P-T12).
-# The same five steps were typed by hand every merge (3 merge variants in one session, a gate living in a temp folder that
-# a reboot lost). It runs, in order, and stops at the first that fails:
+# merge.sh <pr> <40-hex head sha> [--dry-run]: the evidence command, the ci gate, the merge and its verify, then one journal line,
+# in ONE call pinned to one head (#247 P-T12). It is NOT the whole merge gate: the list at the end names what the caller still does.
+# The same steps were typed by hand every merge (3 merge variants in one session, a gate living in a temp folder that a reboot
+# lost). Before step 1 it checks its input and the merge line and takes a lock (a lock folder $CM_HOME/merge-<pr>.lock, so two runs
+# for one PR never overlap). Then, in order, stopping at the first that fails:
 #   1. evidence   cfg.merge.gates.evidence with {pr} {org} {repo} {head} filled (default: scripts/pr-evidence.sh {pr} {head}
 #                 --json, which also runs scripts/review-verdict.sh): exit 0 AND its output IS cfg.merge.gates.ready_value
 #                 (default MERGE_READY, never empty): JSON with .result equal to it, else the whole first line equal to
 #                 it or it and a space. Never a substring (NOT_MERGE_READY is not ready).
-#   2. ci gate    cfg.merge.gates.ci_gate, filled: exit 0 (empty: skipped, said so)
-#   3. merge      cfg.merge.env_prefix + cfg.merge.command, filled; the command must carry --match-head-commit {head}
-#                 (config-check requires {head} there), so a push after step 1 fails the merge
-#   4. verify     cfg.merge.gates.verify_merged, filled (default: scripts/verify-merged.sh {pr}): exit 0
-#   5. journal    one line in the pr-sweeper lane journal (scripts/lane-journal.sh append pr-sweeper ...)
-# The placeholders are filled only with checked values (a whole number, 40 hex, the configured org and repo); each command is
-# run by `bash -c` from config the owner wrote, never from PR text. --dry-run runs steps 1 and 2 and prints the merge
-# command it would run.
-# Output: one line per step `<step>: ok|FAIL|skipped <detail>`, then `merged #<pr> at <head12>` or `REFUSED #<pr>: <step>`.
-# Exit: 0 merged (or --dry-run passed steps 1 and 2); 1 refused at evidence or ci gate (nothing merged); 3 the merge command
-# failed (nothing merged, or a moved head); 4 merged but not verified on the default branch: look now; 2 usage.
+#   2. ci gate    cfg.merge.gates.ci_gate, filled: exit 0. EMPTY (the default): it prints "ci gate: skipped (merge.gates.ci_gate
+#                 is empty)" and goes on to the merge, so a project that needs a local ci gate must set one.
+#   3. merge      cfg.merge.env_prefix + cfg.merge.command, filled. The command must carry ` --match-head-commit {head}` and
+#                 neither part may hold # ; | & $( a backtick or a newline (refused before step 1), so a push after step 1
+#                 fails the merge at gh.
+#   4. verify     cfg.merge.gates.verify_merged, filled (default: scripts/verify-merged.sh {pr}): exit 0. It runs after a failed
+#                 merge command too (gh can fail after the server merged): verified means merged.
+#   5. journal    one line `merged #<pr> at <sha>` in the pr-sweeper lane journal (scripts/lane-journal.sh append pr-sweeper
+#                 ...). It is the pr-sweeper's own record for its next session; no script reads it.
+# The placeholders are filled only with checked values (a whole number without leading zeros, 40 hex, the configured org and repo
+# with no .. in them); each command is run by `bash -c` from config the owner wrote, never from PR text. --dry-run runs steps 1
+# and 2 and prints `merge: would run: <env_prefix> <the filled merge.command>` (the marker, never the prefix).
+# What stays the CALLER's before it calls merge.sh (references/lanes.md, pr-sweeper merge gate; SKILL.md, Merge gate):
+#   - the review of record at this head and its journal entry (the default evidence command runs scripts/review-verdict.sh; a
+#     custom evidence command must do the same or the caller runs it first)
+#   - screenshots for a visible UI change (2a) and the migration check (3a)
+#   - the rails and approved-only classes (cfg.merge.approved_only_classes)
+#   - the freeze: scripts/fleet-state.sh check
+# Output: one line per step `<step>: ok|FAIL|skipped <detail>` (a command's own output is cleaned: printable characters only, a
+# token masked, 200 characters at most), then `merged #<pr> at <head12>` and `journal: ok|FAIL` as the LAST line, or `REFUSED #<pr>: <why>`.
+# Exit: 0 merged (or --dry-run passed steps 1 and 2); 1 refused (input, config, lock, evidence or ci gate; nothing merged); 3 the
+# merge command failed and the PR is not merged (or a moved head); 4 merged but not verified on the default branch: look now;
+# 2 usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh

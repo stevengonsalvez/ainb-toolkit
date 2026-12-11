@@ -621,11 +621,15 @@ Merge gate, ALL at the current head sha:
 - {{approved_only_classes}} class: APPROVED only. Any of {{rails_list}}: set
   cm:blocked, do not merge.
 <!-- project-local: merge-gate -->
-Merge one at a time, with ONE call that runs the gate and the merge pinned to the head you read:
+Merge one at a time, with ONE call for the merge step, pinned to the head you read:
   scripts/merge.sh <n> <full head sha>
-It runs {{evidence_cmd}}, {{ci_gate_cmd}}, then {{merge_command}}, then {{verify_merged_cmd}}, stops at the first that
-fails, and journals the merge (exit 0 merged, 1 refused, 3 the merge failed, 4 merged but not verified: look now).
-Never type the steps by hand. Strategy {{strategy}} only.
+It runs {{evidence_cmd}} (its output must be exactly the ready value), {{ci_gate_cmd}} (empty: skipped, and it says so),
+then {{merge_command}}, then {{verify_merged_cmd}} (also after a merge command that failed), stops at the first that
+fails, and journals the merge (exit 0 merged, 1 refused, 3 the merge failed and the PR is not merged, 4 merged but not
+verified: look now). It does not run, so you do before calling it: the review of record at the head and its journal entry
+(when the evidence command is a custom one), screenshots (2a), the migration check (3a), the rails and the approved-only
+classes above, and the freeze (`scripts/fleet-state.sh check`). Do not type the steps it runs by hand.
+Strategy {{strategy}} only.
 
 Other authors ({{collaborators}}): you may push fixes to their branches. Merge
 main in, never rebase or force-push their commits; if they pushed while you
