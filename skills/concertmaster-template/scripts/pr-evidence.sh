@@ -458,18 +458,20 @@ done < <(jq -r '(.required_checks // [])[] | [.name, (.app // "github-actions"),
 # (never through a pipe) and every other outcome is a reason. It runs before the head is read again
 # below, so a push while it ran is head-moved-during-check.
 RVS="$HERE/review-verdict.sh"
-RVWHY="not-run"; RVLINE=""
+RVWHY="not-run"; RVLINE=""; RVHINT=""
 if [ ! -f "$RVS" ] || [ ! -x "$RVS" ]; then
   RVWHY="script-missing"
 else
   RVT="${CM_REVIEW_VERDICT_TIMEOUT:-60}"; [[ "$RVT" =~ ^[1-9][0-9]*$ ]] || RVT=60
-  rc=0; RVOUT="$(cm_timeout "$RVT" env CM_REPO="$CM_REPO" CM_ORG="$CM_ORG" "$RVS" "$PR" "$HEAD" 2>/dev/null </dev/null)" || rc=$?
+  rc=0; RVOUT="$(cm_timeout "$RVT" env CM_REPO="$CM_REPO" CM_ORG="$CM_ORG" "$RVS" "$PR" "$HEAD" 2>"$CACHE/rv.err" </dev/null)" || rc=$?
+  # its one "hint: " line (why nothing counted: no journal entry, a malformed one, an unreadable journal) joins the reason
+  RVHINT="$(grep -m1 '^hint: ' "$CACHE/rv.err" 2>/dev/null | cut -c7-126 | LC_ALL=C tr -c '[:print:]\n' '?')" || RVHINT=""
   # First line only, printable characters only, at most 200 bytes: it goes into a reason. Linear in the
   # output size (${RVOUT%%$'\n'*} is quadratic on a multi-MB line), and head -c reads from a here-string,
   # not a pipe, so a huge output cannot SIGPIPE a writer into a pipefail abort. rc was read above.
   RVLINE="$(head -c 200 <<<"$RVOUT" | LC_ALL=C tr -c '[:print:]\n' '?')"; RVLINE="${RVLINE%%$'\n'*}"
   RVRE='^(CLEAN|MINOR) codex=(APPROVED|DEGRADED) head=([0-9a-f]{40})$'
-  if [ "$rc" -ne 0 ]; then RVWHY="${RVLINE:-no-output} (rc=$rc)"
+  if [ "$rc" -ne 0 ]; then RVWHY="${RVLINE:-no-output} (rc=$rc)${RVHINT:+ [$RVHINT]}"
   elif [ -z "$RVLINE" ]; then RVWHY="no-output (rc=0)"
   elif ! [[ "$RVLINE" =~ $RVRE ]]; then RVWHY="bad-line: $RVLINE"
   elif [ "${BASH_REMATCH[3]}" != "$HEAD" ]; then RVWHY="wrong-head: $RVLINE"
