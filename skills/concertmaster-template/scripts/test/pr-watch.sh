@@ -57,14 +57,15 @@ OUT="$(run)"; RC=$?; [ "$RC" = 3 ] && grep -q '^timeout checks 0/1 finished' <<<
 pr OPEN "$H" "$DONE" "Review verdict @${H:0:12}: MAJOR\\nfinding 1"
 OUT="$(run)"; RC=$?; [ "$RC" = 3 ] && grep -q "^timeout review of record at $H" <<<"$OUT" && pass "checks done, findings comment but no machine line yet: still waiting" || fail "no machine line" "$RC/$OUT"
 pr OPEN "$H" "$DONE" "Review verdict @${H:0:12}: MAJOR\\nfinding 1" "in-session review: /codex:review CHANGES_REQUESTED at ${H:0:12}"
-OUT="$(run)"; RC=$?; [ "$RC/$OUT" = "0/ready checks=1/2 review=MAJOR codex=CHANGES_REQUESTED head=$H" ] && pass "checks done and the review of record at the head: ready, with a failed check and a CHANGES_REQUESTED reported as they are" || fail "ready" "$RC/$OUT"
+OUT="$(run)"; RC=$?; [ "$RC/$OUT" = "0/review-posted checks=1/2 review=MAJOR codex=CHANGES_REQUESTED head=$H" ] && pass "checks done and the review of record at the head, not passing: review-posted, never ready" || fail "review-posted" "$RC/$OUT"
+[ ! -e "$CM_HOME/watch/pr-7.alive" ] && pass "a terminal state removes the watch's own stamp" || fail "stamp kept" "still there"
 OUT="$(CM_REPO=other "$W" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^error NONE codex=NONE repo-out-of-scope=other' <<<"$OUT" && pass "a repo out of scope can never turn ready: error, exit 1, never a wait" || fail "scope" "$RC/$OUT"
 # readiness reads the machine line itself: an author lane's host has no merging-lane journal, so the gate reads NONE there
 FAKE="$ROOT/fake"; mkdir -p "$FAKE"; cp "$S/pr-watch.sh" "$S/lib.sh" "$FAKE/"
 printf '#!/usr/bin/env bash\necho "NONE codex=NONE head=%s"\nexit 1\n' "$H" > "$FAKE/review-verdict.sh"; chmod +x "$FAKE/review-verdict.sh"
 OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
-[ "$RC/$OUT" = "0/ready checks=1/2 review=NONE codex=NONE head=$H" ] && pass "the machine line at the head wakes the watch even where the gate reads NONE (no journal on this host)" || fail "unjournaled host" "$RC/$OUT"
+[ "$RC/$OUT" = "0/review-posted checks=1/2 review=NONE codex=NONE head=$H" ] && pass "the machine line at the head wakes the watch even where the gate reads NONE (no journal on this host), as review-posted" || fail "unjournaled host" "$RC/$OUT"
 jq '.comments |= map(.author.login = "outsider")' "$ROOT/pr.json" > "$ROOT/pr.n" && mv "$ROOT/pr.n" "$ROOT/pr.json"
 OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC" = 3 ] && grep -q "^timeout review of record at $H" <<<"$OUT" && pass "a machine line from a login outside in_session_review_authors does not end the wait" || fail "outsider line" "$RC/$OUT"
@@ -73,10 +74,37 @@ OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC" = 3 ] && pass "an APPROVED line with a short sha is not the machine line (full head required)" || fail "short approved" "$RC/$OUT"
 mv "$ROOT/pr.json" "$ROOT/pr.off"
 OUT="$(run)"; RC=$?; [ "$RC" = 3 ] && grep -q 'gh pr view failed' <<<"$OUT" && pass "a failed gh read is not a state: it waits, and a timeout says why" || fail "gh fail" "$RC/$OUT"
-[ -s "$CM_HOME/watch/pr-7.alive" ] && pass "every pass writes the liveness stamp watch-check reads" || fail "alive" "no stamp"
+[ -s "$CM_HOME/watch/pr-7.alive" ] && pass "every pass writes the liveness stamp watch-check reads (a timeout leaves it)" || fail "alive" "no stamp"
 OUT="$(CM_PR_WATCH_MIN_INTERVAL=60 "$W" 7 "$H" --interval 10 2>&1)"; RC=$?
 [ "$RC" = 2 ] && grep -q 'hard rule 19' <<<"$OUT" && pass "an interval under 60 s is refused" || fail "interval" "$RC/$OUT"
 "$W" 7 abc >/dev/null 2>&1; [ $? = 2 ] && pass "a short head is a usage error" || fail "usage" "not 2"
+
+# round 1 of the review of the event wake PR: ready only on a passing reading; garbled reads are pending
+printf '#!/usr/bin/env bash\necho "CLEAN codex=APPROVED head=%s"\nexit 0\n' "$H" > "$FAKE/review-verdict.sh"
+pr OPEN "$H" "$DONE" "in-session review: /codex:review APPROVED at $H"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC/$OUT" = "0/ready checks=1/2 review=CLEAN codex=APPROVED head=$H" ] && pass "a passing reading at the head is ready" || fail "ready" "$RC/$OUT"
+jq '.statusCheckRollup = "garbage"' "$ROOT/pr.json" > "$ROOT/pr.n" && mv "$ROOT/pr.n" "$ROOT/pr.json"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'rollup is unreadable' <<<"$OUT" && pass "a rollup that is not a list is pending, never ready" || fail "rollup garbage" "$RC/$OUT"
+pr OPEN "$H" '[]' "in-session review: /codex:review APPROVED at $H"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'no check has started' <<<"$OUT" && pass "no check at all right after a push is pending" || fail "no checks" "$RC/$OUT"
+sed 's/^merge: .*$/merge: { in_session_review_authors: [acme-fleet-bot], per_repo: { app: { wait_for_checks: false } } }/' "$ROOT/config.yaml" > "$ROOT/config-noci.yaml"
+OUT="$(CM_CONFIG="$ROOT/config-noci.yaml" "$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC/$OUT" = "0/ready checks=0/0 review=CLEAN codex=APPROVED head=$H" ] && pass "a repo with wait_for_checks false is ready with no check" || fail "no CI repo" "$RC/$OUT"
+pr OPEN "" "$DONE" "in-session review: /codex:review APPROVED at $H"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'head is unreadable' <<<"$OUT" && pass "an OPEN PR with no head is pending, never head-moved" || fail "null head" "$RC/$OUT"
+QUEUED='[{"__typename":"CheckRun","status":"QUEUED","conclusion":null}]'
+pr OPEN "$H" "$QUEUED" "in-session review: /codex:review APPROVED at $H"
+printf '#!/usr/bin/env bash\necho "{\\"result\\":\\"NOT_READY\\",\\"reasons\\":[\\"review=x\\"]}"\n' > "$FAKE/pr-evidence.sh"; chmod +x "$FAKE/pr-evidence.sh"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC/$OUT" = "0/ready checks=0/1 review=CLEAN codex=APPROVED head=$H" ] && pass "a QUEUED run the evidence command waives (never starts) does not hold the watch" || fail "queued waived" "$RC/$OUT"
+printf '#!/usr/bin/env bash\necho "{\\"result\\":\\"NOT_READY\\",\\"reasons\\":[\\"checks-not-finished=tests\\"]}"\n' > "$FAKE/pr-evidence.sh"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'the rest queued' <<<"$OUT" && pass "a QUEUED run the evidence command still waits on keeps the watch waiting" || fail "queued kept" "$RC/$OUT"
+"$W" 7 "$H" --max 7200 >/dev/null 2>&1; [ $? = 2 ] && pass "--max over 3600 is refused" || fail "max cap" "not 2"
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
