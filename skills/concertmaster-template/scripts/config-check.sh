@@ -12,7 +12,8 @@
 # unless named with --config).
 # Required: schema, project.name, project.owner.name and id, github.org, main_repo and
 # only_repos (names, no globs), worktrees.plugly_repo and self_name, hosts.home, backup.host, merge.command without
-# --match-head-commit (scripts/merge.sh appends it), merge.gates.ci_gate (a command or none), and {head} in
+# --match-head-commit (scripts/merge.sh appends it) and, like merge.env_prefix, without the characters merge.sh refuses,
+# merge.gates.ci_gate (a command or none), merge.gates.ready_value a string when set, and {head} in
 # merge.gates.evidence and merge.gates.review_verdict. Optional keys are
 # checked only when set: the shape of the schedule, merge, messaging, lanes,
 # telemetry, ci, unlinked_prs, tick and health blocks. Run it after every config edit.
@@ -75,6 +76,12 @@ req "hosts.home"                                ".hosts.home | $nonempty_str"
 req "github.only_repos is a non-empty list of strings" '.github.only_repos | type == "array" and length > 0 and all(.[]; type == "string" and length > 0)'
 req "github.only_repos holds names, no glob characters" '(.github.only_repos // []) | all(.[]; type == "string" and (test("[*?\\[\\]]") | not))'
 req "merge.command is set, without --match-head-commit (merge.sh appends it)" '(.merge.command // "") | type == "string" and (gsub("\\s"; "") | length > 0) and (contains("--match-head-commit") | not)'
+req "merge.env_prefix does not carry --match-head-commit" '(.merge.env_prefix // "") | type == "string" and (contains("--match-head-commit") | not)'
+req "merge.command names the repo only as -R {org}/{repo} and holds no -- word" '(.merge.command // "") | [splits("[ \t]+")] | map(select(length > 0)) as $w
+  | ([range(0; $w | length) as $i | select($w[$i] == "-R" or $w[$i] == "--repo") | $w[$i + 1]]) as $r
+  | ($r | length > 0 and all(. == "{org}/{repo}")) and ([$w[] | select(. == "--" or (startswith("-R") and . != "-R") or startswith("--repo="))] | length == 0)'
+req "merge.command and merge.env_prefix hold none of # ; | & ( ) < > a quote, a backslash, a backtick or a newline" '[.merge.command, .merge.env_prefix] | all(.[]; . == null or (type == "string" and (test("[#;|&()<>\u0027\"\\\\`\n]") | not)))'
+req "merge.gates.ready_value is a non-blank string when set" '.merge.gates.ready_value | . == null or (type == "string" and (gsub("\\s"; "") | length > 0))'
 req "merge.gates.ci_gate is a command or none"  '(.merge.gates.ci_gate // "") | type == "string" and (gsub("\\s"; "") | length > 0)'
 req "merge.gates.evidence takes {head}"         '(.merge.gates.evidence // "") | contains("{head}")'
 req "merge.gates.review_verdict takes {head}"   '(.merge.gates.review_verdict // "") | contains("{head}")'

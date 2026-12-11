@@ -625,13 +625,13 @@ Merge gate, ALL at the current head sha:
 <!-- project-local: merge-gate -->
 Merge one at a time, with ONE call for the merge step, pinned to the head you read:
   scripts/merge.sh <n> <full head sha>
-It runs {{evidence_cmd}} (its stdout must be exactly the ready value), {{ci_gate_cmd}} (`none`: skipped, and it says
-so; empty is refused), then {{merge_command}}, then {{verify_merged_cmd}} (after a merge command that failed, only when
-the PR reads MERGED at this head), stops at the first that fails, and journals the merge (exit 0 merged, 1 refused, 3 the
-merge failed and the PR is not merged at this head, or the outcome is unknown, 4 merged but not verified: look now). It
-does not run, so you do before calling it: when the evidence command is a custom one, `scripts/review-verdict.sh <n>
-<full head sha>` (the review of record and its journaled machine line; only the default `scripts/pr-evidence.sh` runs
-it), screenshots (2a), the migration check (3a), the rails and the approved-only classes above, and the freeze
+It runs {{evidence_cmd}} (its stdout must be exactly the ready value), `scripts/review-verdict.sh <n> <full head sha>`
+(always: the review of record on the ids you journaled), {{ci_gate_cmd}} (`none`: skipped, and it says
+so; empty is refused), then {{merge_command}}, then a read of the PR that goes on only when it is MERGED at this head
+(after every merge command, a 0 exit included), then {{verify_merged_cmd}}, stops at the first that fails, and journals
+the merge with the head it proved and the merge commit (exit 0 merged, 1 refused, 2 usage, 3 not merged at this head
+after the merge command, or the outcome is unknown, 4 merged but not verified: look now). It does not run, so you do
+before calling it: screenshots (2a), the migration check (3a), the rails and the approved-only classes above, and the freeze
 (`scripts/fleet-state.sh check`). Do not type the steps it runs by hand.
 Strategy {{strategy}} only.
 

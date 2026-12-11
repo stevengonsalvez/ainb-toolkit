@@ -23,12 +23,13 @@ L="$ROOT/calls.log"
 mkdir -p "$ROOT/bin"
 cat > "$ROOT/bin/gh" <<GH
 #!/usr/bin/env bash
-if [ "\$1 \$2" = "pr view" ]; then [ -r "$ROOT/view.json" ] || { echo "gh: network" >&2; exit 1; }; cat "$ROOT/view.json"; exit 0; fi
+if [ "\$1 \$2" = "pr view" ]; then printf '%s\n' "\${GH_HOST:-}" > "$ROOT/view.env"; printf '%s\n' "\$*" >> "$ROOT/view.args"; [ -z "\${GH_NOTICE:-}" ] || echo "a notice from gh" >&2; [ -r "$ROOT/view.json" ] || { echo "gh: network" >&2; exit 1; }; cat "$ROOT/view.json"; exit 0; fi
 printf '%s\n' "\$@" > "\${CM_TEST_ARGV:-$ROOT/gh.argv}"
 GH
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %s\n' "$L" > "$ROOT/bin/rec"
 chmod +x "$ROOT/bin/gh" "$ROOT/bin/rec"; export PATH="$ROOT/bin:$PATH"
-view() { printf '{"state":"%s","headRefOid":"%s"}\n' "$1" "$2" > "$ROOT/view.json"; }   # view <state> <head>: what gh pr view answers
+MC=fedcba9876543210fedcba9876543210fedcba98   # the merge commit the stub reports
+view() { printf '{"state":"%s","headRefOid":"%s","mergeCommit":{"oid":"%s"}}\n' "$1" "$2" "$MC" > "$ROOT/view.json"; }   # view <state> <head>: what gh pr view answers
 cfg() { # cfg <evidence> <ci> <merge> <verify> [env_prefix]; ORG_V and READY_V override the org and the ready value
   cat > "$ROOT/config.yaml" <<CFG
 schema: concertmaster.config/v1
@@ -39,14 +40,21 @@ merge:
   env_prefix: "${5:-}"
   gates: { evidence: "$1", ready_value: "${READY_V-MERGE_READY}", ci_gate: "$2", verify_merged: "$4" }
 CFG
-  export CM_CONFIG="$ROOT/config.yaml"; : > "$L"; rm -f -- "$ROOT/view.json"
+  export CM_CONFIG="$ROOT/config.yaml"; : > "$L"; : > "$ROOT/view.args"; : > "$ROOT/rv.args"; view MERGED "$H"   # the PR read after the merge: MERGED at this head unless a test says otherwise
 }
 H=0123456789abcdef0123456789abcdef01234567
 TOK=ghp_abcdefghijklmnop0123456789   # a fake token, never real
-M="$S/merge.sh"
+export CM_MERGE_REREAD_S=0
+# merge.sh runs from a copy of the scripts folder whose review-verdict.sh and pr-evidence.sh are recording stubs: the review
+# step passes unless RV_RC says otherwise, and the default evidence command prints ready JSON
+CP="$ROOT/copy"; mkdir -p "$CP"; cp -R "$S/." "$CP/"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > %s\necho "CLEAN codex=APPROVED head=$2"\nexit "${RV_RC:-0}"\n' "$ROOT/rv.args" > "$CP/review-verdict.sh"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > %s\necho "{\\"result\\":\\"MERGE_READY\\"}"\n' "$ROOT/pe.args" > "$CP/pr-evidence.sh"
+chmod +x "$CP/review-verdict.sh" "$CP/pr-evidence.sh"
+M="$CP/merge.sh"
 GOOD_E="echo evidence {pr} {head} >> $L; echo MERGE_READY"
 GOOD_C="echo ci {pr} >> $L"
-GOOD_M="rec merge {org}/{repo} {pr}"   # merge.sh appends --match-head-commit <head>
+GOOD_M="rec merge -R {org}/{repo} {pr}"   # merge.sh appends --match-head-commit <head>
 GOOD_V="echo verify {pr} >> $L; echo MERGED"
 
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
@@ -54,7 +62,7 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -qx "merged #12 at ${H:0:12}" <<<"$OUT" && pass "a good run merges and says so (exit 0)" || fail "good" "rc=$RC $OUT"
 [ "$(cat "$L")" = "evidence 12 $H
 ci 12
-merge Acme/app 12 --match-head-commit $H
+merge -R Acme/app 12 --match-head-commit $H
 verify 12" ] && pass "steps run in order, each once, with the pr, head, org and repo filled" || fail "order" "$(cat "$L")"
 grep -rq "merged #12 at $H" "$CM_HOME/lanes" 2>/dev/null && pass "the merge is journalled in the pr-sweeper lane journal" || fail "journal" "$(ls -R "$CM_HOME" 2>&1 | head -5)"
 
@@ -70,18 +78,18 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "rec merge {pr} --match-head-commit {head}" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'carries --match-head-commit' <<<"$OUT" && [ ! -s "$L" ] && pass "a merge command that carries the pin itself is refused (merge.sh appends it)" || fail "pin in config" "rc=$RC $OUT"
-cfg "$GOOD_E" "$GOOD_C" "false" "echo verify {pr} >> $L; echo MERGED"; view OPEN "$H"
+cfg "$GOOD_E" "$GOOD_C" "false {pr} -R {org}/{repo}" "echo verify {pr} >> $L; echo MERGED"; view OPEN "$H"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q '^REFUSED #12: merge' <<<"$OUT" && ! grep -q '^verify 12' "$L" && ! grep -q '^merged #' <<<"$OUT" && pass "a failed merge with the PR still open is exit 3" || fail "merge fail" "rc=$RC $OUT"
-cfg "$GOOD_E" "$GOOD_C" "false" "$GOOD_V"; view MERGED 89abcdef0123456789abcdef0123456789abcdef
+cfg "$GOOD_E" "$GOOD_C" "false {pr} -R {org}/{repo}" "$GOOD_V"; view MERGED 89abcdef0123456789abcdef0123456789abcdef
 J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 3 ] && grep -q 'not MERGED at 0123456789ab' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
+[ "$RC" = 3 ] && grep -q 'merged by someone else' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
   && pass "a failed merge after someone else merged ANOTHER head is exit 3 and journals nothing" || fail "other head merged" "rc=$RC $OUT"
-cfg "$GOOD_E" "$GOOD_C" "false" "$GOOD_V"
+cfg "$GOOD_E" "$GOOD_C" "false {pr} -R {org}/{repo}" "$GOOD_V"; rm -f -- "$ROOT/view.json"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'outcome unknown' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && pass "a failed merge whose PR cannot be read is exit 3, outcome unknown" || fail "unknown outcome" "rc=$RC $OUT"
-cfg "$GOOD_E" "$GOOD_C" "false" "$GOOD_V"; view MERGED "$H"
+cfg "$GOOD_E" "$GOOD_C" "false {pr} -R {org}/{repo}" "$GOOD_V"; view MERGED "$H"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -qx 'merge: the command failed but the PR is merged' <<<"$OUT" && grep -qx "merged #12 at ${H:0:12}" <<<"$OUT" && grep -rq "merged #12 at $H" "$CM_HOME/lanes" \
   && pass "a merge command that fails after the server merged: verified, journalled, exit 0" || fail "failed but merged" "rc=$RC $OUT"
@@ -93,6 +101,44 @@ OUT="$(CM_HOME="$ROOT/home2" "$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "echo NOT_MERGED; exit 1"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 4 ] && grep -q 'NOT VERIFIED' <<<"$OUT" && pass "a merge that does not verify is exit 4: look now" || fail "verify" "rc=$RC $OUT"
+# the PR is read after EVERY merge command: a 0 exit is not proof that this head merged
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view MERGED 89abcdef0123456789abcdef0123456789abcdef
+J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'merged by someone else' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
+  && pass "a merge command that exits 0 while the PR was merged by someone else at another head is exit 3, nothing journaled" || fail "ok but other head" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"
+J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'not merged at this head' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && ! grep -q '^verify 12' "$L" && [ "$(wc -l < "$ROOT/view.args")" = 3 ] \
+  && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
+  && pass "a merge command that exits 0 but leaves the PR open (--auto, a queue) is read 3 times, then exit 3: no verify, nothing journaled" || fail "ok but open" "rc=$RC reads=$(wc -l < "$ROOT/view.args") $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; rm -f -- "$ROOT/view.json"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'outcome unknown' <<<"$OUT" && ! grep -q '^verify 12' "$L" && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
+  && pass "a merge command that exits 0 whose PR cannot be read is exit 3, outcome unknown: no verify, nothing journaled" || fail "ok but unread" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; printf '{"state":"OPEN","headRefOid":"%s"}\n{"state":"MERGED","headRefOid":"%s"}\n' "$H" "$H" > "$ROOT/view.json"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'outcome unknown' <<<"$OUT" && pass "a PR read that holds two JSON objects is exit 3, outcome unknown (never the last one)" || fail "two objects" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$(GH_NOTICE=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -qx "merged #12 at ${H:0:12}" <<<"$OUT" && pass "a notice gh prints on stderr does not break the PR read" || fail "gh notice" "rc=$RC $OUT"
+[ "$(head -n 1 "$ROOT/view.args")" = "pr view 12 -R Acme/app --json state,headRefOid,mergeCommit" ] && grep -rq "merged #12 at $H as $MC" "$CM_HOME/lanes" \
+  && pass "the read asks this PR in this repo, and the journal records the head it proved and the merge commit" || fail "read args" "args=$(cat "$ROOT/view.args")"
+cfg "$GOOD_E" "$GOOD_C" "false {pr} -R {org}/{repo}" "echo NOT_MERGED; exit 1"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 4 ] && grep -q 'NOT VERIFIED' <<<"$OUT" && pass "a failed merge command, MERGED at this head, then not verified, is exit 4 (merged: look now)" || fail "failed merged unverified" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V" "GH_HOST=ghe-test.example.net"
+OUT="$(env -u GH_HOST "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && [ "$(cat "$ROOT/view.env")" = ghe-test.example.net ] && pass "the PR read after the merge runs with env_prefix (same host and token)" || fail "view prefix" "rc=$RC env=$(cat "$ROOT/view.env" 2>&1)"
+# 1b: the review of record runs always, also behind a custom evidence command, and a failing one merges nothing
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$(RV_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q '^REFUSED #12: review' <<<"$OUT" && ! grep -q '^merge' "$L" && [ "$(cat "$ROOT/rv.args")" = "12 $H" ] \
+  && pass "a custom evidence command that says ready, with a failing review of record: refused at review, nothing merged" || fail "review step" "rc=$RC args=$(cat "$ROOT/rv.args") $OUT"
+cfg "$GOOD_E" "$GOOD_C" "rec merge --repo {org}/{repo} {pr}" "$GOOD_V"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && pass "the repo named as --repo {org}/{repo} is accepted" || fail "--repo form" "rc=$RC $OUT"
 cfg "$GOOD_E" "none" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -q '^ci gate: skipped' <<<"$OUT" && pass "a ci gate of none is skipped and says so" || fail "ci none" "rc=$RC $OUT"
@@ -154,6 +200,13 @@ refused_at_evidence "a JSON array holding the value" '["MERGE_READY"]'
 refused_at_evidence "empty output" ''
 refused_at_evidence "the value and a reason after a space" 'MERGE_READY not: review BLOCK'
 refused_at_evidence "two result keys, the last ready" '{"result":"NOT_READY","result":"MERGE_READY"}'
+refused_at_evidence "the value, then a second line" "MERGE_READY
+NOT_READY: review=BLOCK"
+refused_at_evidence "the value and a parenthesis that is not the billing line" 'MERGE_READY (review=BLOCK)'
+refused_at_evidence "JSON ready with reasons false" '{"result":"MERGE_READY","reasons":false}'
+refused_at_evidence "JSON ready with two reasons keys" '{"result":"MERGE_READY","reasons":["review=BLOCK"],"reasons":[]}'
+refused_at_evidence "a CR inside the value" "$(printf 'MERGE_\rREADY')"
+refused_at_evidence "JSON ready with a reason" '{"result":"MERGE_READY","reasons":["review=BLOCK"]}'
 cfg "echo MERGE_READY >&2; echo NOT_READY" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^REFUSED #12: evidence' <<<"$OUT" && ! grep -q '^merge' "$L" && pass "the value on stderr and NOT_READY on stdout: refused (stdout only is read)" || fail "stderr ready" "rc=$RC $OUT"
@@ -178,6 +231,8 @@ accepted_at_evidence "pretty JSON over several lines" '{
 accepted_at_evidence "the bare value" 'MERGE_READY'
 accepted_at_evidence "the billing line" 'MERGE_READY (billing mode, waived 1, never-start 0)'
 accepted_at_evidence "the bare value with a CRLF ending" "$(printf 'MERGE_READY\r')"
+accepted_at_evidence "the bare value and a blank line" "MERGE_READY
+"
 READY_V=READY; accepted_at_evidence "ready_value READY and the output READY" 'READY'; unset READY_V
 
 # a repo name may start with a dot (.github): the .. check is per name, not on the two joined
@@ -195,31 +250,37 @@ refused_merge_line() { # refused_merge_line <label> <merge.command> [env_prefix]
   [ "$RC" = 1 ] && grep -q '^REFUSED #12: merge' <<<"$OUT" && [ ! -s "$L" ] && pass "refused before any gate: $1" || fail "$1" "rc=$RC calls=$(cat "$L") $OUT"
 }
 PIN='--match-head-commit {head}'
-refused_merge_line "a # that comments the appended pin out" "gh pr merge {pr} #"
-refused_merge_line "a ; that hands the pin to another command" "gh pr merge {pr}; echo"
-refused_merge_line "a pipe" "gh pr merge {pr} | cat"
-refused_merge_line "an & (a background job or &&)" "gh pr merge {pr} && echo"
-refused_merge_line "a \$( substitution" "gh pr merge {pr} \$(echo x)"
-refused_merge_line "a backtick substitution" "gh pr merge {pr} \`echo x\`"
-refused_merge_line "a newline" "gh pr merge {pr}\ntouch $ROOT/x"
-refused_merge_line "a # in the env_prefix" "gh pr merge {pr}" "FOO=1 #"
-refused_merge_line "a ; in the env_prefix" "gh pr merge {pr}" "FOO=1; echo hi"
-refused_merge_line "a pin glued to another word" "gh pr merge {pr} x--match-head-commit {head}"
-refused_merge_line "the pin with a different value" "gh pr merge {pr} --match-head-commit abc"
-refused_merge_line "two pins" "gh pr merge {pr} $PIN --match-head-commit ffffffffffffffffffffffffffffffffffffffff"
-refused_merge_line "a pin inside a quoted body" "gh pr merge {pr} --squash --body ' $PIN '"
-refused_merge_line "an open quote that would swallow the appended pin" "gh pr merge {pr} --body 'x"
-refused_merge_line "a process substitution" "cat <(gh pr merge {pr} --squash)"
-refused_merge_line "a heredoc" "gh pr merge {pr} --squash <<END"
-refused_merge_line "a redirection" "gh pr merge {pr} --squash >/dev/null"
-refused_merge_line "a backslash that glues the pin to a word" "gh pr merge {pr} --body x\\\\"
-refused_merge_line "a subshell" "(gh pr merge {pr})"
-refused_merge_line "an open paren alone" "gh pr merge {pr} --body x("
-refused_merge_line "a double quote that would swallow the appended pin" 'gh pr merge {pr} --body \"x'
-refused_merge_line "a pin in the env_prefix" "gh pr merge {pr}" "X=--match-head-commit"
+refused_merge_line "a # that comments the appended pin out" "gh pr merge {pr} -R {org}/{repo} #"
+refused_merge_line "a ; that hands the pin to another command" "gh pr merge {pr} -R {org}/{repo}; echo"
+refused_merge_line "a pipe" "gh pr merge {pr} -R {org}/{repo} | cat"
+refused_merge_line "an & (a background job or &&)" "gh pr merge {pr} -R {org}/{repo} && echo"
+refused_merge_line "a \$( substitution" "gh pr merge {pr} -R {org}/{repo} \$(echo x)"
+refused_merge_line "a backtick substitution" "gh pr merge {pr} -R {org}/{repo} \`echo x\`"
+refused_merge_line "a newline" "gh pr merge {pr} -R {org}/{repo}\ntouch $ROOT/x"
+refused_merge_line "a # in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "FOO=1 #"
+refused_merge_line "a ; in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "FOO=1; echo hi"
+refused_merge_line "a pin glued to another word" "gh pr merge {pr} -R {org}/{repo} x--match-head-commit {head}"
+refused_merge_line "the pin with a different value" "gh pr merge {pr} -R {org}/{repo} --match-head-commit abc"
+refused_merge_line "two pins" "gh pr merge {pr} -R {org}/{repo} $PIN --match-head-commit ffffffffffffffffffffffffffffffffffffffff"
+refused_merge_line "a pin inside a quoted body" "gh pr merge {pr} -R {org}/{repo} --squash --body ' $PIN '"
+refused_merge_line "an open quote that would swallow the appended pin" "gh pr merge {pr} -R {org}/{repo} --body 'x"
+refused_merge_line "a process substitution" "cat <(gh pr merge {pr} -R {org}/{repo} --squash)"
+refused_merge_line "a heredoc" "gh pr merge {pr} -R {org}/{repo} --squash <<END"
+refused_merge_line "a redirection" "gh pr merge {pr} -R {org}/{repo} --squash >/dev/null"
+refused_merge_line "a backslash that glues the pin to a word" "gh pr merge {pr} -R {org}/{repo} --body x\\\\"
+refused_merge_line "a subshell" "(gh pr merge {pr} -R {org}/{repo})"
+refused_merge_line "an open paren alone" "gh pr merge {pr} -R {org}/{repo} --body x("
+refused_merge_line "a double quote that would swallow the appended pin" 'gh pr merge {pr} -R {org}/{repo} --body \"x'
+refused_merge_line "a pin in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "X=--match-head-commit"
 refused_merge_line "an empty merge command" "   "
+refused_merge_line "another repo after -R" "gh pr merge {pr} -R Acme/other --merge"
+refused_merge_line "no repo named" "gh pr merge {pr} --merge"
+refused_merge_line "a -- word before the appended pin" "gh pr merge {pr} -R {org}/{repo} --merge --"
+refused_merge_line "a second repo glued to -R" "gh pr merge {pr} -RAcme/x -R {org}/{repo}"
+refused_merge_line "a --repo= with another repo" "gh pr merge {pr} -R {org}/{repo} --repo=Acme/x"
+refused_merge_line "no {pr} word" "gh pr merge 12 -R {org}/{repo}"
 
-cfg "$GOOD_E" "$GOOD_C" "echo $TOK" "$GOOD_V"
+cfg "$GOOD_E" "$GOOD_C" "echo $TOK {pr} -R {org}/{repo}" "$GOOD_V"
 OUT="$("$M" 12 "$H" --dry-run 2>&1)"; RC=$?
 [ "$RC" = 0 ] && ! grep -q 'ghp_' <<<"$OUT" && grep -q '^merge: would run: <env_prefix> echo gh?_\*\*\* ' <<<"$OUT" && pass "--dry-run masks a token inside merge.command" || fail "dry token" "rc=$RC $OUT"
 # the fake gh records its real argv: the pin merge.sh appended arrives as the last two arguments, the flag and the full head
@@ -239,7 +300,7 @@ $H" ] && pass "gh gets --match-head-commit and the 40-hex head as two arguments"
 # escape sequences dropped, CR and other non-printable bytes replaced, its GitHub tokens masked, and is cut to 200 characters after the mask
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V" "GH_TOKEN=$TOK"
 OUT="$("$M" 12 "$H" --dry-run 2>&1)"; RC=$?
-[ "$RC" = 0 ] && grep -qx "merge: would run: <env_prefix> rec merge Acme/app 12 --match-head-commit $H" <<<"$OUT" && ! grep -qE 'ghp_|GH_TOKEN' <<<"$OUT" \
+[ "$RC" = 0 ] && grep -qx "merge: would run: <env_prefix> rec merge -R Acme/app 12 --match-head-commit $H" <<<"$OUT" && ! grep -qE 'ghp_|GH_TOKEN' <<<"$OUT" \
   && pass "--dry-run prints the <env_prefix> marker, never the prefix" || fail "dry prefix" "rc=$RC $OUT"
 cat > "$ROOT/bin/noisy.sh" <<NOISY
 #!/usr/bin/env bash
@@ -256,12 +317,12 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "bash $ROOT/bin/noisy.sh" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && no_raw_bytes "$OUT" && pass "a failed ci gate prints no escape, CR or token" || fail "ci noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
-cfg "$GOOD_E" "$GOOD_C" "bash $ROOT/bin/noisy.sh" "echo NOT_MERGED; exit 1"
+cfg "$GOOD_E" "$GOOD_C" "bash $ROOT/bin/noisy.sh {pr} -R {org}/{repo}" "echo NOT_MERGED; exit 1"; view OPEN "$H"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && no_raw_bytes "$OUT" && pass "a failed merge command prints no escape, CR or token" || fail "merge noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
-cfg "$GOOD_E" "$GOOD_C" "false" "bash $ROOT/bin/noisy.sh"; view MERGED "$H"
+cfg "$GOOD_E" "$GOOD_C" "false {pr} -R {org}/{repo}" "bash $ROOT/bin/noisy.sh"; view MERGED "$H"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 3 ] && no_raw_bytes "$OUT" && pass "a failed verify after a failed merge command prints no escape, CR or token" || fail "verify-after-merge noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
+[ "$RC" = 4 ] && no_raw_bytes "$OUT" && pass "a failed verify after a failed merge command prints no escape, CR or token" || fail "verify-after-merge noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "bash $ROOT/bin/noisy.sh"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 4 ] && no_raw_bytes "$OUT" && pass "a failed verify prints no escape, CR or token" || fail "verify noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
@@ -298,9 +359,9 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q "held by pid $HOLD, which is gone" <<<"$OUT" && [ ! -s "$L" ] && [ -L "$LOCKD" ] && pass "a lock whose pid is gone is named as stale and left for a person" || fail "lock stale" "rc=$RC $OUT"
 rm -f -- "$LOCKD"
 for how in "good|$GOOD_E|$GOOD_C|$GOOD_M|$GOOD_V|0" "evidence|echo NOT_READY|$GOOD_C|$GOOD_M|$GOOD_V|1" "ci|$GOOD_E|false|$GOOD_M|$GOOD_V|1" \
-           "merge|$GOOD_E|$GOOD_C|false|false|3" "verify|$GOOD_E|$GOOD_C|$GOOD_M|false|4"; do
+           "merge|$GOOD_E|$GOOD_C|false {pr} -R {org}/{repo}|false|3" "verify|$GOOD_E|$GOOD_C|$GOOD_M|false|4"; do
   IFS='|' read -r name e c m v want <<<"$how"
-  cfg "$e" "$c" "$m" "$v"; "$M" 12 "$H" >/dev/null 2>&1; rc=$?
+  cfg "$e" "$c" "$m" "$v"; [ "$name" != merge ] || view OPEN "$H"; "$M" 12 "$H" >/dev/null 2>&1; rc=$?
   [ "$rc" = "$want" ] && [ ! -L "$LOCKD" ] && pass "the lock is gone after a run that ends at $name (exit $want)" || fail "lock left ($name)" "rc=$rc want=$want"
 done
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; "$M" 12 "$H" --dry-run >/dev/null 2>&1
@@ -316,22 +377,30 @@ wait "$FIRST"; RC1=$?
 
 # the default evidence command (empty merge.gates.evidence) is pr-evidence.sh {pr} {head} --json, the only route that runs
 # review-verdict.sh: a copy of the scripts folder with a recording pr-evidence.sh proves the call is made
-CP="$ROOT/copy"; mkdir -p "$CP"; cp -R "$S/." "$CP/"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > %s\necho "{\\"result\\":\\"MERGE_READY\\"}"\n' "$ROOT/pe.args" > "$CP/pr-evidence.sh"; chmod +x "$CP/pr-evidence.sh"
 cfg "" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$CP/merge.sh" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && [ "$(cat "$ROOT/pe.args" 2>/dev/null)" = "12 $H --json" ] && pass "an empty evidence setting runs pr-evidence.sh {pr} {head} --json" || fail "default evidence" "rc=$RC args=$(cat "$ROOT/pe.args" 2>&1) $OUT"
 # credentials beyond GitHub tokens are masked, and an escape sequence inside a token cannot split it past the mask
 cat > "$ROOT/bin/creds.sh" <<CREDS
 #!/usr/bin/env bash
-printf 'a Authorization: Bearer s3cr3tvalue1 b https://bob:pw0rd99@git.example.com/x c x-access-token:tok9secret@h d AKIAABCDEFGHIJKLMNOP e ghp_\033[0mabcdefghijklmnop0123 end\n'
+printf 'a Authorization: Bearer s3cr3tvalue1 b https://bob:pw0rd99@tail5ecret@git.example.com/x c x-access-token:tok9secret@h d AKIAABCDEFGHIJKLMNOP e ghp_\033[0mabcdefghijklmnop0123 f authorization: bearer s3cr3tvalue2 g ASIAQRSTUVWXYZABCDEF h GH_TOKEN=v1.s3cr3tvalue3 end\n'
 exit 1
 CREDS
 chmod +x "$ROOT/bin/creds.sh"
+cat > "$ROOT/bin/creds2.sh" <<'CREDS'
+#!/usr/bin/env bash
+printf 'i AUTHORIZATION:\tBearer\ts3cr3tvalue4 j {"Authorization":"Bearer s3cr3tvalue5"} k gh_token=s3cr3tvalue6 l https://:s3cr3tvalue7@h m ghp_abcd\001efghijklmnopqrst end\n'
+exit 1
+CREDS
+chmod +x "$ROOT/bin/creds2.sh"
+cfg "bash $ROOT/bin/creds2.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue[4-7]|efghijklmnopqrst' <<<"$OUT" && grep -q 'gh?_\*\*\*' <<<"$OUT" && grep -q 'AUTHORIZATION: Bearer \*\*\*' <<<"$OUT" \
+  && pass "an Authorization with tabs, one inside JSON, a lower-case *_token=, a url password with no user and a token with a control byte inside are masked" || fail "creds2" "rc=$RC $OUT"
 cfg "bash $ROOT/bin/creds.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue1|pw0rd99|tok9secret|AKIAABCDEFGHIJKLMNOP|abcdefghijklmnop0123' <<<"$OUT" && grep -q 'Bearer \*\*\*' <<<"$OUT" && grep -q 'bob:\*\*\*@' <<<"$OUT" \
-  && pass "a bearer header, a url password, an x-access-token, an AWS key id and a token split by an escape are masked" || fail "creds" "rc=$RC $OUT"
+[ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue[123]|pw0rd99|tail5ecret|tok9secret|AKIAABCDEFGHIJKLMNOP|ASIAQRSTUVWXYZABCDEF|abcdefghijklmnop0123' <<<"$OUT" && grep -q 'Bearer \*\*\*' <<<"$OUT" && grep -q 'bob:\*\*\*@' <<<"$OUT" \
+  && pass "bearer headers in any case, a url password holding @, an x-access-token, a GH_TOKEN value, AWS key ids and a token split by an escape are masked" || fail "creds" "rc=$RC $OUT"
 READY_V="$TOK"; evout "$TOK"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && ! grep -q 'ghp_' <<<"$OUT" && grep -q '^evidence: ok gh?_\*\*\*' <<<"$OUT" && pass "the evidence ok line prints the ready value cleaned" || fail "ready raw" "rc=$RC $OUT"
