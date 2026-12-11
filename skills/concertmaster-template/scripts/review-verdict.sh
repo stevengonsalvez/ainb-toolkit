@@ -26,10 +26,12 @@
 # The codex job or thread id, when known, goes in the findings comment, never in the verdict line.
 # 3. Only journaled comments count (#247): the author lanes post from the same login, so a comment counts only when
 #    the merging lane's journal (review.journal_lane, default pr-sweeper; the last 500 entries, the journal's own
-#    keep_lines default) names it. The entry is the NEWEST one whose text is exactly
+#    keep_lines default) names it. The entry is the NEWEST row that starts "review #<pr> <head sha12>" right after
+#    the journal timestamp, and it must read exactly
 #      review #<pr> <head sha12> findings=<id> line=<id> [unavailable=<id>]
-#    right after the journal timestamp: each field at most once, each id a plain decimal number with no leading zero,
-#    nothing else in the entry (a mention of those words anywhere else in a line is not an entry). Each id counts only
+#    with a space after the sha12 (a field glued to it, or a tab, is malformed), each field at most once, each
+#    id a plain decimal number with no leading zero, and nothing else in the entry. A malformed newest row voids the
+#    decision: nothing counts, an older row included (a mention of those words anywhere else in a line is not an entry). Each id counts only
 #    for its own role: findings= only as the "Review verdict" line, line= only as the machine line, unavailable= only
 #    as the "Codex review unavailable" note. The id is the number after "#issuecomment-" in the comment's url (the id
 #    cm-post.sh prints). A comment edited after it was posted never counts (the author lanes share the login and could
@@ -60,8 +62,10 @@ else
   if [ -z "$ENTRY" ]; then
     JHINT="no review entry for #$PRN at $H12 in the $JLANE journal"
   else
-    f=""; l=""; u=""; ok=1; set -f
-    for t in ${ENTRY#*Z review #$PRN $H12}; do
+    f=""; l=""; u=""; ok=1; set -f; rest="${ENTRY#*Z review #$PRN $H12}"
+    # the sha12 ends at a space or the end of the row: a field glued to it, or a tab, is a malformed row
+    case "$rest" in "" | " "*) ;; *) ok=0 ;; esac
+    for t in $rest; do
       case "$t" in
         findings=*) v="${t#*=}"; if [[ "$v" =~ ^[1-9][0-9]*$ ]] && [ -z "$f" ]; then f="$v"; else ok=0; fi ;;
         line=*) v="${t#*=}"; if [[ "$v" =~ ^[1-9][0-9]*$ ]] && [ -z "$l" ]; then l="$v"; else ok=0; fi ;;
