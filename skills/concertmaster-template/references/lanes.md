@@ -358,8 +358,8 @@ under another project.
    Never put a secret, a token or project data in a lesson. `scripts/lessons-recon.sh` reads these
    lines daily (SKILL.md § The tick, lessons loop); up to `lessons.per_lane_per_day` lessons per lane
    per day count, a gap needs `lessons.min_lessons` lessons or one marked `[failure]`, and an id listed
-   in the project's lessons blocklist (`lessons.rejected_file`) is dropped. The concertmaster turns the
-   clusters into one skill PR and nudges you once ("re-read <section>"): re-read that section then.
+   in the project's lessons blocklist (`lessons.rejected_file`) is dropped. The concertmaster has a single-task
+   worker turn the clusters into one skill PR (a lead's own lessons PR, hard rule 25, is a separate case) and nudges you once ("re-read <section>"): re-read that section then.
    5c. Review relay: check every child PR each pass and relay a CHANGES REQUESTED or BLOCK to the
    worker (§ Relaying review verdicts).
 6. Never writes prod data, never merges, never deploys, never flips a flag on prod.
