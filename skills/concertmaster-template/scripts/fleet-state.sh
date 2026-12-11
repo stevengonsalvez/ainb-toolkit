@@ -28,7 +28,9 @@
 #         fresh|stale|missing|invalid|future|ambiguous|host-unread. An unreachable host is listed, never read as "no line".
 #         ambiguous = more than one worktree answers to self_name, or more than one cm:state segment (valid or damaged)
 #         is in the comment: the newest is never trusted, the gate blocks. With worktrees.self_host (and self_path) set
-#         only that host's worktree answers, and the gate blocks (host-unread) while that host cannot be read.
+#         only that host's worktree answers, and the gate blocks (host-unread) while that host cannot be read. A pinned
+#         host that is not read cleanly (failed, cut off, or the host list failed) is read once more after CM_FLEET_RETRY_S
+#         seconds (0 to 300, default 10) before host-unread; a cut-off list is never read as clean.
 # check   what a lead or sweeper runs each tick before any merge ask or deploy. Exit 0: may go on. Exit 1: must not.
 #           fresh, freeze=on                  exit 1 (a fresh freeze is never overridden)
 #           fresh, freeze=off                 exit 0
@@ -258,6 +260,18 @@ resolve() {
   # a path without a host would pin nothing: refuse the half pin, the gate blocks (exit 1)
   if [ -n "$selfpath" ] && [ -z "$selfhost" ]; then die "worktrees.self_path needs worktrees.self_host (a path alone pins nothing)"; fi
   mkdir -p "$TMP/res"; cm_fleet_worktrees "$TMP/res"
+  # A pinned host that was not read cleanly (it failed, its list was cut off, or the host list itself failed) is read ONCE more
+  # after CM_FLEET_RETRY_S seconds (0 to 300, default 10; anything else is 10): one transient miss must not block every merge
+  # for a whole tick. Nothing from the first read is kept, the clock is read again after the wait, and a pinned host that is
+  # still not read cleanly is host-unread (the gate blocks).
+  if [ -n "$selfhost" ] && { ! jq -e --arg h "$selfhost" 'select(.host == $h)' "$TMP/res/hosts.ndjson" >/dev/null 2>&1 \
+     || [ -n "$(jq -c --arg h "$selfhost" 'select(.host == $h)' "$TMP/res/unreach.ndjson" 2>/dev/null)" ]; }; then
+    retry_s="${CM_FLEET_RETRY_S:-10}"; [[ "$retry_s" =~ ^[0-9]{1,3}$ ]] && [ "$retry_s" -le 300 ] || retry_s=10
+    sleep "$retry_s"
+    mkdir -p "$TMP/res.retry"; cm_fleet_worktrees "$TMP/res.retry"
+    mv -f "$TMP/res.retry/hosts.ndjson" "$TMP/res/hosts.ndjson"; mv -f "$TMP/res.retry/unreach.ndjson" "$TMP/res/unreach.ndjson"
+    NOW="${CM_NOW:-$(date -u +%FT%TZ)}"
+  fi
   : > "$TMP/res/found.ndjson"
   while IFS= read -r row; do
     [ -n "$row" ] || continue
@@ -275,7 +289,8 @@ resolve() {
     | ($all | length) as $nseg
     | { hostsRead: ($h | map(.host)), unreachable: ($u | map({host, error})),
         worktreeFound: (($f | length) > 0), worktreeCount: ($f | length), validCount: $nvalid, stateCount: $nseg,
-        hostUnread: ($shost != "" and (($h | map(.host) | index($shost)) == null)),
+        # unread = not in the hosts read, or named in unreach (a cut-off list is in both: its unread rows could hold a second state)
+        hostUnread: ($shost != "" and ((($h | map(.host) | index($shost)) == null) or (($u | map(.host) | index($shost)) != null))),
         invalidSeen: (($all | map(select(.s.valid | not)) | length) > 0),
         best: $best }
     | . as $r

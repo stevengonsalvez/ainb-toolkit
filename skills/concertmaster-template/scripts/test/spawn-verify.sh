@@ -148,6 +148,25 @@ check "sonnet-5.5 at medium effort: not ok" test "$(rc "$SV" check --file "$P/so
 check "Sonnet 4.6: not ok" test "$(rc "$SV" check --file "$P/sonnet-old.txt")" = 1
 check "Claude still loading, model not shown: not ok, reason no-banner" test "$("$SV" check --file "$P/loading.txt" 2>&1)" = "verify: FAIL no-banner"
 check "empty pane: not ok" test "$(rc "$SV" check --file "$P/empty.txt")" = 1
+# The status line shortens medium to "med", and a config may name the model by its API id: both are the same pin.
+cat > "$P/status-med.txt" <<'E'
+❯
+  sonnet-5.5 · eff med · 🟢 0/50 · ctx [█░░░░░] 31%
+E
+check "status line 'eff med' with --effort medium: ok" test "$(rc "$SV" check --file "$P/status-med.txt" --effort medium)" = 0
+check "status line 'eff med' with --effort med: ok" test "$(rc "$SV" check --file "$P/status-med.txt" --effort med)" = 0
+check "status line 'eff med' against the configured high: not ok" test "$(rc "$SV" check --file "$P/status-med.txt")" = 1
+check "--model claude-sonnet-5-5 (API id) matches 'sonnet-5.5': ok" test "$(rc "$SV" check --file "$P/status.txt" --model claude-sonnet-5-5)" = 0
+check "--model sonnet-5-5 matches the banner 'Sonnet 5.5': ok" test "$(rc "$SV" check --file "$P/banner.txt" --model sonnet-5-5)" = 0
+check "--model claude-opus-5-5 against a sonnet pane: not ok" test "$(rc "$SV" check --file "$P/status.txt" --model claude-opus-5-5)" = 1
+# a model that normalises to nothing, or holds regex characters, would match any model line: refused (exit 2) before any match
+check "--model claude- (empty after the prefix): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model claude-)" = 2
+check "--model 'sonnet.*' (a regex): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model 'sonnet.*')" = 2
+check "--effort 'h.*': refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --effort 'h.*')" = 2
+check "--model 5.5 (no family): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model 5.5)" = 2
+check "--model net-5.5 (not a model family): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model net-5.5)" = 2
+check "--effort HIGH reads as high: ok" test "$(rc "$SV" check --file "$P/banner.txt" --effort HIGH)" = 0
+check "--model Sonnet-5.5 reads as sonnet-5.5: ok" test "$(rc "$SV" check --file "$P/banner.txt" --model Sonnet-5.5)" = 0
 check "--model/--effort override: opus pane at high verifies as opus-4.7" test "$(rc "$SV" check --file "$P/opus.txt" --model opus-4.7)" = 0
 check "banner, then an error, then a shell prompt (Claude died): not ok" test "$(rc "$SV" check --file "$P/crashed-banner.txt")" = 1
 check "status line, then a bash error, then a bash prompt (no space before \$): not ok" test "$(rc "$SV" check --file "$P/exited-status.txt")" = 1
@@ -259,6 +278,7 @@ cat > "$P/live-shapeless.txt" <<'E'
   ⏵⏵ bypass permissions on (shift+tab to cycle)
 E
 readf() { "$SV" read --file "$P/$1"; }
+check "read: 'eff med' is read as medium" test "$(readf status-med.txt 2>&1)" = "live: sonnet-5.5 medium"
 check "read: a status line gives 'live: sonnet-5.5 high' (the real status line, extra fields after the effort)" test "$(readf live-status.txt 2>&1)" = "live: sonnet-5.5 high"
 check "read: a banner gives the family, version and effort (Opus 5.5 / max)" test "$(readf live-opus-max.txt 2>&1)" = "live: opus-5.5 max"
 check "read: the plain banner fixture reads sonnet-5.5 high" test "$(readf banner.txt 2>&1)" = "live: sonnet-5.5 high"
@@ -292,7 +312,7 @@ check "read --terminal reads the live shape through the CLI" test "$(READ_PANE="
 
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
-run_resolve() { HOME="$H" PATH="/usr/bin:/bin" "$SV" resolve; }
+run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
 OUTS="$(run_resolve 2>&1)"; RC=$?
 check "no claude anywhere: exit 1" test "$RC" = 1
 check "no claude: says what to do (npm install -g @anthropic-ai/claude-code@)" grep -q 'npm install -g @anthropic-ai/claude-code@' <<<"$OUTS"
@@ -305,6 +325,12 @@ OUTS="$(run_resolve 2>/dev/null)"; RC=$?
 check "real binary: absolute path printed, exit 0" test "$RC/$OUTS" = "0/$H/.local/bin/claude"
 rm -f "$H/.local/bin/claude"; head -c 200000 /dev/zero | tr '\0' 'x' > "$H/.npm-global/bin/claude"
 check "falls back to ~/.npm-global/bin/claude when it is real" test "$(run_resolve 2>/dev/null)" = "$H/.npm-global/bin/claude"
+# CM_CLAUDE_SYSTEM_PATHS is a colon list read without globbing: a space in a path stays one path, a * is never expanded
+mkdir -p "$ROOT/sys dir"; head -c 200000 /dev/zero | tr '\0' 'x' > "$ROOT/sys dir/claude"; chmod +x "$ROOT/sys dir/claude"
+mv "$H/.npm-global/bin/claude" "$H/.npm-global/bin/claude.off"
+check "a system path with a space is one candidate" test "$(HOME="$H" PATH=/usr/bin:/bin CM_CLAUDE_SYSTEM_PATHS="/nonexistent/claude:$ROOT/sys dir/claude" "$SV" resolve 2>/dev/null)" = "$ROOT/sys dir/claude"
+check "a * in a system path is not expanded" test "$(cd "$ROOT" && HOME="$H" PATH=/usr/bin:/bin CM_CLAUDE_SYSTEM_PATHS="$ROOT/sys*/claude" "$SV" resolve >/dev/null 2>&1; echo $?)" = 1
+mv "$H/.npm-global/bin/claude.off" "$H/.npm-global/bin/claude"
 # --ssh: a stub ssh that runs the piped lookup locally proves the function is shipped to the target.
 mkdir -p "$ROOT/bin"; printf '#!/usr/bin/env bash\nexec bash -s\n' > "$ROOT/bin/ssh"; chmod +x "$ROOT/bin/ssh"
 check "--ssh runs the same lookup on the target" test "$(HOME="$H" PATH="$ROOT/bin:/usr/bin:/bin" "$SV" resolve --ssh host-a 2>/dev/null)" = "$H/.npm-global/bin/claude"
