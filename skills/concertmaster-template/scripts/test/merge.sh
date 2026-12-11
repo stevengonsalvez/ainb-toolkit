@@ -3,8 +3,8 @@
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
 # merge.sh (test, #247 P-T12): the gate and the merge in one call, pinned to one head. Every step is a stub command named
 # in a test config, so the test proves the order and the stops: evidence not ready or a failed ci gate merges nothing; a
-# merge command without --match-head-commit {head} is refused; a failed merge is exit 3; a merge that does not verify is
-# exit 4; a good run merges once with the exact pr and head filled in and writes the journal; --dry-run merges nothing.
+# merge command without --match-head-commit {head} is refused; a failed merge command that does not verify is exit 3 and one that
+# verifies (gh failed after the server merged) is exit 0; a merge that does not verify is exit 4; a good run merges once with the exact pr and head filled in and writes the journal; --dry-run merges nothing.
 #
 #   scripts/test/merge.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -58,9 +58,18 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "echo merge {pr} >> $L" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'no --match-head-commit' <<<"$OUT" && ! grep -q '^merge' "$L" && pass "a merge command without --match-head-commit {head} is refused" || fail "match-head" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "false --match-head-commit {head}" "echo verify {pr} >> $L; echo NOT_MERGED; exit 1"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q '^REFUSED #12: merge' <<<"$OUT" && grep -q '^verify 12' "$L" && ! grep -q '^merged #' <<<"$OUT" && pass "a failed merge that does not verify (a moved head) is exit 3, and verify ran" || fail "merge fail" "rc=$RC $OUT"
 cfg "$GOOD_E" "$GOOD_C" "false --match-head-commit {head}" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 3 ] && grep -q '^REFUSED #12: merge' <<<"$OUT" && ! grep -q '^verify' "$L" && pass "a failed merge (a moved head) is exit 3 and nothing is verified" || fail "merge fail" "rc=$RC $OUT"
+[ "$RC" = 0 ] && grep -qx 'merge: the command failed but the PR is merged' <<<"$OUT" && grep -qx "merged #12 at ${H:0:12}" <<<"$OUT" && grep -rq "merged #12 at $H" "$CM_HOME/lanes" \
+  && pass "a merge command that fails after the server merged: verified, journalled, exit 0" || fail "failed but merged" "rc=$RC $OUT"
+# a journal that cannot be written: the merge stands (exit 0) and the failure is the LAST line of the output
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+mkdir -p "$ROOT/home2"; : > "$ROOT/home2/lanes"
+OUT="$(CM_HOME="$ROOT/home2" "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -qx "merged #12 at ${H:0:12}" <<<"$OUT" && [ "$(tail -n 1 <<<"$OUT" | cut -c1-13)" = "journal: FAIL" ] && pass "a journal failure is the last line of the output (the merge stands)" || fail "journal last" "rc=$RC $OUT"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "echo NOT_MERGED; exit 1"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 4 ] && grep -q 'NOT VERIFIED' <<<"$OUT" && pass "a merge that does not verify is exit 4: look now" || fail "verify" "rc=$RC $OUT"

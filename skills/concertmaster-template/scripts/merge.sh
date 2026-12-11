@@ -66,14 +66,19 @@ else echo "ci gate: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; ech
 
 M="${PREFIX:+$PREFIX }$(fill "$MCMD")"
 if [ "$DRY" = 1 ]; then echo "merge: would run: $M"; exit 0; fi
+MERGE_FAILED=0
 if run merge "$M"; then echo "merge: ok"
-else echo "merge: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "REFUSED #$PR: merge (a push after the gate fails here)"; exit 3; fi
+else echo "merge: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; MERGE_FAILED=1; fi
 
+# Verify runs after a failed merge command too: gh can fail after the server merged, and then a retry would only be refused.
 VER="$(cm_cfg .merge.gates.verify_merged "")"; [ -n "$VER" ] || VER="'$HERE/verify-merged.sh' {pr}"
 if run verify "$(fill "$VER")"; then echo "verify: ok $(printf '%s' "$OUT" | tail -n 1 | cut -c1-120)"
+elif [ "$MERGE_FAILED" = 1 ]; then echo "verify: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "REFUSED #$PR: merge (a push after the gate fails here)"; exit 3
 else echo "verify: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "merged #$PR at ${HEAD:0:12} but NOT VERIFIED on the default branch: look now"; exit 4; fi
+[ "$MERGE_FAILED" = 0 ] || echo "merge: the command failed but the PR is merged"
 
-"$HERE/lane-journal.sh" append pr-sweeper "merged #$PR at $HEAD (scripts/merge.sh)" >/dev/null 2>&1 \
-  && echo "journal: ok" || echo "journal: FAIL (merge stands; add the line by hand)"
+# The journal result is the LAST line, so a failure is the last thing the lead reads.
 echo "merged #$PR at ${HEAD:0:12}"
+"$HERE/lane-journal.sh" append pr-sweeper "merged #$PR at $HEAD (scripts/merge.sh)" >/dev/null 2>&1 \
+  && echo "journal: ok" || echo "journal: FAIL (the merge stands; add the line by hand)"
 exit 0
