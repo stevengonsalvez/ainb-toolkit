@@ -231,6 +231,10 @@ recommended option, and ends its turn. The answer arrives as a typed message.
   PR, or while you work on another PR. A lead reads the verdict within the hour and relays it once
   per comment id. Why: a PR sat at merge-ready for a CHANGES REQUESTED the worker had not read while
   it worked on its next PR.
+- One heavy run at a time per terminal: never run a whole test directory, a build and a review in parallel inside one
+  terminal or one subagent fan-out. Each agent terminal may be capped in memory (`health.terminal_mem_gb`, 4 GiB on fleets
+  that set one) and a terminal over it is killed with its agent. Keep one gate checkout per repo, switched per head, and
+  install dependencies only when a lockfile changed.
 - Never merge unless this brief says you are the merger. Never deploy staging or
   production. Never change shared infrastructure (databases, secrets, hosting)
   outside the reviewed pipeline.

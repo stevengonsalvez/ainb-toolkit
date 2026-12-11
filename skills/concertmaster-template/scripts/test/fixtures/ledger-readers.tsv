@@ -26,6 +26,7 @@ digest.sh	seam	state,issue,worker	every field: scripts/test/fixtures/digest-fiel
 discover.sh	scan	state	display of the worktree comment state
 fleet-state.sh	scan	state,freeze	ledger freeze read as exactly {state: on|off} or absent, anything else publishes freeze=on (fzbad)
 followups.sh	scan	state,issue,issueUrl,worker	issue and issueUrl read through fu_esc (cm_fu_esc, typed)
+host-health.sh	none		reads the config health thresholds (health.max_load_per_core, health.min_mem_available_pct), never the ledger
 input-migrate-manifest.sh	scan		dry-run migration manifest of the typed boundary: reads every field through the typed view (input-view.jq), never as a protection
 input-view.jq	scan		the typed view itself: every field is read once, here, with its type and reason
 intake.jq	scan	state	lane_live: a lane or its lead worker is live only in an exact running, idle, spawning (draining for a lane) state; any other state, a near miss included, is not live, so work is never routed to it (the safe direction)
@@ -33,6 +34,7 @@ intake.sh	none		passes the ledger to intake.jq (--slurpfile ledger) and reads no
 lane-handles.sh	scan	state	state of a worker that decides whether a handle is written: cm_state_dead
 lane-health.sh	scan	standing,state	standing via cm_standing_any, state via cm_state_unknown (an unknown row is reported unknown, never resumed)
 lane-record.sh	scan	issue	the lane issue is read from the config and typed in the same pipe (a whole number of 1 or more); the ledger read is lanes.<lane>.recordedState, a text compared with the posted line
+lane-wake-check.sh	scan	standing,state	standing compared with the exact boolean true; state through cm_state_asleep / cm_state_dead (an asleep, gone, repurposed or parked lane is not judged); it only reports
 ledger-guard.sh	none		the guard itself: cm_ledger_guard in lib.sh compares project as text
 ledger-rebuild.sh	scan	state,standing	state read as exact gone or repurposed for matching, standing compared with the boolean true; the rebuilt rows come from the fleet and the lane issues, and the ledger is written only through cm_ledger_write
 lessons-recon.sh	none		reads lessons, not protective fields
