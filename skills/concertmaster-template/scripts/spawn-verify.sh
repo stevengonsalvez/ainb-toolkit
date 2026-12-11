@@ -19,6 +19,9 @@
 #       cfg.spawn.expected_model and cfg.spawn.expected_effort). Send the brief only on exit 0.
 #       The expected model may be given as the API id (`claude-sonnet-5-5`): it is compared in its display form
 #       (`sonnet-5.5`). The status line shortens medium to `eff med`; `med` and `medium` are the same effort.
+#       Only `<family>-<n>.<m>` (family sonnet|opus|haiku|fable, a version WITH a minor) or `claude-<family>-<n>-<m>` is
+#       accepted as the model, and only low, medium, high, xhigh or max (or `med`) as the effort, the same forms `read`
+#       knows: any other value exits 2 before the pane is read.
 #       `plugly terminal wait --for tui-idle` is NOT proof: a plain shell prompt satisfies it
 #       (the brief gets typed into the shell and the claude line is only echoed). The echoed
 #       command line (`--model <api-id> --effort <level>`) never matches: the display form
@@ -210,12 +213,13 @@ case "$cmd" in
       cm_warn "spawn-verify: no expected model/effort: pass --model and --effort, or set spawn.expected_model and spawn.expected_effort in the config"
       exit 2
     fi
-    # the model is matched as a regex after norm_model: a value that normalises to nothing (`claude-`) or holds anything but
-    # letters, digits, dots and dashes would match any model line, so it is refused before any regex is built
+    # the model is matched as a regex after norm_model, so only a family and a version with a minor (`sonnet-5.5`, or the API id
+    # `claude-sonnet-5-5`) is accepted: a value that normalises to nothing (`claude-`), holds a regex character or has no minor
+    # version would match too many model lines, and is refused before any regex is built. The effort is one of the five levels
     model="$(printf '%s' "$model" | tr '[:upper:]' '[:lower:]')"; effort="$(printf '%s' "$effort" | tr '[:upper:]' '[:lower:]')"
-    [[ "$(norm_model "$model")" =~ ^(sonnet|opus|haiku|fable)-[0-9]+(\.[0-9]+)?$ ]] \
-      || { cm_warn "spawn-verify: bad model '$model' (a family and a version, such as sonnet-5.5 or claude-sonnet-5-5)"; exit 2; }
-    [[ "$effort" =~ ^[a-z]+$ ]] || { cm_warn "spawn-verify: bad effort '$effort'"; exit 2; }
+    [[ "$(norm_model "$model")" =~ ^(sonnet|opus|haiku|fable)-[0-9]+\.[0-9]+$ ]] \
+      || { cm_warn "spawn-verify: bad model '$model' (a family and a version with a minor, such as sonnet-5.5 or claude-sonnet-5-5)"; exit 2; }
+    case "$effort" in low|med|medium|high|xhigh|max) ;; *) cm_warn "spawn-verify: bad effort '$effort' (low, medium, high, xhigh or max)"; exit 2 ;; esac
     if [ -n "$file" ]; then
       [ -r "$file" ] || { cm_warn "spawn-verify: cannot read $file"; exit 2; }
     elif [ -z "$term" ]; then

@@ -165,6 +165,14 @@ check "--model 'sonnet.*' (a regex): refused, exit 2" test "$(rc "$SV" check --f
 check "--effort 'h.*': refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --effort 'h.*')" = 2
 check "--model 5.5 (no family): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model 5.5)" = 2
 check "--model net-5.5 (not a model family): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model net-5.5)" = 2
+# the same forms `read` knows: a version with a minor, and one of the five effort levels (`med` stays medium)
+check "--model sonnet-5 (no minor version): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model sonnet-5)" = 2
+check "--model claude-sonnet-5 (no minor version): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model claude-sonnet-5)" = 2
+check "--effort ultra (not a level): refused, exit 2, not a plain mismatch" test "$(rc "$SV" check --file "$P/banner.txt" --effort ultra)" = 2
+check "--effort fast (not a level): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --effort fast)" = 2
+for e in low medium high xhigh max med; do
+  check "--effort $e is a known level: accepted (exit 0 or 1, never 2)" test "$(rc "$SV" check --file "$P/banner.txt" --effort "$e")" != 2
+done
 check "--effort HIGH reads as high: ok" test "$(rc "$SV" check --file "$P/banner.txt" --effort HIGH)" = 0
 check "--model Sonnet-5.5 reads as sonnet-5.5: ok" test "$(rc "$SV" check --file "$P/banner.txt" --model Sonnet-5.5)" = 0
 check "--model/--effort override: opus pane at high verifies as opus-4.7" test "$(rc "$SV" check --file "$P/opus.txt" --model opus-4.7)" = 0
