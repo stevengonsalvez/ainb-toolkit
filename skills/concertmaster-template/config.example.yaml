@@ -310,7 +310,6 @@ merge:
     review_verdict: ".agents/skills/pr-sweep/scripts/verdict-at-head.sh {pr} {head}"
     ci_gate: "gh pr checks {pr} --required"
     verify_merged: ".agents/skills/pr-sweep/scripts/verify-merge.sh {pr}"
-  review_round_cap: 3
   approved_only_classes: [auth, payments]
 
 # Evidence for owner-facing proof (screenshots, recordings, logs). The engine never hosts files itself.

@@ -26,9 +26,11 @@ without a bead gets one under your lane's epic (`bd create --external-ref gh-<n>
    Unit tests never count as validate. Put a table (criterion, result, evidence)
    in the PR body. A failing criterion goes back to step 3, recheck only that
    one. Two retries; the third failure escalates with the evidence.
-5. **Ship.** Open a non-draft PR, let CI run, then `/ready-to-ship` (review loop,
-   comment fixes, preview E2E) until it reports merge-ready. Set the worktree
-   comment `cm:merge-ready #<pr> <sha12>` (or the format your lane brief gives, as the
+5. **Ship.** Open a non-draft PR, let CI run, then `/ready-to-ship` (comment fixes,
+   preview E2E) until it is ready on everything except `review=` (the review of record
+   is the pr-sweeper's, after `cm:merge-ready`); run no review of your own. Post the
+   gates line `Local gates @<sha12>: PASS` with the commands and counts and, only on
+   PASS, set the worktree comment `cm:merge-ready #<pr> <sha12>` (or the format your lane brief gives, as the
    dev-sweeper's `ready:` list) and stop this item. Never merge or deploy. Leave the
    bead open: `bd update <id> --status in_progress --notes "waiting on merge #<pr> <sha12>"`.
    The epic owner closes it after the merge (your lead, per its brief; with no lead,
@@ -49,7 +51,7 @@ research ─▶ plan ─▶ implement ─▶ validate ─▶ ship
 | complex or unclear, a question | `/codex:rescue` | `/codex:rescue` |
 | needs human input | `/interview` | `/codex:rescue` or `/agy:rescue` |
 
-A second agent family advises and reviews. Before `cm:merge-ready` the in-session review applies (`/codex:review` where it works on the host, else `/review`, `references/lanes.md` § In-session review). A `/review` line counts only when the project overlay's merge gate allows it (plugly: a `Codex review unavailable @<sha12>: <reason>` comment at that head, grammar in `scripts/review-verdict.sh`).
+A second agent family advises. The author runs no review of its own: before `cm:merge-ready` it runs the local gates and posts `Local gates @<sha12>: PASS` with the commands and counts; the pr-sweeper runs the one review of record per head (`references/lanes.md` § Review of record, grammar in `scripts/review-verdict.sh`) and the author fixes all of its findings in one push.
 
 `--autonomous`: nobody answers, so never open a question menu. Product, credential
 and spend decisions are for a human: set `cm:blocked <one question>` for those, and

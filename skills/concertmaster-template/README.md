@@ -64,12 +64,13 @@ copy them into the new project or replace them with equivalents.
 | skill | used for | where it lives today |
 |---|---|---|
 | `pr-sweep` | pr-sweeper orchestration, `verbs/ship.md` (deploy), `adapters/plugly.md`, `scripts/verdict-at-head.sh`, `scripts/verify-merge.sh` | source project repo `.agents/skills/pr-sweep` |
-| `ready-to-ship` | drives one PR to merge-ready with evidence (the project CI evidence script) | source project repo |
+| `ready-to-ship` | drives one PR to merge-ready with evidence (the project CI evidence script), on everything except the review of record, which the pr-sweeper runs | source project repo |
 | `dev-flow` | dev-sweeper's per-item flow | source project repo; generic copy in `companions/dev-flow.md` |
 | `plugly-cli` | every Plugly call (worktree, terminal, host) | global skill |
 | beads (`bd`) | epics, the beads gate | CLI + global `beads` skill |
 | `gh` | PRs, issues, repo list | CLI |
-| `/commit`, `/review`, `/research`, `/interview`, `/codex:rescue` | worker and lead steps | global skills / plugins |
+| `/commit`, `/research`, `/interview`, `/codex:rescue` | worker and lead steps | global skills / plugins |
+| `/review`, `/codex:review` | the merging lane's review of record only (`references/lanes.md` § Review of record) | global skills / plugins |
 | ops route skills (`cfg.ops.route`) | ops-sweeper routing | project-specific; null routes mean "investigate yourself" |
 
 ## Update a project (public engine, private config)
