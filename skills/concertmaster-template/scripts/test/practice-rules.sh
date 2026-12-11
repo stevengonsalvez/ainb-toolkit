@@ -22,8 +22,8 @@ if [ -r "$RULES" ]; then
   for id in P-R1 P-R2 P-R3 P-R5 P-R6 P-R7 P-R8 W-R10 W-R13 I-R11 E-R15 D-R18 E-R16 D-R15 D-R16 D-T30 P-T9; do
     grep -qF -- "$id" "$RULES" && pass "rule id $id present" || fail "rule id $id" "missing from practice-rules.md"
   done
-  # shellcheck disable=SC1111  # the em-dash is the character under test
-  ! grep -q '—' "$RULES" && pass "practice-rules.md has no em-dash" || fail "em-dash" "found in practice-rules.md"
+  EMD="$(printf '\342\200\224')"  # the em-dash, spelled in octal so this file holds none
+  ! grep -qF -- "$EMD" "$RULES" && pass "practice-rules.md has no em-dash" || fail "em-dash" "found in practice-rules.md"
 else
   fail "references/practice-rules.md exists" "missing"
 fi
