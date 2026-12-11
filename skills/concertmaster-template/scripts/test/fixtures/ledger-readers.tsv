@@ -26,6 +26,7 @@ digest.sh	seam	state,issue,worker	every field: scripts/test/fixtures/digest-fiel
 discover.sh	scan	state	display of the worktree comment state
 fleet-state.sh	scan	state,freeze	ledger freeze read as exactly {state: on|off} or absent, anything else publishes freeze=on (fzbad)
 followups.sh	scan	state,issue,issueUrl,worker	issue and issueUrl read through fu_esc (cm_fu_esc, typed)
+host-health.sh	none		reads the config health thresholds (health.max_load_per_core, health.min_mem_available_pct), never the ledger
 input-migrate-manifest.sh	scan		dry-run migration manifest of the typed boundary: reads every field through the typed view (input-view.jq), never as a protection
 input-view.jq	scan		the typed view itself: every field is read once, here, with its type and reason
 intake.jq	scan	state	lane_live: a lane or its lead worker is live only in an exact running, idle, spawning (draining for a lane) state; any other state, a near miss included, is not live, so work is never routed to it (the safe direction)
