@@ -27,8 +27,9 @@
 #                                                                               lanes are not judged (never "fine")
 #   UNREAD <id>: <why>                                                          a ledger row this check cannot judge: no path,
 #                                                                               standing not boolean, a host, lane or terminal
-#                                                                               that is not a string or is blank, a terminal
-#                                                                               two live rows claim
+#                                                                               that is not a string or is blank, a host that
+#                                                                               is not a plain name ([A-Za-z0-9._-]), a terminal
+#                                                                               two live rows on one host claim
 # Known limit: the ledger terminal is trusted as the lane agent. If it names a busy sibling in the same worktree (a dead lead
 # whose handle was rewritten to a live child), the lane reads as fine; scripts/test/lane-wake-check.sh pins that fixture.
 # A standing lane with nothing queued is never flagged for quiet (idle is its normal state); on a cli_only host it is
@@ -66,7 +67,8 @@ jq -c --argjson cfg "$LANES_CFG" --argjson def "$DEF_LOOP" --argjson co "$CO" "$
   def blank: type == "string" and (test("\\S") | not);
   . as $L
   # a terminal handle two live rows both claim names no one lane: both rows are UNREAD
-  | ([ ($L.workers // {})[]? | objects | select(live) | .terminal | strings | select(blank | not) ]
+  | ([ ($L.workers // {})[]? | objects | select(live) | select(.terminal | strings | blank | not)
+       | "\(if .host == null then "local" else .host end)\u0001\(.terminal)" ]
      | group_by(.) | map(select(length > 1) | .[0])) as $dup
   | ([ ($L.queue.items // [])[]? | select(type == "object" and ((.state // "") | IN("queued", "granted"))) | (.lane // "") | lc ]) as $qi
   | (($L.lanes | objects) // {}) as $ll
@@ -81,11 +83,12 @@ jq -c --argjson cfg "$LANES_CFG" --argjson def "$DEF_LOOP" --argjson co "$CO" "$
     elif ($w.standing == true | not) and ($onco | not) then empty
     elif ($host | type) != "string" then {id: $id, bad: "host not a string"}
     elif ($host | blank) then {id: $id, bad: "empty host"}
+    elif ($host | test("\\A[A-Za-z0-9._-]+\\z") | not) then {id: $id, bad: "host not a plain name"}
     elif $w.lane != null and ($w.lane | type) != "string" then {id: $id, bad: "lane not a string"}
     elif ($w.lane | blank) then {id: $id, bad: "empty lane"}
     elif $w.terminal != null and ($w.terminal | type) != "string" then {id: $id, bad: "terminal not a string"}
     elif ($w.terminal | blank) then {id: $id, bad: "empty terminal"}
-    elif ($w.terminal != null) and ($dup | index($w.terminal)) != null then {id: $id, bad: "terminal \($w.terminal) claimed by two rows"}
+    elif ($w.terminal != null) and ($dup | index("\($host)\u0001\($w.terminal)")) != null then {id: $id, bad: "terminal \($w.terminal) claimed by two rows"}
     else
       (($w.lane // $id) | tostring) as $lane
       | (($w.path // $w.worktree // $w.worktreePath // "") | tostring | sub("/+$"; "")) as $path
