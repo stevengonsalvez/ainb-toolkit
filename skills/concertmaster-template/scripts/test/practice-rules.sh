@@ -1,36 +1,57 @@
 #!/usr/bin/env bash
+# cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
-# practice-rules.sh (test): references/practice-rules.md exists, passes the provenance lint, names every
-# rule id, holds no em-dash, and SKILL.md points at it and carries the two text fixes. A text lint, so a
-# template edit cannot drop a rule or bring the old wording back. No network, no git.
+# practice-rules.sh (test): references/practice-rules.md holds every rule id in its Rules section (not only in the enforcement
+# table), as 16 numbered rules each led by its bracketed id and followed by its provenance, with one enforcement row per
+# rule; it passes the provenance lint and holds no em-dash; SKILL.md points at it and carries the two text fixes. It proves
+# itself on contradicting edits made to a scratch copy. A text lint; no network, no git.
 #
 #   scripts/test/practice-rules.sh     # exit 0 when every case passes
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-SK="$HERE/../.."
+SK="$(cd "$HERE/../.." && pwd)"
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-practice.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
+if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then echo "temp dir missing" >&2; exit 1; fi
+trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 PASS=0; FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
+IDS="P-R1 P-R2 P-R3 P-R5 P-R6 P-R7 P-R8 W-R10 W-R13 I-R11 E-R15 D-R18 E-R16 D-R15 D-R16 D-T30 P-T9"
+N=16
 
-RULES="$SK/references/practice-rules.md"; SKILLMD="$SK/SKILL.md"
-[ -r "$SKILLMD" ] || { echo "cannot read $SKILLMD" >&2; exit 1; }
-
-if [ -r "$RULES" ]; then
-  pass "references/practice-rules.md exists"
-  out="$("$SK/scripts/rules-lint.sh" --strict --section Rules "$RULES" 2>&1)" \
-    && pass "rules-lint --strict --section Rules passes" || fail "rules-lint" "$out"
-  for id in P-R1 P-R2 P-R3 P-R5 P-R6 P-R7 P-R8 W-R10 W-R13 I-R11 E-R15 D-R18 E-R16 D-R15 D-R16 D-T30 P-T9; do
-    grep -qF -- "$id" "$RULES" && pass "rule id $id present" || fail "rule id $id" "missing from practice-rules.md"
+# lint <skill dir>: one line per broken rule, nothing when the text holds
+lint() {
+  local R="$1/references/practice-rules.md" K="$1/SKILL.md" rules table id n
+  [ -r "$R" ] || { echo "references/practice-rules.md is missing"; return; }
+  rules="$(awk 'index($0, "## Rules") == 1 {on=1; next} /^## / {on=0} on' "$R")"
+  table="$(awk 'index($0, "## Enforcement") == 1 {on=1; next} /^## / {on=0} on' "$R")"
+  for id in $IDS; do
+    grep -qE "^[0-9]+\. \[([A-Z]-[RT][0-9]+, )*$id(, [A-Z]-[RT][0-9]+)*\] [^ ]" <<<"$rules" || echo "rule id $id is not the lead of a numbered rule in ## Rules"
   done
-  EMD="$(printf '\342\200\224')"  # the em-dash, spelled in octal so this file holds none
-  ! grep -qF -- "$EMD" "$RULES" && pass "practice-rules.md has no em-dash" || fail "em-dash" "found in practice-rules.md"
-else
-  fail "references/practice-rules.md exists" "missing"
-fi
+  n="$(grep -cE '^[0-9]+\. \[[A-Z]-[RT][0-9]+' <<<"$rules")"; [ "$n" = "$N" ] || echo "## Rules holds $n numbered rules, not $N"
+  n="$(grep -cE '^[[:space:]]+Provenance: who: [^;]+; when: [0-9]{4}-[0-9]{2}-[0-9]{2}; link: ' <<<"$rules")"; [ "$n" = "$N" ] || echo "## Rules holds $n provenance lines, not $N"
+  n="$(grep -cE '^\| [0-9]+ \[' <<<"$table")"; [ "$n" = "$N" ] || echo "## Enforcement holds $n rule rows, not $N"
+  "$1/scripts/rules-lint.sh" --strict --section Rules "$R" >/dev/null 2>&1 || echo "rules-lint --strict --section Rules fails"
+  ! grep -qF -- "$(printf '\342\200\224')" "$R" || echo "practice-rules.md has an em-dash"
+  grep -qF 'references/practice-rules.md' "$K" || echo "SKILL.md does not name references/practice-rules.md"
+  ! grep -qF 'you or a single-task worker' "$K" || echo "lessons loop still says 'you or a single-task worker'"
+  ! grep -qF 'store the replacement handle' "$K" || echo "edge-case row still says 'store the replacement handle'"
+}
 
-grep -qF 'references/practice-rules.md' "$SKILLMD" && pass "SKILL.md names references/practice-rules.md" || fail "SKILL.md pointer" "missing"
-! grep -qF 'you or a single-task worker' "$SKILLMD" && pass "lessons loop no longer says 'you or a single-task worker'" || fail "lessons loop" "old wording still there"
-! grep -qF 'store the replacement handle' "$SKILLMD" && pass "edge-case row no longer says 'store the replacement handle'" || fail "edge-case row" "old wording still there"
+OUT="$(lint "$SK")"
+[ -z "$OUT" ] && pass "practice-rules.md and SKILL.md hold every rule" || fail "lint" "$OUT"
+
+mutate() { # mutate <label> <python transform of the file text>
+  local m="$ROOT/m$PASS$FAIL"; mkdir -p "$m/references" "$m/scripts"
+  cp "$SK/SKILL.md" "$m/"; cp "$SK/scripts/rules-lint.sh" "$m/scripts/"
+  python3 -c "import re,sys; s=open(sys.argv[1]).read(); $2; open(sys.argv[2],'w').write(s)" \
+    "$SK/references/practice-rules.md" "$m/references/practice-rules.md" || { fail "$1" "transform failed"; return; }
+  [ -n "$(lint "$m")" ] && pass "the lint fails on: $1" || fail "the lint missed: $1" "$2"
+}
+mutate "a rule's text and provenance deleted (its table row kept)" "s=re.sub(r'^2\. \[P-R2\].*\n.*\n', '', s, flags=re.M)"
+mutate "a rule id renamed in the rule only" "s=s.replace('2. [P-R2]', '2. [P-R4]')"
+mutate "a provenance line dropped" "s=s.replace('\n   Provenance:', '\n', 1)"
+mutate "an enforcement row dropped" "s=re.sub(r'^\| 3 \[P-R3\].*\n', '', s, flags=re.M)"
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
