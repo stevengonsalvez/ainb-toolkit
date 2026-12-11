@@ -663,6 +663,17 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
 Harness-tracked jobs (background shells, subagents) re-invoke on completion:
 do not add short polls on top of them. Write `tick.nextWakeSeconds`.
 
+**Event wake (between ticks).** The tick delay is not the ask latency. At boot, and every time it exits, run
+`scripts/lane-watch.sh` in a background shell of this session: it exits with one `EVENT <tag> <host> <worktree> <text>`
+line the moment any lane on any host posts a NEW `cm:ask`, `cm:blocked`, `cm:waiting-owner`, `cm:merge-ready`,
+`cm:merged` or `cm:done` line (a status line addressed to nobody never wakes it; its own worktree never does), so the
+session wakes on it. Act on the event, then re-arm. Exit 3 (`no event in <max>s`) only means re-arm. For a merge in
+flight run one `scripts/pr-watch.sh <pr> <full head>` in the background instead of polling: it exits only on merged,
+closed, a moved head, or every check finished with the review of record at that head. Each watch stamps
+`$CM_HOME/watch/<name>.alive` every pass; the runner step `watch-check` prints `WATCH DEAD` or `WATCH MISSING` for one
+that stopped, and the tick re-arms it that same turn (a Moved this tick row). Cron cannot arm a watch: only a
+background shell of the session wakes the session.
+
 ### Scheduled tick
 
 The tick no longer depends on the agent's turn (the interim until the native timer ships): cron runs the steps, the agent's turn reads what they wrote.
@@ -1762,6 +1773,10 @@ shellcheck clean.
 | `scripts/comment-fold.sh [discover.json]` | tick step 3: the whole comment into ledger `lastComment` for every matched worker (a git-only discovery row is skipped), `spawning` to `running` only on a `cm:running` first line or a live-state agent, and `tick.count`, through `cm_ledger_write` |
 | `scripts/test/tick-runner.sh` | stub `gh` and `crontab`, test config: tick exit 0 on a good newest sync row, 1 on a failed, unreadable, torn or `good pending` one, `on_fail` stop, timeouts and bad timeouts, `needs` skips, stale output cleared, lock held (4) and not inherited by a background child, comment-fold, install `--dry-run` and a real write; temp dir only |
 | `scripts/pr-evidence.sh <pr> <head sha> [--json]` | merge-gate evidence for one PR pinned to one head sha: checks, local gates, migration and rail rules, per-repo policy `cfg.merge.per_repo.<repo>`; runs `review-verdict.sh` itself and prints `READY` or `NOT_READY` with the reasons; exit 2 on a missing or malformed argument (§ Merge gate) |
+| `scripts/lane-watch.sh [--interval s] [--max s] [--once]` | the event wake (§ The tick, Event wake): exits with one `EVENT <tag> <host> <worktree> <text>` line per NEW `cm:ask`, `cm:blocked`, `cm:waiting-owner`, `cm:merge-ready`, `cm:merged` or `cm:done` line in any lane's worktree comment on any host (its own worktree and `never_touch` names skipped; seen lines in `$CM_HOME/watch/lane-watch.seen.json`; a first run primes silently; an unread host keeps its lines); exit 3 at `--max` with nothing new |
+| `scripts/pr-watch.sh <pr> <head> [--interval s] [--max s]` | waits on one PR at one head until merged, closed, `head-moved <sha>`, or `ready checks=<pass>/<total> review=<verdict line>` (every check finished and the review of record's machine line at the head); `error` when the verdict can never come; exit 3 on timeout; interval at least 60 s (hard rule 19) |
+| `scripts/watch-check.sh` | runner step: `WATCH DEAD <name>` for a watch whose `$CM_HOME/watch/<name>.alive` stamp is older than 2 intervals plus 60 s (or unreadable), `WATCH MISSING lane-watch` when none was ever armed; exit 1 on either |
+| `scripts/test/lane-watch.sh`, `scripts/test/pr-watch.sh` | stub Plugly and gh: priming, one event per new tagged line, own and `never_touch` worktrees quiet, unread hosts keep their lines, timeouts; PR watch terminal states only; watch-check alive, dead, unreadable and missing |
 | `scripts/review-verdict.sh <pr> <head sha>` | the two-review gate for the PR's current head and the single source of the verdict grammar: an Opus `Review verdict @<sha>: <severity>` comment and a `in-session review: <tool> <verdict> at <sha>` comment, both from `cfg.merge.in_session_review_authors` |
 | `scripts/verify-merged.sh <pr>` | proves the PR landed on origin's default branch (merge commit reachable from it) |
 | `scripts/test/merge-gate.sh` | stub `gh`, test config: evidence, billing-fallback never-start waivers, review pair at the head, stale and mismatched heads, per-repo policy |
