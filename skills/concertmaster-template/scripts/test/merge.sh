@@ -31,6 +31,7 @@ CFG
   export CM_CONFIG="$ROOT/config.yaml"; : > "$L"
 }
 H=0123456789abcdef0123456789abcdef01234567
+TOK=ghp_abcdefghijklmnop0123456789   # a fake token, never real
 M="$S/merge.sh"
 GOOD_E="echo evidence {pr} {head} >> $L; echo MERGE_READY"
 GOOD_C="echo ci {pr} >> $L"
@@ -124,7 +125,7 @@ refused_at_evidence "two JSON documents, one ready" '{"result":"MERGE_READY"} {"
 refused_at_evidence "a JSON array holding the value" '["MERGE_READY"]'
 refused_at_evidence "empty output" ''
 READY_V=READY; refused_at_evidence "ready_value READY and the output NOT_READY" 'NOT_READY'; unset READY_V
-READY_V=""; evout "anything"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
+READY_V=""; printf '\nNOT a ready line\n' > "$ROOT/ev.out"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^REFUSED #12: evidence' <<<"$OUT" && ! grep -q '^merge' "$L" && pass "an empty ready_value is refused" || fail "empty ready" "rc=$RC $OUT"
 accepted_at_evidence() { # accepted_at_evidence <label> <output>
@@ -140,6 +141,14 @@ accepted_at_evidence "pretty JSON over several lines" '{
 accepted_at_evidence "the bare value" 'MERGE_READY'
 accepted_at_evidence "the value and a space, then a detail" 'MERGE_READY head=abc'
 READY_V=READY; accepted_at_evidence "ready_value READY and the output READY" 'READY'; unset READY_V
+
+# a repo name may start with a dot (.github): the .. check is per name, not on the two joined
+ORG_V="Acme." cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; sed -i 's/main_repo: app/main_repo: .github/' "$ROOT/config.yaml"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && pass "an org ending in a dot and a repo starting with one are not a .." || fail "dot join" "rc=$RC $OUT"
+READY_V="   "; evout "   "; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q '^evidence: FAIL merge.gates.ready_value is empty' <<<"$OUT" && ! grep -q '^merge' "$L" && pass "a blank ready_value is refused" || fail "blank ready" "rc=$RC $OUT"
 
 # the pin: merge.command and env_prefix are one plain command. A character that could drop the pin is refused before any gate runs.
 refused_merge_line() { # refused_merge_line <label> <merge.command> [env_prefix]
@@ -160,6 +169,9 @@ refused_merge_line "a ; in the env_prefix" "gh pr merge {pr} $PIN" "FOO=1; echo 
 refused_merge_line "a pin glued to another word" "gh pr merge {pr} x--match-head-commit {head}"
 refused_merge_line "the pin with a different value" "gh pr merge {pr} --match-head-commit abc"
 
+cfg "$GOOD_E" "$GOOD_C" "echo $TOK --match-head-commit {head}" "$GOOD_V"
+OUT="$("$M" 12 "$H" --dry-run 2>&1)"; RC=$?
+[ "$RC" = 0 ] && ! grep -q 'ghp_' <<<"$OUT" && grep -q '^merge: would run: <env_prefix> echo gh?_\*\*\* ' <<<"$OUT" && pass "--dry-run masks a token inside merge.command" || fail "dry token" "rc=$RC $OUT"
 # a fake gh records its real argv: the pin arrives as two arguments, the flag and the full 40-hex head
 mkdir -p "$ROOT/bin"; ARGV="$ROOT/gh.argv"
 cat > "$ROOT/bin/gh" <<'GH'
@@ -180,7 +192,6 @@ $H" ] && pass "gh gets --match-head-commit and the 40-hex head as two arguments"
 
 # what a lead's context receives: --dry-run shows a fixed <env_prefix> marker, never its value; every printed command output has its
 # escape sequences, CR and other non-printable bytes replaced, its GitHub tokens masked, and is cut to 200 characters after the mask
-TOK=ghp_abcdefghijklmnop0123456789
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V" "GH_TOKEN=$TOK"
 OUT="$("$M" 12 "$H" --dry-run 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -qx "merge: would run: <env_prefix> echo merge Acme/app 12 --match-head-commit $H >> $L" <<<"$OUT" && ! grep -qE 'ghp_|GH_TOKEN' <<<"$OUT" \

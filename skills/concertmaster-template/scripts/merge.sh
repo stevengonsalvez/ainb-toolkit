@@ -40,7 +40,7 @@ PR="${1:-}"; HEAD="${2:-}"; DRY=0
 [[ "$PR" =~ ^[1-9][0-9]{0,9}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] && { [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$DRY" = 1 ]; }; } \
   || { cm_warn "usage: merge.sh <pr> <40-hex head sha> [--dry-run]"; exit 2; }
 [ "${CM_CFG_BROKEN:-0}" -eq 0 ] || { echo "REFUSED #$PR: config unreadable"; exit 1; }
-[[ "$CM_ORG" =~ ^[A-Za-z0-9._-]+$ && "$CM_REPO" =~ ^[A-Za-z0-9._-]+$ && "$CM_ORG$CM_REPO" != *..* ]] || { echo "REFUSED #$PR: org or repo is not a plain name"; exit 1; }
+[[ "$CM_ORG" =~ ^[A-Za-z0-9._-]+$ && "$CM_REPO" =~ ^[A-Za-z0-9._-]+$ && "$CM_ORG" != *..* && "$CM_REPO" != *..* ]] || { echo "REFUSED #$PR: org or repo is not a plain name"; exit 1; }
 fill() { local c="$1"; c="${c//\{pr\}/$PR}"; c="${c//\{head\}/$HEAD}"; c="${c//\{org\}/$CM_ORG}"; c="${c//\{repo\}/$CM_REPO}"; printf '%s' "$c"; }
 run() { # run <command>: runs it by bash -c, returns its exit code; stdout and stderr together are kept in $OUT, never printed raw
   OUT="$(bash -c "$1" 2>&1)"
@@ -68,8 +68,9 @@ mkdir -p "$CM_HOME" 2>/dev/null
 if mkdir "$LOCK" 2>/dev/null; then trap 'rmdir "$LOCK" 2>/dev/null' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM HUP
 else echo "REFUSED #$PR: another merge.sh for this PR holds $LOCK (if none is running, remove that folder by hand)"; exit 1; fi
 EVID="$(cm_cfg .merge.gates.evidence "")"; [ -n "$EVID" ] || EVID="'$HERE/pr-evidence.sh' {pr} {head} --json"
-READY="$(cm_cfg .merge.gates.ready_value MERGE_READY)"
-[ -n "$READY" ] || { echo "evidence: FAIL merge.gates.ready_value is empty"; echo "REFUSED #$PR: evidence"; exit 1; }
+# cm_cfg answers its default for an empty string too, so read the value as JSON: absent is MERGE_READY, "" or blanks is refused
+READY="$(cm_cfg_json .merge.gates.ready_value '"MERGE_READY"' | jq -r 'if type == "string" then . else tojson end')"
+[ -n "${READY//[[:space:]]/}" ] || { echo "evidence: FAIL merge.gates.ready_value is empty"; echo "REFUSED #$PR: evidence"; exit 1; }
 # ready_exact: the output is JSON with .result equal to the value, or (not JSON) its whole first line is the value or the value
 # and a space. Never a substring: NOT_MERGE_READY, a reason or a PR title that holds the value is not ready.
 ready_exact() {
