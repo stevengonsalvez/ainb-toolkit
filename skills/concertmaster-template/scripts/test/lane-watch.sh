@@ -134,7 +134,7 @@ jq -c '.result.truncated = true | .result.worktrees = []' "$FX/host-a.json" > "$
 wl host-a 'lane-b=cm:running | cm:blocked kept'
 OUT="$("$W" --once 2>/dev/null)"; RC=$?
 [ "$RC" = 3 ] && [ -z "$OUT" ] && pass "a host whose list was cut off keeps its lines (not counted as read)" || fail "truncated" "rc=$RC $OUT"
-OUT="$(CM_LANE_WATCH_MIN_INTERVAL=60 "$W" --interval 10 2>&1)"; RC=$?
+OUT="$(CM_LANE_WATCH_MIN_INTERVAL=60 "$W" --interval 10 --once 2>&1)"; RC=$?
 [ "$RC" = 2 ] && pass "an --interval under 60 s is refused" || fail "interval floor" "rc=$RC $OUT"
 
 # watch-check
