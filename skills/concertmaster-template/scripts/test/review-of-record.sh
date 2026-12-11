@@ -48,12 +48,14 @@ lint() {
     printf '%s|%s\n' "review-briefs author brief" "$(range "$B" 'Author brief' 'NO-SUCH-HEADING' | flat)"
     printf '%s|%s\n' "dev-flow" "$(flat < "$F")"
   )
+  hit="$(cat "$L" "$F" | flat | grep -ioE -- 'stronger model only for an independent review pass' | head -1)"
+  [ -z "$hit" ] || echo "an author lane is told it may run an independent review pass"
   hit="$(flat < "$K" | grep -ioE -- "$VERB_TOOL" | head -1)"
   [ -z "$hit" ] || echo "SKILL.md tells someone to run a review tool: $hit"
   hit="$(cat "$L" "$B" "$K" "$F" | flat | grep -ioE -- "$AUTHOR_OWNS" | head -1)"
   [ -z "$hit" ] || echo "the review of record handed to an author: $hit"
   # 2. the author drives to ready on everything except review=, and sets cm:merge-ready only on PASS
-  for name in 'single-task worker' dev-sweeper ops-sweeper; do
+  for name in 'single-task worker' dev-sweeper ops-sweeper 'epic:'; do
     sect "$L" "$name" | flat | grep -qF 'everything except review=' || echo "$name brief lacks: ready on everything except review="
   done
   flat < "$F" | grep -qF 'everything except review=' || echo "dev-flow lacks: ready on everything except review="
@@ -137,6 +139,10 @@ mutate "self-review by design back in the checklist" references/lanes.md "$(sub 
 mutate "the owner and collaborator start removed" references/lanes.md "$(sub 'A PR
    from the owner or a collaborator has no lane and no gates line' 'A PR
    from anyone else')" "from the owner or a collaborator has no lane"
+mutate "the epic brief back to 'each PR ends at the merge gate'" references/lanes.md "$(sub 'Each PR ends at cm:merge-ready on a PASS gates line, ready on
+everything except review= (no review of its own)' 'Each PR ends
+at the merge gate')" "epic: brief lacks: ready on everything except review="
+mutate "a lead told it may run an independent review pass" references/lanes.md "$(ins '### What a lead does' 'A stronger model only for an independent review pass.')" "may run an independent review pass"
 mutate "the stale cap key back in config" config.example.yaml "$(ins 'merge:' '  review_round_cap: 3')" "config: merge.review_round_cap still there"
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
