@@ -23,7 +23,7 @@ L="$ROOT/calls.log"
 mkdir -p "$ROOT/bin"
 cat > "$ROOT/bin/gh" <<GH
 #!/usr/bin/env bash
-if [ "\$1 \$2" = "pr view" ]; then [ -r "$ROOT/view.json" ] || { echo "gh: network" >&2; exit 1; }; cat "$ROOT/view.json"; exit 0; fi
+if [ "\$1 \$2" = "pr view" ]; then printf '%s\n' "\${GH_HOST:-}" > "$ROOT/view.env"; [ -r "$ROOT/view.json" ] || { echo "gh: network" >&2; exit 1; }; cat "$ROOT/view.json"; exit 0; fi
 printf '%s\n' "\$@" > "\${CM_TEST_ARGV:-$ROOT/gh.argv}"
 GH
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %s\n' "$L" > "$ROOT/bin/rec"
@@ -39,7 +39,7 @@ merge:
   env_prefix: "${5:-}"
   gates: { evidence: "$1", ready_value: "${READY_V-MERGE_READY}", ci_gate: "$2", verify_merged: "$4" }
 CFG
-  export CM_CONFIG="$ROOT/config.yaml"; : > "$L"; rm -f -- "$ROOT/view.json"
+  export CM_CONFIG="$ROOT/config.yaml"; : > "$L"; view MERGED "$H"   # the PR read after the merge: MERGED at this head unless a test says otherwise
 }
 H=0123456789abcdef0123456789abcdef01234567
 TOK=ghp_abcdefghijklmnop0123456789   # a fake token, never real
@@ -76,9 +76,9 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "false" "$GOOD_V"; view MERGED 89abcdef0123456789abcdef0123456789abcdef
 J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 3 ] && grep -q 'not MERGED at 0123456789ab' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
+[ "$RC" = 3 ] && grep -q 'merged by someone else' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
   && pass "a failed merge after someone else merged ANOTHER head is exit 3 and journals nothing" || fail "other head merged" "rc=$RC $OUT"
-cfg "$GOOD_E" "$GOOD_C" "false" "$GOOD_V"
+cfg "$GOOD_E" "$GOOD_C" "false" "$GOOD_V"; rm -f -- "$ROOT/view.json"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'outcome unknown' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && pass "a failed merge whose PR cannot be read is exit 3, outcome unknown" || fail "unknown outcome" "rc=$RC $OUT"
 cfg "$GOOD_E" "$GOOD_C" "false" "$GOOD_V"; view MERGED "$H"
@@ -93,6 +93,24 @@ OUT="$(CM_HOME="$ROOT/home2" "$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "echo NOT_MERGED; exit 1"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 4 ] && grep -q 'NOT VERIFIED' <<<"$OUT" && pass "a merge that does not verify is exit 4: look now" || fail "verify" "rc=$RC $OUT"
+# the PR is read after EVERY merge command: a 0 exit is not proof that this head merged
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view MERGED 89abcdef0123456789abcdef0123456789abcdef
+J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'merged by someone else' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
+  && pass "a merge command that exits 0 while the PR was merged by someone else at another head is exit 3, nothing journaled" || fail "ok but other head" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'not merged at this head' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && pass "a merge command that exits 0 but leaves the PR open (--auto, a queue) is exit 3, never merged" || fail "ok but open" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; rm -f -- "$ROOT/view.json"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'outcome unknown' <<<"$OUT" && pass "a merge command that exits 0 whose PR cannot be read is exit 3, outcome unknown" || fail "ok but unread" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "false" "echo NOT_MERGED; exit 1"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 4 ] && grep -q 'NOT VERIFIED' <<<"$OUT" && pass "a failed merge command, MERGED at this head, then not verified, is exit 4 (merged: look now)" || fail "failed merged unverified" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V" "GH_HOST=ghe.example.com"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && [ "$(cat "$ROOT/view.env")" = ghe.example.com ] && pass "the PR read after the merge runs with env_prefix (same host and token)" || fail "view prefix" "rc=$RC env=$(cat "$ROOT/view.env" 2>&1)"
 cfg "$GOOD_E" "none" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -q '^ci gate: skipped' <<<"$OUT" && pass "a ci gate of none is skipped and says so" || fail "ci none" "rc=$RC $OUT"
@@ -154,6 +172,10 @@ refused_at_evidence "a JSON array holding the value" '["MERGE_READY"]'
 refused_at_evidence "empty output" ''
 refused_at_evidence "the value and a reason after a space" 'MERGE_READY not: review BLOCK'
 refused_at_evidence "two result keys, the last ready" '{"result":"NOT_READY","result":"MERGE_READY"}'
+refused_at_evidence "the value, then a second line" "MERGE_READY
+NOT_READY: review=BLOCK"
+refused_at_evidence "the value and a parenthesis that is not the billing line" 'MERGE_READY (review=BLOCK)'
+refused_at_evidence "JSON ready with a reason" '{"result":"MERGE_READY","reasons":["review=BLOCK"]}'
 cfg "echo MERGE_READY >&2; echo NOT_READY" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^REFUSED #12: evidence' <<<"$OUT" && ! grep -q '^merge' "$L" && pass "the value on stderr and NOT_READY on stdout: refused (stdout only is read)" || fail "stderr ready" "rc=$RC $OUT"
@@ -178,6 +200,8 @@ accepted_at_evidence "pretty JSON over several lines" '{
 accepted_at_evidence "the bare value" 'MERGE_READY'
 accepted_at_evidence "the billing line" 'MERGE_READY (billing mode, waived 1, never-start 0)'
 accepted_at_evidence "the bare value with a CRLF ending" "$(printf 'MERGE_READY\r')"
+accepted_at_evidence "the bare value and a blank line" "MERGE_READY
+"
 READY_V=READY; accepted_at_evidence "ready_value READY and the output READY" 'READY'; unset READY_V
 
 # a repo name may start with a dot (.github): the .. check is per name, not on the two joined
@@ -256,12 +280,12 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "bash $ROOT/bin/noisy.sh" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && no_raw_bytes "$OUT" && pass "a failed ci gate prints no escape, CR or token" || fail "ci noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
-cfg "$GOOD_E" "$GOOD_C" "bash $ROOT/bin/noisy.sh" "echo NOT_MERGED; exit 1"
+cfg "$GOOD_E" "$GOOD_C" "bash $ROOT/bin/noisy.sh" "echo NOT_MERGED; exit 1"; view OPEN "$H"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && no_raw_bytes "$OUT" && pass "a failed merge command prints no escape, CR or token" || fail "merge noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
 cfg "$GOOD_E" "$GOOD_C" "false" "bash $ROOT/bin/noisy.sh"; view MERGED "$H"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 3 ] && no_raw_bytes "$OUT" && pass "a failed verify after a failed merge command prints no escape, CR or token" || fail "verify-after-merge noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
+[ "$RC" = 4 ] && no_raw_bytes "$OUT" && pass "a failed verify after a failed merge command prints no escape, CR or token" || fail "verify-after-merge noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "bash $ROOT/bin/noisy.sh"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 4 ] && no_raw_bytes "$OUT" && pass "a failed verify prints no escape, CR or token" || fail "verify noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
@@ -300,7 +324,7 @@ rm -f -- "$LOCKD"
 for how in "good|$GOOD_E|$GOOD_C|$GOOD_M|$GOOD_V|0" "evidence|echo NOT_READY|$GOOD_C|$GOOD_M|$GOOD_V|1" "ci|$GOOD_E|false|$GOOD_M|$GOOD_V|1" \
            "merge|$GOOD_E|$GOOD_C|false|false|3" "verify|$GOOD_E|$GOOD_C|$GOOD_M|false|4"; do
   IFS='|' read -r name e c m v want <<<"$how"
-  cfg "$e" "$c" "$m" "$v"; "$M" 12 "$H" >/dev/null 2>&1; rc=$?
+  cfg "$e" "$c" "$m" "$v"; [ "$name" != merge ] || view OPEN "$H"; "$M" 12 "$H" >/dev/null 2>&1; rc=$?
   [ "$rc" = "$want" ] && [ ! -L "$LOCKD" ] && pass "the lock is gone after a run that ends at $name (exit $want)" || fail "lock left ($name)" "rc=$rc want=$want"
 done
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; "$M" 12 "$H" --dry-run >/dev/null 2>&1
@@ -324,14 +348,14 @@ OUT="$("$CP/merge.sh" 12 "$H" 2>&1)"; RC=$?
 # credentials beyond GitHub tokens are masked, and an escape sequence inside a token cannot split it past the mask
 cat > "$ROOT/bin/creds.sh" <<CREDS
 #!/usr/bin/env bash
-printf 'a Authorization: Bearer s3cr3tvalue1 b https://bob:pw0rd99@git.example.com/x c x-access-token:tok9secret@h d AKIAABCDEFGHIJKLMNOP e ghp_\033[0mabcdefghijklmnop0123 end\n'
+printf 'a Authorization: Bearer s3cr3tvalue1 b https://bob:pw0rd99@tail5ecret@git.example.com/x c x-access-token:tok9secret@h d AKIAABCDEFGHIJKLMNOP e ghp_\033[0mabcdefghijklmnop0123 f authorization: bearer s3cr3tvalue2 g ASIAQRSTUVWXYZABCDEF h GH_TOKEN=v1.s3cr3tvalue3 end\n'
 exit 1
 CREDS
 chmod +x "$ROOT/bin/creds.sh"
 cfg "bash $ROOT/bin/creds.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue1|pw0rd99|tok9secret|AKIAABCDEFGHIJKLMNOP|abcdefghijklmnop0123' <<<"$OUT" && grep -q 'Bearer \*\*\*' <<<"$OUT" && grep -q 'bob:\*\*\*@' <<<"$OUT" \
-  && pass "a bearer header, a url password, an x-access-token, an AWS key id and a token split by an escape are masked" || fail "creds" "rc=$RC $OUT"
+[ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue[123]|pw0rd99|tail5ecret|tok9secret|AKIAABCDEFGHIJKLMNOP|ASIAQRSTUVWXYZABCDEF|abcdefghijklmnop0123' <<<"$OUT" && grep -q 'Bearer \*\*\*' <<<"$OUT" && grep -q 'bob:\*\*\*@' <<<"$OUT" \
+  && pass "bearer headers in any case, a url password holding @, an x-access-token, a GH_TOKEN value, AWS key ids and a token split by an escape are masked" || fail "creds" "rc=$RC $OUT"
 READY_V="$TOK"; evout "$TOK"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && ! grep -q 'ghp_' <<<"$OUT" && grep -q '^evidence: ok gh?_\*\*\*' <<<"$OUT" && pass "the evidence ok line prints the ready value cleaned" || fail "ready raw" "rc=$RC $OUT"
