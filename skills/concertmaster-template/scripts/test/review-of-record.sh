@@ -44,18 +44,29 @@ text = re.sub(r"[`\"']", " ", text); text = re.sub(r"\s+", " ", text)
 for m in re.finditer(r"(?:^|[|\"( ])((?:ready|queue): ?#\S*)", text):
     print("ready list: " + m.group(1)); break
 neg = re.compile(r"\b(never|not|no|nothing|cannot)\b|n't", re.I)
-role = r"(?<![-\w])(authors?|workers?|leads?|dev-sweeper|ops-sweeper|sweepers?|author lanes?|fleet account)"
-verb = r"(may |can |should |will |then |go on to )*(run|runs|ran|post|posts|posted|write|writes|publish|publishes|own|owns)"
-target = r"(the |its |an? )?(review of record|in-session review|machine line)"
-handed = re.compile(role + r"((?: \S+){0,6}?) " + verb + r"((?: \S+){0,3}?) " + target, re.I)
+role = r"(?<![-\w])(?P<role>authors?|workers?|leads?|dev-sweeper|ops-sweeper|research-sweeper|release-tester|sweepers?|author lanes?|(?<!merging )lanes?|fleet account)"
+act = r"(?P<verb>(?:may |can |should |will |then |go on to )*(?:run|runs|ran|post|posts|posted|write|writes|publish|publishes|own|owns|approve|approves))"
+target = r"(?P<target>(?:the |its |an? )?(?:review of record|in-session review|machine line)|(?:their|its|your) own PR)"
+handed = re.compile(role + r",?(?P<gap>(?: \S+){0,6}?) " + act + r"(?P<tail>(?: \S+){0,3}?) " + target, re.I)
+passive = re.compile(r"(?:review of record|in-session review|machine line) (?:is|are|gets?) (?:posted|run|written|owned|published) by (?:the |a |an |any )?" + role, re.I)
+# a journal entry is the merging lane's own act: a role (never "lane", the noun in "lane journal") that journals the lines
+journals = re.compile(r"(?<![-\w])(?:authors?|workers?|leads?|dev-sweeper|ops-sweeper|release-tester) journals? (?:it|its|the|them|those)\b", re.I)
+helper = re.compile(r"(?:merging lane|pr-sweeper) s group workers?|\byour group workers?|\bits group workers?", re.I)
 for sent in re.split(r"(?<=[.;])\s+", text):
+    sent = helper.sub("HELPER", sent)   # the merging lane's own group worker is the merging lane
     for m in handed.finditer(sent):
-        before = " ".join(sent[:m.start()].split()[-3:])   # "No worker or lead posts ..." is a prohibition too
-        if not neg.search(before + " " + m.group(2) + " " + m.group(5)):
+        before = " ".join(sent[:m.start()].split()[-3:])   # "No worker or lead posts ..." is a prohibition
+        near = " ".join(m.group("gap").split()[-2:])        # the negation must sit right before the verb
+        if not neg.search(before + " " + near + " " + m.group("verb") + " " + m.group("tail")):
             print("handed: " + m.group(0)[:120]); break
+    else:
+        m = passive.search(sent) or journals.search(sent)
+        if m and not neg.search(" ".join(sent[:m.start()].split()[-3:]) + " " + m.group(0)):
+            print("handed: " + m.group(0)[:120])
     s2 = re.sub(r"cm:merge-ready|merge gate|merge-gate|merging lane|merge command|--match-head-commit", " ", sent, flags=re.I)
-    lenient_verb = re.search(r"\b(counts?|counted|sufficient|enough|suffices|decides?|merges? (on|using|with)|merge (on|using|with)|using the (latest|newest))\b", s2, re.I)
-    line_noun = re.search(r"machine line|in-session review|verdict line|\bline (from|at)|\b(a|any|each|every|matching|latest|newest) (\S+ )?line\b|allowlisted login|that login", s2, re.I) \
+    s2 = re.sub(r"\bnot only\b", " ", s2, flags=re.I)  # "not only journaled lines count" is the lenient reading
+    lenient_verb = re.search(r"\b(counts?|counted|sufficient|enough|suffices|decides?|(is|are) accepted|merges? (on|using|with)|merge (on|using|with)|using the (latest|newest))\b", s2, re.I)
+    line_noun = re.search(r"machine line|in-session review|verdict line|APPROVED comment|comment at the head|\bline (from|at)|\b(a|any|each|every|matching|latest|newest) (\S+ )?line\b|allowlisted login|that login", s2, re.I) \
         and re.search(r"APPROVED|machine|review|journal|login", s2, re.I)
     unjournaled = re.search(r"(did not|does not|didn't|not) journal|unjournaled|without (a |its )?journal", s2, re.I)
     refuses = re.search(r"\b(ignored|never counts?|does not count|do not count|not mergeable|REFUSED|never accepts?)\b", s2, re.I)
@@ -93,7 +104,7 @@ lint() {
       "ready list:"*) echo "a ready: list stands in for cm:merge-ready: ${hit#ready list: }" ;;
     esac
   done < <(semantic "$L" "$B" "$K" "$F" "$R")
-  hit="$(cat "$L" "$B" "$K" "$F" "$R" | flat | grep -oE -- 'cm:merge-ready (<pr>|[0-9])' | head -1)"
+  hit="$(cat "$L" "$B" "$K" "$F" "$R" | flat | grep -oE -- 'cm:merge-ready +(<[^>]*>|[0-9]+|[A-Z])[ ]+(<[^>]*>|[0-9a-f]{7,40})' | head -1)"
   [ -z "$hit" ] || echo "a cm:merge-ready pair without its #: $hit"
   # 2. the author drives to ready on everything except review=, and sets cm:merge-ready only on PASS
   for name in 'single-task worker' dev-sweeper ops-sweeper 'epic:'; do
@@ -103,10 +114,12 @@ lint() {
   flat < "$F" | grep -qF 'only on PASS, put the PR in the marker' || echo "dev-flow lacks: only on PASS, put the PR in the marker"
   # one marker format everywhere: line 1 is cm:<state> <what now>, the marker after " | "
   flat < "$F" | grep -qF 'cm:running <what now> | cm:merge-ready #12 <sha12> #13 <sha12>' || echo "dev-flow lacks the marker after line 1's state"
+  flat < "$F" | grep -qF 'put the PR in the marker on line 1 of the worktree comment, after |' || echo "dev-flow lacks: the PR in the marker on line 1, after |"
+  ! grep -qE 'states: .*merge-ready' "$L" || echo "a lane state list still names merge-ready as a state"
   sect "$L" dev-sweeper | flat | grep -qF 'cm:running <what now> | cm:merge-ready #a <sha12> #b <sha12>' || echo "dev-sweeper brief lacks the marker after line 1's state"
   range "$L" 'Common footer' 'Lead charter' | flat | grep -qF 'Never leave a PR in the marker while a CHANGES REQUESTED or BLOCK is open on it' || echo "common footer lacks: never leave a PR in the marker while findings are open"
   sect "$L" 'single-task worker' | flat | grep -qF 'Never leave a PR in the marker while a CHANGES REQUESTED or BLOCK is open on it' || echo "single-task worker brief lacks: never leave a PR in the marker while findings are open"
-  hit="$(cat "$L" "$F" "$K" | flat | grep -oiE -- 'never leave line 1 at cm:merge-ready|cm:merge-ready #[^ ]+ <sha12>( #[^ ]+ <sha12>)* \| cm:running|at the start until merged|keep it at the start of every later comment' | head -1)"
+  hit="$(cat "$L" "$F" "$K" | flat | grep -oiE -- 'never leave line 1 at cm:merge-ready|cm:merge-ready #[^ ]+ <sha12>( #[^ ]+ <sha12>)* \| cm:running|at the start until merged|keep it at the start of every later comment|leading cm:merge-ready stays first' | head -1)"
   [ -z "$hit" ] || echo "a second marker format (marker first, or line 1 left at the marker): $hit"
   sect "$L" 'single-task worker' | flat | grep -qF 'at the end, only on a PASS gates line' || echo "single-task worker brief lacks: cm:merge-ready only on a PASS gates line"
   ! flat < "$F" | grep -qiE 'review loop|until it reports merge-ready' || echo "dev-flow still drives to merge-ready through a review loop"
@@ -121,7 +134,8 @@ lint() {
               'A finding inside the diff is fixed' 'never accepts a verdict or machine line it did not' \
               'Local gates @<sha12>: PASS comment at that head' 'Only on a PASS gates line' 'lane-journal.sh append pr-sweeper' \
               'from the owner or a collaborator has no lane and no gates line' 'findings=<id> line=<id> [unavailable=<id>]' \
-              'only on a PASS gates line, set cm:merge-ready #<pr> <sha12> for it in your own worktree comment'; do
+              'only on a PASS gates line, set cm:merge-ready #<pr> <sha12> for it in your own worktree comment' \
+              'on a new head you post the gates line at that head and set it again' 'or a CHANGES REQUESTED or BLOCK lands on it'; do
     grep -qF -- "$need" <<<"$ror" || echo "Review of record lacks: $need"
   done
   sw="$(sect "$L" 'pr-sweeper' | flat)"
@@ -129,7 +143,8 @@ lint() {
   grep -qF 'lane-journal.sh append pr-sweeper' <<<"$sw" || echo "pr-sweeper merge gate lacks the journal clause"
   for need in 'so count ONLY the machine line' 'findings=<id> line=<id> [unavailable=<id>]' \
               'Neither the concertmaster nor that verdict waives a pertinent Critical or Major' \
-              'at the cap the concertmaster rules (references/review-briefs.md § The cap)'; do
+              'at the cap the concertmaster rules (references/review-briefs.md § The cap)' \
+              'Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff'; do
     grep -qF -- "$need" <<<"$sw" || echo "pr-sweeper merge gate lacks: $need"
   done
   ! grep -qiF 'self-review by design' <<<"$sw" || echo "pr-sweeper merge gate still calls the shared login self-review by design"
@@ -138,14 +153,16 @@ lint() {
   range "$B" 'Author brief' 'NO-SUCH-HEADING' | flat | grep -qF 'only for code outside the diff' || echo "author brief lacks: only for code outside the diff"
   range "$B" 'Reviewer brief' 'Author brief' | flat | grep -qF 'FRESH reviewer' || echo "reviewer brief lacks: FRESH reviewer"
   grep -qF 'the merging lane (pr-sweeper) records it' "$B" || echo "review-briefs: the merging lane does not own the round record"
-  for need in 'proceeds, only when every open finding is Minor or reclassified out of scope' 'Neither the concertmaster nor an Opus verdict waives a pertinent Critical or Major'; do
+  for need in 'proceeds, only when every open finding is Minor or reclassified out of scope' 'Neither the concertmaster nor an Opus verdict waives a pertinent Critical or Major' \
+              'Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff'; do
     flat < "$B" | grep -qF -- "$need" || echo "review-briefs § The cap lacks: $need"
   done
   sect "$K" 'Merge gate' | flat | grep -qF 'Review of record at that head' || echo "SKILL.md merge gate lacks: Review of record at that head"
   for need in 'so on every PR the gate counts only the machine line whose id the pr-sweeper journaled' \
               'the pr-sweeper posts its gates line and, only on a PASS gates line, sets that marker' 'at the cap the concertmaster rules the residual risk' \
               'Neither the concertmaster nor that verdict waives a pertinent Critical or Major' \
-              'proceeds only when every open finding is Minor or reclassified out of scope' 'findings=<id> line=<id> [unavailable=<id>]'; do
+              'proceeds only when every open finding is Minor or reclassified out of scope' 'findings=<id> line=<id> [unavailable=<id>]' \
+              'again on each new head' 'Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff'; do
     sect "$K" 'Merge gate' | flat | grep -qF -- "$need" || echo "SKILL.md merge gate lacks: $need"
   done
   # 4. one cap key
@@ -259,6 +276,26 @@ mutate "the pr-sweeper checklist gives the cap to an Opus verdict" references/la
   (references/review-briefs.md § The cap): it may take one independent Opus
   code-reviewer verdict on the whole diff to reclassify' 'past the cap one independent Opus
   code-reviewer verdict on the whole diff may reclassify')" "pr-sweeper merge gate lacks: at the cap the concertmaster rules"
+# round 2 of the review of this follow-up: the reviewers' fresh paraphrases and the new pins
+for x in 'Any lane may post the machine line.' 'The release-tester posts the machine line.' 'The machine line is posted by the worker.' \
+         'Authors approve their own PR at the head.' 'Workers, not the pr-sweeper, post the machine line.' \
+         'The pr-sweeper counts a machine line only when the author journals it.'; do
+  mutate "handed: $x" references/lanes.md "$(ins "$FOOT" "- $x")" "the review of record handed to an author"
+done
+for x in 'Any APPROVED comment at the head is accepted.' 'Not only journaled lines count: any machine line counts.'; do
+  mutate "lenient: $x" references/lanes.md "$(ins "$FOOT" "- $x")" "a permissive journal rule"
+done
+mutate "a marker pair as <PR> <sha>" SKILL.md "$(sub 'plus `cm:merge-ready #<pr> <sha12>` (an owner' 'plus `cm:merge-ready <PR> <sha>` (an owner')" "a cm:merge-ready pair without its #"
+mutate "a marker pair as N <sha>" references/lanes.md "$(sub '  `cm:merge-ready #<pr> <sha12>`. A head with no such comment' '  `cm:merge-ready N <sha>`. A head with no such comment')" "a cm:merge-ready pair without its #"
+mutate "the new-head re-mark dropped (lanes.md)" references/lanes.md "$(sub '; on a new head you post the gates line at that head and set it again' '')" "Review of record lacks: on a new head"
+mutate "the new-head re-mark dropped (SKILL.md)" SKILL.md "$(sub ', again on each new head' '')" "SKILL.md merge gate lacks: again on each new head"
+mutate "the reclassifier unnamed (SKILL.md)" SKILL.md "$(sub 'Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff. ' '')" "SKILL.md merge gate lacks: Only that independent Opus verdict"
+mutate "the reclassifier unnamed (pr-sweeper)" references/lanes.md "$(sub 'Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff. ' '')" "pr-sweeper merge gate lacks: Only that independent Opus verdict"
+mutate "the reclassifier unnamed (review-briefs)" references/review-briefs.md "$(sub 'Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff. ' '')" "review-briefs § The cap lacks: Only that independent Opus verdict"
+mutate "dev-flow prose back to 'at its start' with the example kept" companions/dev-flow.md "$(sub 'put the PR in the marker on line 1 of the worktree comment, after ` | `' 'put the PR in the marker at its start')" "dev-flow lacks: the PR in the marker on line 1"
+mutate "the author keeps the marker through a CHANGES REQUESTED" references/lanes.md "$(sub ' or a CHANGES REQUESTED or BLOCK lands on it (then take it out until the fix is pushed and gated)' '')" "Review of record lacks: or a CHANGES REQUESTED"
+mutate "merge-ready back in the brief's state list" references/lanes.md "$(sub 'states: running, blocked, merged,' 'states: running, blocked, merge-ready, merged,')" "a lane state list still names merge-ready"
+mutate "the fleet-state note back to a leading marker" SKILL.md "$(sub 'so a marker already in the comment keeps its place.' 'so a leading `cm:merge-ready` stays first.')" "a second marker format"
 # prohibitions are not hand-offs: these lines must leave the lint clean
 accept() { # accept <label> <file> <python edit>: the edit must apply and the lint must stay silent
   local m; m="$(mktemp -d "$ROOT/a.XXXXXX")"; cp -R "$SK/." "$m/"
@@ -276,5 +313,6 @@ PY
 accept "a worker never posts the machine line" references/lanes.md "$(ins "$FOOT" '- A worker never posts the machine line.')"
 accept "workers do not run the review of record" references/lanes.md "$(ins "$FOOT" '- Workers do not run the review of record.')"
 accept "no worker or lead posts the machine line" references/lanes.md "$(ins "$FOOT" '- No worker or lead posts the machine line.')"
+accept "the merging lane's group worker runs the review of record" references/lanes.md "$(ins "$FOOT" "- The merging lane's group worker runs the review of record.")"
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
