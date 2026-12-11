@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # cm-post.sh: the one way the concertmaster posts on a pull request or issue. One helper, so the same checks run every time:
 # a banned-character check BEFORE anything is posted, the concertmaster's own prefix on every comment (the watcher,
-# scripts/comment-watch.sh, skips it), an optional pointer to a lane terminal, and one audit line in the post log.
+# scripts/comment-watch.sh, skips it), an optional pointer to a lane terminal, and one audit line in the post log. `edit` rewrites the concertmaster's OWN newest
+# comment instead of adding one.
 #
 #   scripts/cm-post.sh comment <repo> <number> [--no-prefix] [--send <terminal-handle> [--host <name>]] <text | ->
 #   scripts/cm-post.sh ready   <repo> <number> --step <step> [--send <terminal-handle> [--host <name>]] <text | ->
+#   scripts/cm-post.sh edit    <repo> <number> [--no-prefix] <text | ->
 #
 # `ready` is a comment that calls a pull request ready. It is refused unless scripts/ready-gate.sh --check <step> finds a
 # fresh, clean receipt (a clean pre-flight and a clean staging versus production parity diff): exit 2, nothing posted.
+#
+# `edit` finds the newest comment on that issue or pull request whose author login is post.own_login (case ignored) AND whose
+# body starts with post.own_prefix, and PATCHes its body. No post.own_login configured (env CM_OWN_LOGIN wins), or no such comment:
+# exit 2, nothing written. `--send` is not accepted with edit (exit 2): an edit sends no pointer.
 #
 # "-" reads the text from stdin. The text is posted as `<post.own_prefix><text>`. A lane posting its own line (the
 # in-session review line, references/lanes.md) passes --no-prefix: the line is posted exactly as given, and every other check
@@ -22,10 +28,13 @@
 #   2b. a go line (go_line.pattern) on the approval thread (go_line.thread): exit 2, nothing posted
 #   3. a credential-shaped text: exit 3, nothing posted
 #   4. the audit file (posts.log) must not be a symlink: else exit 1, nothing posted
+#   4b. edit only: post.own_login must be set, else exit 2, nothing written
 #   5. gh posts the comment (issues/<number>/comments, which also takes a pull request number). The body goes to gh from a
-#      private temp file (`-F body=@file`), never on the command line, so it is not in the process list; a failure: exit 1
-#   6. one line is appended to $CM_HOME/posts.log for EVERY successful post: `<UTC> <comment|ready> <repo>#<n> id=<comment id>
-#      sent=<handle|none|failed|refused>`; a failed append exits 1 with the post kept
+#      private temp file (`-F body=@file`), never on the command line, so it is not in the process list; a failure: exit 1.
+#      edit: gh first reads the comment list (`--paginate`; a reply that is not a list: exit 1), the newest own comment is taken (none:
+#      exit 2, nothing written), then gh PATCHes issues/comments/<id> with the body from the same kind of private file
+#   6. one line is appended to $CM_HOME/posts.log for EVERY successful post: `<UTC> <comment|ready|edit> <repo>#<n> id=<comment id>
+#      sent=<handle|none|failed|refused>` (an edit logs the id it edited and sent=none); a failed append exits 1 with the post kept
 #   7. with --send, one FIXED-FORMAT pointer goes to the lane terminal through the fleet CLI:
 #      `post <repo>#<n> comment <id>`. It is built only from the validated repo name, the number and the numeric
 #      comment id: never the comment text, never any free text, and never the prefix (configurable text). If gh gave no numeric
@@ -33,20 +42,20 @@
 #      the post stays, the pointer would have nothing to point at A terminal that sits at a shell prompt therefore has
 #      nothing to execute. The lane reads the comment itself. A failed send keeps the post and exits 1
 #
-# Config: post.own_prefix (default "[cm] "), post.banned_chars (a list of text; [] turns the check off; env CM_POST_BANNED,
+# Config: post.own_prefix (default "[cm] "), post.own_login (edit only), post.banned_chars (a list of text; [] turns the check off; env CM_POST_BANNED,
 # one character per line, wins). Env CM_GH_TIMEOUT (a positive whole number of seconds, default 60, per gh call).
 # Exit: 0 posted; 1 gh, the send or the audit line failed, or the audit file is a symlink; 2 usage, a refused repo, a
-# banned character or a malformed ban list; 3 credential-shaped text.
+# banned character, a malformed ban list, a go line, --send with edit, or an edit with no post.own_login or no own comment; 3 credential-shaped text.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
 
 die() { printf 'cm-post: %s\n' "$1" >&2; exit "${2:-1}"; }
-case "${1:-}" in -h|--help) sed -n '2,40p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,52p' "$0"; exit 0 ;; esac
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
 kind="${1:-}"
-case "$kind" in comment|ready) ;; *) die "usage: cm-post.sh comment|ready <repo> <number> [--step <step>] [--no-prefix] [--send <handle> [--host <name>]] <text | ->" 2 ;; esac
+case "$kind" in comment|ready|edit) ;; *) die "usage: cm-post.sh comment|ready|edit <repo> <number> [--step <step>] [--no-prefix] [--send <handle> [--host <name>]] <text | ->" 2 ;; esac
 shift
 [ $# -ge 3 ] || die "usage: cm-post.sh comment <repo> <number> [--send <handle> [--host <name>]] <text | ->" 2
 repo="$1"; num="$2"; shift 2
@@ -61,6 +70,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$have_text" = 1 ] || die "usage: no text given" 2
+[ "$kind" != edit ] || [ -z "$handle" ] || die "usage: an edit sends no pointer, so --send is not accepted with edit" 2
 [ "$text" != "-" ] || text="$(cat)"
 [ -n "$text" ] || die "usage: the text is empty" 2
 [[ $repo =~ ^[A-Za-z0-9._-]+$ ]] || die "usage: bad repo name" 2
@@ -77,7 +87,7 @@ fi
 if cm_repo_excluded "$repo"; then die "refused: $repo is not one of this project's repos" 2; fi
 
 # 2. banned characters, before any call
-prefix="$(cm_cfg .post.own_prefix '[cm] ')"
+prefix="$(cm_cfg .post.own_prefix '[cm] ')"; own_prefix="$prefix"
 [ "$noprefix" = 0 ] || prefix=""
 body="$prefix$text"
 bans=()
@@ -112,16 +122,36 @@ if printf '%s' "$body" | cm_text_looks_secret; then die "refused: the text looks
 # 4. the audit file is never a symlink
 AUDIT="$CM_HOME/posts.log"
 [ ! -L "$AUDIT" ] || die "refused: $AUDIT is a symlink; nothing was posted" 1
+# 4b. edit: the own login proves which comment is ours (the same rule as scripts/comment-watch.sh)
+own=""
+if [ "$kind" = edit ]; then
+  own="$(printf '%s' "${CM_OWN_LOGIN-$(cm_cfg .post.own_login)}" | tr '[:upper:]' '[:lower:]')"
+  [ -n "$own" ] || die "refused: post.own_login is not set (env CM_OWN_LOGIN), so no comment can be proven to be yours; nothing was edited" 2
+  [[ $own =~ ^[a-z0-9][a-z0-9-]*(\[bot\])?$ ]] || die "refused: post.own_login '$own' is not a GitHub login; nothing was edited" 2
+fi
 
 # 5. post, the body from a private file
 command -v gh >/dev/null 2>&1 || die "gh not found" 1
 tmpd="$(mktemp -d "${TMPDIR:-/tmp}/cm-post.XXXXXX")" || die "cannot create a temp dir" 1
 trap 'rm -rf -- "${tmpd:?}"' EXIT
 ( umask 077; printf '%s' "$body" > "$tmpd/body" ) || die "cannot write the body file" 1
-resp="$(cm_timeout "$TMO" gh api -X POST "repos/$CM_ORG/$repo/issues/$num/comments" -F "body=@$tmpd/body" 2>"$tmpd/err")" \
-  || die "gh post to $CM_ORG/$repo#$num failed (nothing sent or logged): $(head -c 200 "$tmpd/err" | tr '\n' ' ')" 1
-cid="$(printf '%s' "$resp" | jq -r '.id // empty' 2>/dev/null)"
-[[ $cid =~ ^[0-9]+$ ]] || cid=unknown
+if [ "$kind" = edit ]; then
+  raw="$(cm_timeout "$TMO" gh api --paginate "repos/$CM_ORG/$repo/issues/$num/comments?per_page=100" 2>"$tmpd/err")" \
+    || die "gh could not read the comments of $CM_ORG/$repo#$num (nothing edited or logged): $(head -c 200 "$tmpd/err" | tr '\n' ' ')" 1
+  list="$(printf '%s' "$raw" | jq -sc 'if length > 0 and all(.[]; type == "array") then add // [] else error("not a comment list") end' 2>/dev/null)" \
+    || die "the reply of gh for $CM_ORG/$repo#$num was not a comment list (nothing edited or logged)" 1
+  eid="$(printf '%s' "$list" | jq -r --arg p "$own_prefix" --arg own "$own" '[.[] | select(type == "object" and (.id | type) == "number"
+      and (((.user.login // "") | ascii_downcase) == $own) and ((.body // "" | sub("^\\s+"; "")) | startswith($p)))] | sort_by(.id) | last | .id // empty' 2>/dev/null)"
+  [[ $eid =~ ^[0-9]+$ ]] || die "refused: no comment of yours with the prefix '$own_prefix' by $own on $repo#$num; nothing was edited" 2
+  cm_timeout "$TMO" gh api -X PATCH "repos/$CM_ORG/$repo/issues/comments/$eid" -F "body=@$tmpd/body" >/dev/null 2>"$tmpd/err" \
+    || die "gh edit of comment $eid on $CM_ORG/$repo#$num failed (nothing logged): $(head -c 200 "$tmpd/err" | tr '\n' ' ')" 1
+  cid="$eid"
+else
+  resp="$(cm_timeout "$TMO" gh api -X POST "repos/$CM_ORG/$repo/issues/$num/comments" -F "body=@$tmpd/body" 2>"$tmpd/err")" \
+    || die "gh post to $CM_ORG/$repo#$num failed (nothing sent or logged): $(head -c 200 "$tmpd/err" | tr '\n' ' ')" 1
+  cid="$(printf '%s' "$resp" | jq -r '.id // empty' 2>/dev/null)"
+  [[ $cid =~ ^[0-9]+$ ]] || cid=unknown
+fi
 
 # 7. send a fixed-format pointer, never the text (a failure here still leaves the audit line to be written)
 sent=none; rc=0
@@ -148,5 +178,5 @@ if [ -L "$AUDIT" ] || ! printf '%s %s %s#%s id=%s sent=%s\n' "$(date -u +%Y-%m-%
   cm_warn "cm-post: posted on $repo#$num (comment $cid) but the audit line could not be written to $AUDIT"
   exit 1
 fi
-printf 'cm-post: posted on %s#%s (comment %s)\n' "$repo" "$num" "$cid"
+if [ "$kind" = edit ]; then printf 'cm-post: edited comment %s on %s#%s\n' "$cid" "$repo" "$num"; else printf 'cm-post: posted on %s#%s (comment %s)\n' "$repo" "$num" "$cid"; fi
 exit "$rc"
