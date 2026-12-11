@@ -665,8 +665,8 @@ Each item ends at a non-draft PR that ready-to-ship verified at the merge gate o
 on its own branch from origin/main (never reuse the branch of an open PR). The
 worktree comment is one slot, so keep every PR you have raised in it:
 "cm:running <what now> | cm:merge-ready #a <sha12> #b <sha12>" (the marker lists every PR whose
-gates line is PASS at its head; a PR still being driven joins it on its PASS, and a PR leaves it until merged
-or until a CHANGES REQUESTED or BLOCK lands on it, then rejoins after the fixed head's PASS). The pr-sweeper sweeps
+gates line is PASS at its head; a PR still being driven joins it on its PASS, and a PR leaves it when it merges,
+or when a CHANGES REQUESTED or BLOCK lands on it, and rejoins after the fixed head's PASS). The pr-sweeper sweeps
 every open non-draft PR itself, so no other handoff is needed. A bead stays open
 until its PR merges (the item's bead is `in_progress` with a "waiting on merge"
 note). You are the epic owner and own closing it: each time you wake, run

@@ -119,7 +119,7 @@ lint() {
   flat < "$F" | grep -qF 'put the PR in the marker on line 1 of the worktree comment, after |' || echo "dev-flow lacks: the PR in the marker on line 1, after |"
   ! grep -qE 'states: .*merge-ready' "$L" || echo "a lane state list still names merge-ready as a state"
   sect "$L" dev-sweeper | flat | grep -qF 'cm:running <what now> | cm:merge-ready #a <sha12> #b <sha12>' || echo "dev-sweeper brief lacks the marker after line 1's state"
-  sect "$L" dev-sweeper | flat | grep -qF 'a PR leaves it until merged or until a CHANGES REQUESTED or BLOCK lands on it' || echo "dev-sweeper brief lacks: a PR leaves the marker on a CHANGES REQUESTED or BLOCK"
+  sect "$L" dev-sweeper | flat | grep -qF 'a PR leaves it when it merges, or when a CHANGES REQUESTED or BLOCK lands on it, and rejoins after the fixed head' || echo "dev-sweeper brief lacks: a PR leaves the marker on a CHANGES REQUESTED or BLOCK"
   range "$L" 'Lead charter' 'pr-sweeper' | flat | grep -qF 'until merged, or until a CHANGES REQUESTED or BLOCK lands on it' || echo "lead charter lacks: the marker until merged or a CHANGES REQUESTED or BLOCK"
   range "$L" 'Common footer' 'Lead charter' | flat | grep -qF 'Never leave a PR in the marker while a CHANGES REQUESTED or BLOCK is open on it' || echo "common footer lacks: never leave a PR in the marker while findings are open"
   sect "$L" 'single-task worker' | flat | grep -qF 'Never leave a PR in the marker while a CHANGES REQUESTED or BLOCK is open on it' || echo "single-task worker brief lacks: never leave a PR in the marker while findings are open"
@@ -317,8 +317,11 @@ for x in 'cm:merge-ready 12' 'cm:merge-ready <pr>' 'cm:merge-ready PR <sha12>' '
   mutate "a marker spelled $x" references/lanes.md "$(ins "$FOOT" "- Set $x when the gates pass.")" "a cm:merge-ready pair without its #"
 done
 mutate "the lead charter keeps the marker until merged only" references/lanes.md "$(sub ' until merged, or until a CHANGES REQUESTED or BLOCK lands on it.' ' until merged.')" "lead charter lacks: the marker until merged or a CHANGES REQUESTED"
-mutate "the dev-sweeper keeps every PASS PR in the marker" references/lanes.md "$(sub ', and a PR leaves it until merged
-or until a CHANGES REQUESTED or BLOCK lands on it, then rejoins after the fixed head'"'"'s PASS)' ')')" "dev-sweeper brief lacks: a PR leaves the marker"
+mutate "the dev-sweeper keeps every PASS PR in the marker" references/lanes.md "$(sub ', and a PR leaves it when it merges,
+or when a CHANGES REQUESTED or BLOCK lands on it, and rejoins after the fixed head'"'"'s PASS)' ')')" "dev-sweeper brief lacks: a PR leaves the marker"
+mutate "the dev-sweeper back to 'leaves it until merged'" references/lanes.md "$(sub ', and a PR leaves it when it merges,
+or when a CHANGES REQUESTED or BLOCK lands on it, and rejoins after the fixed head'"'"'s PASS)' ', and a PR leaves it until merged
+or until a CHANGES REQUESTED or BLOCK lands on it, then rejoins after the fixed head'"'"'s PASS)')" "dev-sweeper brief lacks: a PR leaves the marker"
 # prohibitions are not hand-offs: these lines must leave the lint clean
 accept() { # accept <label> <file> <python edit>: the edit must apply and the lint must stay silent
   local m; m="$(mktemp -d "$ROOT/a.XXXXXX")"; cp -R "$SK/." "$m/"
