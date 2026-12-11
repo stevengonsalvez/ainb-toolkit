@@ -1168,8 +1168,9 @@ audits each `cm:merged` against GitHub. All required, at the current head sha:
    (none, an older head's, a wrong author, `CHANGES_REQUESTED` newest) is REFUSED: do not
    merge, review that head or send its findings back to its lead. The login is shared with the author lanes, so on every PR
    the gate counts only the machine line whose id the pr-sweeper journaled for the round (`findings=<id> line=<id>
-   [unavailable=<id>]`); `scripts/review-verdict.sh` reads the ids from that journal and counts nothing else. For a collaborator's PR the pr-sweeper's group worker runs the review and posts it under the
-   fleet account, and the pr-sweeper journals the ids of those lines. Add `--match-head-commit <the full head sha
+   [unavailable=<id>]`). For a collaborator's PR the pr-sweeper's group worker runs the review and posts it under the
+   fleet account, and the pr-sweeper journals the ids of those lines. `scripts/review-verdict.sh` reads the ids from that
+   journal and counts nothing else. Add `--match-head-commit <the full head sha
    you verified>` to the merge command so a push between this check and the merge fails the
    merge. Format and procedure: `references/lanes.md` § Review of record. Review findings
    are fixed and verified, not just labelled. A project that also runs an automated review
