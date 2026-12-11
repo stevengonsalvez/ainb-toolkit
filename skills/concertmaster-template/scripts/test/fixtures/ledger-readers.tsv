@@ -20,6 +20,7 @@ capacity-check.sh	scan	standing,state	standing lanes exempt from a pressure kill
 classify.jq	scan	standing,state	the classifier: standing from the ledger only (`.standing == true` or a lanes lead, a non-boolean reads as standing-unknown), state through cm_state_dead / cm_state_unknown (a present state that is no known state is class standing-unknown-state, never respawned)
 classify.sh	none		passes the ledger to classify.jq (--slurpfile ledger) and reads no ledger field itself: every ledger read is in classify.jq, scanned on its own row
 clock-check.sh	scan	state,worker	deployWindows worker counted by worker_rows (a worker that is not text or a number makes the report unknown), state of a window compared with the exact finished set
+comment-fold.sh	none		writes lastComment and moves spawning to running on a cm:running first line through cm_ledger_write; reads no protective field
 config-check.sh	scan	project	reads the config project, not a ledger worker field
 digest.sh	seam	state,issue,worker	every field: scripts/test/fixtures/digest-fields.tsv
 discover.sh	scan	state	display of the worktree comment state
@@ -46,4 +47,5 @@ roster.sh	scan	state	cm_state_resumable, an unknown state is left out of the ros
 runtime-check.sh	scan	standing,state	standing via cm_standing_any / cm_standing_bad, state via cm_state_unknown (an unknown row is reported, never nudged)
 stall.sh	seam	state,freeze,worker	every field: scripts/test/fixtures/stall-fields.tsv
 teardown.sh	scan	standing,state,project,worker	standing via standingUnknown (a non-boolean standing is named and refuses), issue and issueUrl through cm_fu_esc (typed, blank text is no escalation), project via the ledger guard
+tick-install.sh	none		names CM_LEDGER only to carry it into the cron line and check it is CM_HOME/ledger.json; reads no ledger field
 unlinked-worktrees.sh	scan	standing	standing via cm_standing_any

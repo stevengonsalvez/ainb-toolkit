@@ -226,6 +226,10 @@ esac
 if [ "$OASK" != page ] && [ -n "$OPAGE" ]; then
   if cm_page_command_ok "$OPAGE"; then ok "owner.page_command has the accepted shape"; else bad "owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"; fi
 fi
+# merge.review_round_cap was folded into review.max_rounds (#247): a copy that still sets it gets a warning, never a failure
+if printf '%s' "$JSON" | jq -e '.merge.review_round_cap != null' >/dev/null 2>&1; then
+  printf 'WARN merge.review_round_cap is no longer read: move its value to review.max_rounds\n'
+fi
 EMDASH="$(printf '\342\200\224')"
 if grep -q -- "$EMDASH" "$CFG"; then bad "no em-dash in $(basename "$CFG")"; else ok "no em-dash in $(basename "$CFG")"; fi
 

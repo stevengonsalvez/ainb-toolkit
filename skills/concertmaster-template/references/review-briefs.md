@@ -15,7 +15,7 @@ below stop that.
 
 ## The cap
 
-`review.max_rounds` (default 3) in the config. Before a review starts, the concertmaster records it:
+`review.max_rounds` (default 3) in the config. Before a review starts, the merging lane (pr-sweeper) records it:
 
 ```bash
 scripts/review-round.sh <repo> <pr> <head-sha> --round <N>   # records the round, or prints "cap reached: rule the residual risk or stop"
@@ -32,8 +32,11 @@ concertmaster does one of two things and says which on the PR:
 
 ```text
 ## Review rules
+- You are a FRESH reviewer for this round: never resumed from an earlier round. You get the previous verdict and the
+  delta, not the history.
 - ALL findings in ONE comment per head. Never post a finding at a time. A second comment on the same head is a
-  defect in the review.
+  defect in the review. The merging lane merges both model families' findings into that one comment; where the two
+  disagree on a finding it adds one line `ruling: <finding>: stands|dropped, <the evidence read in the code>`.
 - Round 1: start from the threat model (who can do what to what, and what must never happen) and the full acceptance
   list (every item the ticket and the PR description promise). Check every item. Report each as pass, fail or not
   checked, with the evidence you read.
@@ -58,7 +61,8 @@ concertmaster does one of two things and says which on the PR:
   evidence). The reviewer starts from them in round 1.
 - Fix EVERY finding of a round in ONE push. One push per round: the reviewer reads one head per round.
 - Reply on the PR with one line per finding: fixed (with the commit), not a defect (with the evidence), or deferred
-  (with the follow-up ticket and why it is safe to defer).
+  (with the follow-up ticket and why it is safe to defer). Deferred is allowed only for code outside the diff: a
+  finding inside the diff is fixed, never deferred to win an approval.
 - Rounds are capped at review.max_rounds. If round 3 ends with open findings, say so on the PR; the concertmaster
   rules the residual risk. Do not start a fourth round yourself.
 - Time box: {{author_time_box_min}} minutes per round. Wait cap: never wait more than {{wait_cap_min}} minutes on CI

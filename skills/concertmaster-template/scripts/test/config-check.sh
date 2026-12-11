@@ -38,6 +38,8 @@ doctor "...and on nothing else"                                 "$EXAMPLE" 1 'co
 sed -e 's/^  host: "" /  host: backup-peer /' "$EXAMPLE" > "$ROOT/example.yaml"
 EXAMPLE="$ROOT/example.yaml"
 doctor "the example with a backup peer passes every check"      "$EXAMPLE" 0 'config-check: 0 failed'
+variant stale-cap 's/^  approved_only_classes: \[auth, payments\]/  review_round_cap: 3\n  approved_only_classes: [auth, payments]/'
+doctor "a stale merge.review_round_cap warns and still passes"  "$ROOT/stale-cap.yaml" 0 'WARN merge.review_round_cap is no longer read: move its value to review.max_rounds'
 printf 'schema: concertmaster.config/v1\n' > "$ROOT/bare.yaml"
 doctor "a bare config is missing the required keys"             "$ROOT/bare.yaml" 1 'FAIL project.name'
 

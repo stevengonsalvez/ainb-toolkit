@@ -42,12 +42,18 @@ done
 [ "\$wt" != active ] || wt="name:\${STUB_ACTIVE:-concertmaster}"
 name="\${wt#name:}"; name="\${name#path:/w/acme/}"
 case "\$1 \$2" in
-  "host list") if [ -e "\$FX/hl-kindless" ]; then printf '{"ok":true,"result":{"hosts":[{"name":"host-a"}]}}'; exit 0; fi
+  "host list") if [ -e "\$FX/hl-fail-once" ]; then mv -f "\$FX/hl-fail-once" "\$FX/hl-failed"; echo "host list failed" >&2; exit 1; fi
+     if [ -e "\$FX/hl-kindless" ]; then printf '{"ok":true,"result":{"hosts":[{"name":"host-a"}]}}'; exit 0; fi
      printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"kind":"environment","name":"host-a"},{"kind":"environment","name":"host-b"}]}}' ;;
   "worktree list")
     if [ -z "\$env" ]; then
       for f in "\$FX"/own/*.comment; do n="\$(basename "\$f" .comment)"; jq -cn --arg n "\$n" --rawfile c "\$f" '{path:("/w/acme/"+\$n), displayName:\$n, comment:(\$c | sub("\\n\$";""))}'; done | jq -sc '{ok:true,result:{worktrees:.}}'
-    else f="\$FX/\$env.json"; [ -r "\$f" ] || { echo "host unreachable" >&2; exit 1; }; cat "\$f"; fi ;;
+    else f="\$FX/\$env.json"
+      # <host>.fail-once: that host's NEXT list fails once (a transient miss), then it answers again
+      # <host>.truncate-once: that host's NEXT list is cut off once (truncated: true), then it answers in full
+      if [ -e "\$FX/\$env.truncate-once" ] && [ -r "\$f" ]; then mv -f "\$FX/\$env.truncate-once" "\$FX/\$env.truncated"; jq -c '.result.truncated = true' "\$f"; exit 0; fi
+      if [ -e "\$FX/\$env.fail-once" ]; then mv -f "\$FX/\$env.fail-once" "\$FX/\$env.failed"; [ -z "\${STUB_AFTER_FAIL:-}" ] || "\$STUB_AFTER_FAIL"; echo "host unreachable" >&2; exit 1; fi
+      [ -r "\$f" ] || { echo "host unreachable" >&2; exit 1; }; cat "\$f"; fi ;;
   "worktree show") f="\$FX/own/\$name.comment"; [ -r "\$f" ] || { echo "no such worktree" >&2; exit 1; }
      jq -cn --arg n "\$name" --rawfile c "\$f" '{ok:true,result:{worktree:{displayName:\$n, path:("/w/acme/"+\$n), comment:(\$c | sub("\\n\$";""))}}}' ;;
   "worktree set") [ ! -e "\$FX/set-fails" ] || { echo '{"ok":false}'; exit 0; }
@@ -63,7 +69,7 @@ github: { org: Acme, main_repo: app }
 worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster, never_touch: [NEVERid] }
 CFG
 export CM_CONFIG="$ROOT/config.yaml" CM_HOME="$ROOT/home" PLUGLY_CLI_COMMAND="$BIN/plugly" PATH="$BIN:$PATH"
-export CM_NOW="2026-11-01T10:00:00Z"
+export CM_NOW="2026-11-01T10:00:00Z" CM_FLEET_RETRY_S=0  # no wait before the one retry of an unread pinned host
 unset CM_ORG CM_REPO CM_PATH_MATCH CM_PLUGLY_REPO CM_NEVER_TOUCH CM_LEDGER CM_STATE_STALE_MIN CM_STATE_WORKTREE
 mkdir -p "$CM_HOME"
 F="$S/fleet-state.sh"
@@ -291,6 +297,56 @@ OUT="$(CM_SELF_HOST=local "$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'cm:state missing' <<<"$OUT" && pass "pinned self_host=local: the fake on host-a is ignored, the real comment has no line: BLOCK (missing)" || fail "m6 pinned local" "rc=$RC $OUT"
 OUT="$(CM_SELF_HOST=host-b "$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "pinned self_host=host-b (unreachable): BLOCK host-unread, the fresh line on host-a is not used" || fail "m6 unread" "rc=$RC $OUT"
+# m6b: the pinned host misses ONE read and answers the retry: its fresh freeze=off line is used (GO); two misses still block
+jq -cn --arg c "$(st off 2026-11-01T15:00Z v1.4.58 2026-11-01T09:58:00Z)" '{ok:true,result:{worktrees:[{path:"/w/acme/concertmaster",displayName:"concertmaster",comment:$c}]}}' > "$FX/host-b.json"
+touch "$FX/host-b.fail-once"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && [ -e "$FX/host-b.failed" ] && pass "pinned self_host=host-b misses one read: retried once, GO on its fresh line" || fail "m6b retry" "rc=$RC $OUT"
+mv -f "$FX/host-b.json" "$FX/host-b.json.off"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "pinned self_host=host-b unread on the retry too: BLOCK host-unread" || fail "m6b two misses" "rc=$RC $OUT"
+mv -f "$FX/host-b.json.off" "$FX/host-b.json"
+# fails twice (the first read and the one retry): host-unread, never a third read
+touch "$FX/host-b.fail-once"; cp "$FX/host-b.json" "$FX/host-b.keep"
+printf '#!/usr/bin/env bash\nmv -f "%s/host-b.keep" "%s/host-b.fail-once"\n' "$FX" "$FX" > "$ROOT/refail"; chmod +x "$ROOT/refail"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 STUB_AFTER_FAIL="$ROOT/refail" "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "pinned host fails its read and its one retry: BLOCK host-unread (exactly one retry)" || fail "m6b fail twice" "rc=$RC $OUT"
+# a cut-off (truncated) list of the pinned host holds one fresh freeze=off row: never GO, its unread rows could disagree
+jq -c '.result.truncated = true' "$FX/host-b.json" > "$FX/host-b.t" && mv -f "$FX/host-b.t" "$FX/host-b.json"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "a truncated read of the pinned host (first and retry) is host-unread, never GO" || fail "m6b truncated" "rc=$RC $OUT"
+# a bad CM_FLEET_RETRY_S never hangs (inf) and never errors: it reads as 10 s; bounded here by timeout 30
+touch "$FX/host-b.fail-once"; jq -c 'del(.result.truncated)' "$FX/host-b.json" > "$FX/host-b.t" && mv -f "$FX/host-b.t" "$FX/host-b.json"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=inf timeout 30 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "CM_FLEET_RETRY_S=inf is read as 10 s: the retry runs and ends (GO)" || fail "m6b inf" "rc=$RC $OUT"
+# the host LIST fails once: only the local host was read, so the pinned host-b is unread and gets its one retry too
+touch "$FX/hl-fail-once"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && [ -e "$FX/hl-failed" ] && pass "a failed host list is retried once for the pinned host: GO on its fresh line" || fail "m6b host list" "rc=$RC $OUT"
+# a cut-off FIRST read and a clean retry: the retry's full list decides (GO on its fresh line)
+touch "$FX/host-b.truncate-once"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && [ -e "$FX/host-b.truncated" ] && pass "a truncated first read is retried; a clean retry gives GO" || fail "m6b truncated once" "rc=$RC $OUT"
+# The wait and the clock, with a fake clock: `date -u +%FT%TZ` reads it, `sleep N` advances it by N and logs N. CM_NOW is unset
+# so the script reads the clock itself. The line (at=09:58) is 30 minutes old before the wait (fresh at a 30 minute limit)
+# and 32 minutes old after a 120 s wait (stale): the decision must use the clock AFTER the wait.
+CLK="$ROOT/clock"; FB="$ROOT/fakebin"; mkdir -p "$FB"
+printf '#!/usr/bin/env bash\nif [ "$*" = "-u +%%FT%%TZ" ]; then /bin/date -u -d "@$(cat "%s")" +%%FT%%TZ; else exec /bin/date "$@"; fi\n' "$CLK" > "$FB/date"
+printf '#!/usr/bin/env bash\necho "$1" >> "%s.sleeps"; echo $(( $(cat "%s") + $1 )) > "%s"\n' "$CLK" "$CLK" "$CLK" > "$FB/sleep"
+chmod +x "$FB/date" "$FB/sleep"
+fakeclk() { /bin/date -u -d "$1" +%s > "$CLK"; : > "$CLK.sleeps"; }
+fakeclk 2026-11-01T10:28:00Z; touch "$FX/host-b.fail-once"
+OUT="$(env -u CM_NOW PATH="$FB:$PATH" CM_STATE_STALE_MIN=30 CM_SELF_HOST=host-b CM_FLEET_RETRY_S=120 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'stale' <<<"$OUT" && [ "$(cat "$CLK.sleeps")" = 120 ] && pass "a line fresh before the retry wait and stale after it is stale, never GO (the clock is read again)" || fail "m6b clock after wait" "rc=$RC sleeps=$(cat "$CLK.sleeps") $OUT"
+fakeclk 2026-11-01T10:20:00Z; touch "$FX/host-b.fail-once"
+OUT="$(env -u CM_NOW PATH="$FB:$PATH" CM_STATE_STALE_MIN=30 CM_SELF_HOST=host-b CM_FLEET_RETRY_S=120 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "the same wait on a line still fresh after it: GO" || fail "m6b clock fresh" "rc=$RC $OUT"
+for v in 0:0 300:300 301:10 999:10 -1:10 1e9:10 ' 5':10 '5;id':10; do
+  fakeclk 2026-11-01T10:00:00Z; touch "$FX/host-b.fail-once"
+  env -u CM_NOW PATH="$FB:$PATH" CM_SELF_HOST=host-b CM_FLEET_RETRY_S="${v%%:*}" "$F" check --worktree name:lane-a >/dev/null 2>&1
+  [ "$(cat "$CLK.sleeps")" = "${v##*:}" ] && pass "CM_FLEET_RETRY_S='${v%%:*}' waits ${v##*:} s" || fail "m6b retry value '${v%%:*}'" "slept: $(cat "$CLK.sleeps")"
+done
+mv -f "$FX/host-b.json" "$FX/host-b.json.off"
 setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:58:00Z)"
 jq -cn --arg c "$(st on 2026-11-01T15:00Z v1.4.58 2026-11-01T09:59:00Z)" '{ok:true,result:{worktrees:[{path:"/w/acme/concertmaster",displayName:"concertmaster",comment:$c}]}}' > "$FX/host-a.json"
 OUT="$(CM_SELF_HOST=local "$F" check --worktree name:lane-a 2>&1)"; RC=$?
