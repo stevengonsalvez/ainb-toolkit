@@ -30,8 +30,8 @@ without a bead gets one under your lane's epic (`bd create --external-ref gh-<n>
    preview E2E) until it is ready on everything except `review=` (the review of record
    is the pr-sweeper's, after `cm:merge-ready`); run no review of your own. Post the
    gates line `Local gates @<sha12>: PASS` with the commands and counts and, only on
-   PASS, set the worktree comment `cm:merge-ready #<pr> <sha12>` (or the format your lane brief gives, as the
-   dev-sweeper's `ready:` list) and stop this item. Never merge or deploy. Leave the
+   PASS, set the worktree comment `cm:merge-ready #<pr> <sha12>` at its start (several PRs: one marker,
+   `cm:merge-ready #12 <sha12> #13 <sha12>`) and stop this item. Never merge or deploy. Leave the
    bead open: `bd update <id> --status in_progress --notes "waiting on merge #<pr> <sha12>"`.
    The epic owner closes it after the merge (your lead, per its brief; with no lead,
    you, when told the PR merged). Never close it at merge-ready; never ask the

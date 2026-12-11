@@ -1149,14 +1149,16 @@ audits each `cm:merged` against GitHub. All required, at the current head sha:
    `^in-session review: (/codex:review|/review) (APPROVED at [0-9a-f]{40}|CHANGES_REQUESTED at [0-9a-f]{7,40})$`
    (`/codex:review` run where Codex works on the host and is not in `cfg.agents.forbidden`,
    else `/review`), authored by a login in `cfg.merge.in_session_review_authors` (the fleet's
-   own GitHub account; the comment must come from an account named there, and the fleet
-   account the lanes post from; a collaborator or another bot account cannot approve by posting it), whose sha equals the PR's
+   own GitHub account, which the author lanes also post from; a collaborator or another bot account cannot approve by
+   posting it), whose sha equals the PR's
    CURRENT head in full (an `APPROVED` carries all 40 characters; 12 is not enough), whose NEWEST such comment for that head says
-   `APPROVED`, plus `cm:merge-ready <pr> <sha>`. A PR whose current head has no such comment
+   `APPROVED`, plus `cm:merge-ready <pr> <sha>` (an owner or collaborator PR has no lane: the pr-sweeper posts its gates
+   line and sets that marker in its own comment). A PR whose current head has no such comment
    (none, an older head's, a wrong author, `CHANGES_REQUESTED` newest) is REFUSED: do not
-   merge, review that head or send its findings back to its lead. For a collaborator's PR the pr-sweeper's group worker runs the
-   review and posts it under the fleet account, and the pr-sweeper journals the ids of those lines; the gate counts only
-   the machine line whose id the pr-sweeper journaled for the round (the login is shared with the author lanes). Add `--match-head-commit <the full head sha
+   merge, review that head or send its findings back to its lead. The login is shared with the author lanes, so on every PR
+   the gate counts only the machine line whose id the pr-sweeper journaled for the round (`findings=<id> line=<id>
+   [unavailable=<id>]`). For a collaborator's PR the pr-sweeper's group worker runs the review and posts it under the
+   fleet account, and the pr-sweeper journals the ids of those lines. Add `--match-head-commit <the full head sha
    you verified>` to the merge command so a push between this check and the merge fails the
    merge. Format and procedure: `references/lanes.md` § Review of record. Review findings
    are fixed and verified, not just labelled. A project that also runs an automated review
@@ -1185,11 +1187,12 @@ audits each `cm:merged` against GitHub. All required, at the current head sha:
    pre-check STOPs on costs the whole window (hard rule 26).
 4. Review loop: it ends only when a round reports **only Minor** findings.
    Any Critical or Major finding pertinent to the diff blocks the merge until
-   fixed. Rounds are capped at `cfg.review.max_rounds`; past the cap one
-   independent Opus code-reviewer verdict on the whole diff may reclassify a
-   finding as out of scope (pre-existing on `main`, or outside the PR's goal),
-   recorded on the PR and filed as an issue. It never waives a pertinent
-   Critical or Major. Still blocked after that: `cm:blocked`, the owner decides.
+   fixed. Rounds are capped at `cfg.review.max_rounds`; at the cap the concertmaster
+   rules the residual risk (`references/review-briefs.md` § The cap). It may take one
+   independent Opus code-reviewer verdict on the whole diff to reclassify a finding
+   as out of scope (pre-existing on `main`, or outside the PR's goal), recorded on
+   the PR and filed as an issue; it never waives a pertinent Critical or Major.
+   Still blocked after that: an owner ask (`scripts/owner-ask.sh`), the owner decides.
 5. Merge with `cfg.merge.strategy`, one unchained command:
    `cfg.merge.env_prefix cfg.merge.command`, then `cfg.merge.gates.verify_merged`
    proves it landed. One merge at a time.

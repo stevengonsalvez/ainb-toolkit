@@ -652,13 +652,14 @@ as "cm:blocked <worker>: <question>".
 Each item ends at a non-draft PR that ready-to-ship verified at the merge gate on everything except `review=` (the review of record is the pr-sweeper's, after `cm:merge-ready`),
 on its own branch from origin/main (never reuse the branch of an open PR). The
 worktree comment is one slot, so keep every PR you have raised in it:
-"cm:running <what now> | ready: #a <sha12> #b <sha12>". The pr-sweeper sweeps
+"cm:merge-ready #a <sha12> #b <sha12> | cm:running <what now>" (the marker lists every PR whose
+gates line is PASS at its head; a PR still being driven joins it on its PASS). The pr-sweeper sweeps
 every open non-draft PR itself, so no other handoff is needed. A bead stays open
 until its PR merges (the item's bead is `in_progress` with a "waiting on merge"
 note). You are the epic owner and own closing it: each time you wake, run
-`gh pr view <n> --json state,mergeCommit` for every PR in your `ready:` list and
+`gh pr view <n> --json state,mergeCommit` for every PR in your `cm:merge-ready` marker and
 close the beads of merged ones with `bd close <id> --reason "merged #<pr> <sha12>"`.
-A worker you spawned reports its PR to you; add it to your `ready:` list and close
+A worker you spawned reports its PR to you; add it to your `cm:merge-ready` marker and close
 its bead the same way. Workers never close beads at merge-ready. When the item list
 is empty and every bead in your epic is closed, set
 "cm:idle 0 open beads, <n> PRs raised: #a #b" and wait for more items; the
@@ -777,7 +778,8 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
 1. Start when a PR shows `cm:merge-ready` AND a `Local gates @<sha12>: PASS` comment at that head (the evidence command is
    NOT_READY on `review=` until this review is posted: that is expected, never a reason for the author to review). A PR
    from the owner or a collaborator has no lane and no gates line: you (or your group worker) run the gates at its head
-   and post the gates line yourself, then start. The
+   and post the gates line yourself, then set `cm:merge-ready #<pr> <sha12>` for it in your own worktree comment (the
+   merge gate reads that marker), then start. The
    merging lane owns the round record: `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (full 40 character head). Rounds are
    capped at `review.max_rounds` (3); at the cap the concertmaster rules the residual risk (`references/review-briefs.md`).
 2. A FRESH reviewer of each family per round (never a resumed one: a resume re-reads the whole history for a small
@@ -1030,7 +1032,7 @@ head and post ONE PR comment "Local gates @<sha12>: PASS" (or FAIL) with the com
 visible UI (references/lanes.md § Screenshot gate: UI changes), attach before/after screenshots
 published per § Evidence standard and link them in the PR; a PR with no visible UI change says
 "no visible UI change" in its body. Set "cm:running <step>" at each checkpoint and
-"cm:merge-ready #<pr> <sha12>" at the end. After cm:merge-ready, read the review verdict on your PR:
+"cm:merge-ready #<pr> <sha12>" at the end, only on a PASS gates line. After cm:merge-ready, read the review verdict on your PR:
 run the query in references/lanes.md § Relaying review verdicts every 10 minutes, bounded (about 2 hours). It
 reads only trusted authors and names the verdict for the FULL 40-hex head sha
 (verdict=APPROVED|CHANGES REQUESTED|BLOCK|none|UNKNOWN). On CHANGES REQUESTED or BLOCK set line 1 back to
