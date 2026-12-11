@@ -3,8 +3,9 @@
 # The same five steps were typed by hand every merge (3 merge variants in one session, a gate living in a temp folder that
 # a reboot lost). It runs, in order, and stops at the first that fails:
 #   1. evidence   cfg.merge.gates.evidence with {pr} {org} {repo} {head} filled (default: scripts/pr-evidence.sh {pr} {head}
-#                 --json, which also runs scripts/review-verdict.sh): exit 0 AND its output names cfg.merge.gates.ready_value
-#                 (default MERGE_READY)
+#                 --json, which also runs scripts/review-verdict.sh): exit 0 AND its output IS cfg.merge.gates.ready_value
+#                 (default MERGE_READY, never empty): JSON with .result equal to it, else the whole first line equal to
+#                 it or it and a space. Never a substring (NOT_MERGE_READY is not ready).
 #   2. ci gate    cfg.merge.gates.ci_gate, filled: exit 0 (empty: skipped, said so)
 #   3. merge      cfg.merge.env_prefix + cfg.merge.command, filled; the command must carry --match-head-commit {head}
 #                 (config-check requires {head} there), so a push after step 1 fails the merge
@@ -22,10 +23,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 PR="${1:-}"; HEAD="${2:-}"; DRY=0
 [ "${3:-}" = --dry-run ] && DRY=1
-[[ "$PR" =~ ^[0-9]+$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] && { [ $# -eq 2 ] || [ "$DRY" = 1 ]; } \
+[[ "$PR" =~ ^[1-9][0-9]{0,9}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] && { [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$DRY" = 1 ]; }; } \
   || { cm_warn "usage: merge.sh <pr> <40-hex head sha> [--dry-run]"; exit 2; }
 [ "${CM_CFG_BROKEN:-0}" -eq 0 ] || { echo "REFUSED #$PR: config unreadable"; exit 1; }
-[[ "$CM_ORG" =~ ^[A-Za-z0-9._-]+$ && "$CM_REPO" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "REFUSED #$PR: org or repo is not a plain name"; exit 1; }
+[[ "$CM_ORG" =~ ^[A-Za-z0-9._-]+$ && "$CM_REPO" =~ ^[A-Za-z0-9._-]+$ && "$CM_ORG$CM_REPO" != *..* ]] || { echo "REFUSED #$PR: org or repo is not a plain name"; exit 1; }
 fill() { local c="$1"; c="${c//\{pr\}/$PR}"; c="${c//\{head\}/$HEAD}"; c="${c//\{org\}/$CM_ORG}"; c="${c//\{repo\}/$CM_REPO}"; printf '%s' "$c"; }
 run() { # run <step> <command>: prints the step line, returns the command's exit code; output kept in $OUT
   OUT="$(bash -c "$2" 2>&1)"; local rc=$?
@@ -34,7 +35,18 @@ run() { # run <step> <command>: prints the step line, returns the command's exit
 
 EVID="$(cm_cfg .merge.gates.evidence "")"; [ -n "$EVID" ] || EVID="'$HERE/pr-evidence.sh' {pr} {head} --json"
 READY="$(cm_cfg .merge.gates.ready_value MERGE_READY)"
-if run evidence "$(fill "$EVID")" && grep -qF -- "$READY" <<<"$OUT"; then echo "evidence: ok $READY"
+[ -n "$READY" ] || { echo "evidence: FAIL merge.gates.ready_value is empty"; echo "REFUSED #$PR: evidence"; exit 1; }
+# ready_exact: the output is JSON with .result equal to the value, or (not JSON) its whole first line is the value or the value
+# and a space. Never a substring: NOT_MERGE_READY, a reason or a PR title that holds the value is not ready.
+ready_exact() {
+  if jq empty <<<"$OUT" >/dev/null 2>&1; then
+    jq -e -s --arg r "$READY" 'length == 1 and (.[0] | type == "object" and .result == $r)' <<<"$OUT" >/dev/null 2>&1
+  else
+    local first="${OUT%%$'\n'*}"
+    [ "$first" = "$READY" ] || [[ "$first" == "$READY "* ]]
+  fi
+}
+if run evidence "$(fill "$EVID")" && ready_exact; then echo "evidence: ok $READY"
 else echo "evidence: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "REFUSED #$PR: evidence"; exit 1; fi
 
 CI="$(cm_cfg .merge.gates.ci_gate "")"
