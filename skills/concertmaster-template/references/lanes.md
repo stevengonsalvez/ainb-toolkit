@@ -621,9 +621,11 @@ Merge gate, ALL at the current head sha:
 - {{approved_only_classes}} class: APPROVED only. Any of {{rails_list}}: set
   cm:blocked, do not merge.
 <!-- project-local: merge-gate -->
-Merge one at a time, one unchained command:
-  {{merge_command}}
-then prove it landed ({{verify_merged_cmd}}). Strategy {{strategy}} only.
+Merge one at a time, with ONE call that runs the gate and the merge pinned to the head you read:
+  scripts/merge.sh <n> <full head sha>
+It runs {{evidence_cmd}}, {{ci_gate_cmd}}, then {{merge_command}}, then {{verify_merged_cmd}}, stops at the first that
+fails, and journals the merge (exit 0 merged, 1 refused, 3 the merge failed, 4 merged but not verified: look now).
+Never type the steps by hand. Strategy {{strategy}} only.
 
 Other authors ({{collaborators}}): you may push fixes to their branches. Merge
 main in, never rebase or force-push their commits; if they pushed while you

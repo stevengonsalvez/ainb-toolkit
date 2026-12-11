@@ -1205,9 +1205,10 @@ audits each `cm:merged` against GitHub. All required, at the current head sha:
    the PR and filed as an issue. Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff. Neither the concertmaster nor that verdict waives a
    pertinent Critical or Major: the concertmaster proceeds only when every open finding
    is Minor or reclassified out of scope. Still blocked after that: an owner ask (`scripts/owner-ask.sh`), the owner decides.
-5. Merge with `cfg.merge.strategy`, one unchained command:
-   `cfg.merge.env_prefix cfg.merge.command`, then `cfg.merge.gates.verify_merged`
-   proves it landed. One merge at a time.
+5. Merge with `cfg.merge.strategy` through ONE call, `scripts/merge.sh <pr> <full head sha>`: it runs the evidence
+   (step 1) and ci gate (step 3) commands, then `cfg.merge.env_prefix cfg.merge.command` (which must carry
+   `--match-head-commit {head}`), then `cfg.merge.gates.verify_merged`, stops at the first that fails, and journals the
+   merge (exit 0 merged, 1 refused, 3 the merge failed, 4 merged but not verified: look now). One merge at a time.
 
 PRs in `cfg.merge.approved_only_classes` merge on APPROVED only. Any guardrail
 row marked ASK stops the merge until the owner answers.
@@ -1790,6 +1791,8 @@ shellcheck clean.
 | `scripts/host-health.sh [--host <name>]...` | runner step: per host (this one and every `hosts.per_host` host, over ssh; `cli_only` hosts not read) free disk, load per core and `MemAvailable` share against `hosts.min_free_disk_gb`, `health.max_load_per_core`, `health.min_mem_available_pct`: `HOST <h> ... ok`, `WARN <disk,load,memory>` (exit 1), `UNREAD` (exit 3) |
 | `scripts/test/host-health.sh` | a fake /proc and a stub ssh: ok, WARN by kind, cli_only and unreachable hosts unread, unreadable /proc, a bad threshold |
 | `scripts/review-verdict.sh <pr> <head sha>` | the two-review gate for the PR's current head and the single source of the verdict grammar: an Opus `Review verdict @<sha>: <severity>` comment and a `in-session review: <tool> <verdict> at <sha>` comment, both from `cfg.merge.in_session_review_authors` |
+| `scripts/merge.sh <pr> <head> [--dry-run]` | the merge gate and the merge in one call pinned to one head: `merge.gates.evidence` (default `scripts/pr-evidence.sh`) must name `merge.gates.ready_value`, `merge.gates.ci_gate`, the merge command (refused without `--match-head-commit {head}`), `merge.gates.verify_merged` (default `scripts/verify-merged.sh`), one pr-sweeper journal line; exit 0, 1 refused, 3 merge failed, 4 not verified |
+| `scripts/test/merge.sh` | stub commands from a test config: order and stops, the head pinned in the merge, exit codes, `--dry-run` |
 | `scripts/verify-merged.sh <pr>` | proves the PR landed on origin's default branch (merge commit reachable from it) |
 | `scripts/test/merge-gate.sh` | stub `gh`, test config: evidence, billing-fallback never-start waivers, review pair at the head, stale and mismatched heads, per-repo policy |
 | `scripts/test/resume-close-dead.sh` | stub plugly: `resume.sh` closes the worktree's dead saved tabs only after the resume terminal exists, and fails open on an old CLI, an error, garbage output or a hang |
