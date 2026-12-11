@@ -591,8 +591,8 @@ Merge gate, ALL at the current head sha:
   cannot approve by posting it). That login is shared with the author lanes, so count ONLY the machine line
   (and a `Codex review unavailable @<sha12>:` note) whose comment id you journaled for this round
   (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`);
-  a newer line at the head that you did not post is ignored and reported. `scripts/review-verdict.sh`, and so the
-  evidence command, counts only those ids (the number `scripts/cm-post.sh` prints as `(comment <id>)`, the one after
+  a newer line at the head that you did not post is ignored by the script and you report it. `scripts/review-verdict.sh`, and so the
+  evidence command, counts only the ids of your NEWEST entry for that head, each for its own role, never an edited comment (the number `scripts/cm-post.sh` prints as `(comment <id>)`, the one after
   `#issuecomment-` in the comment's url) and is NOT_READY on `review=` without them. The machine line's sha equals the PR's
   CURRENT head in full (all 40 characters for `APPROVED`; read both: `gh pr view <n> --json
   headRefOid,comments`), and whose NEWEST such comment for that head is `APPROVED`, plus
@@ -813,8 +813,12 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
 5. Count only your own lines: the author lanes post from the same fleet account as `merge.in_session_review_authors`,
    so the merging lane never accepts a verdict or machine line it did not
    post itself for this round, and `scripts/review-verdict.sh` counts only the comments whose ids it journaled. Record the ids of the findings comment and the machine line you posted in your lane journal
-   (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`) and merge
+   (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`; the
+   lane `review.journal_lane` names, default pr-sweeper; nothing else in the entry, each field once) and merge
    only on those. Your group worker that reviews a collaborator's PR posts under the fleet account and you journal its ids.
+   Never edit a comment you journaled: an edited comment never counts; post a new one and journal a new entry. Trust
+   limit: any process running as the same OS user can append to that journal, so the rule holds against lanes that follow
+   their briefs, not against a hostile process on the host.
 6. A finding inside the diff is fixed, never deferred to win an approval; only code outside the diff may be deferred,
    with its follow-up issue named.
 
