@@ -319,7 +319,7 @@ merge:
     ready_value: MERGE_READY
     review_verdict: ".agents/skills/pr-sweep/scripts/verdict-at-head.sh {pr} {head}"
     ci_gate: "gh pr checks {pr} --required"
-    verify_merged: ".agents/skills/pr-sweep/scripts/verify-merge.sh {pr}"
+    verify_merged: ".agents/skills/pr-sweep/scripts/verify-merge.sh {pr} -R {org}/{repo}"   # the repo like the merge command; {org} {repo} are filled
   approved_only_classes: [auth, payments]
 
 # Evidence for owner-facing proof (screenshots, recordings, logs). The engine never hosts files itself.
