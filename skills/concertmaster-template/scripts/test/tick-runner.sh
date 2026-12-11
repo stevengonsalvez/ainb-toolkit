@@ -347,6 +347,24 @@ check "example config: the rate step requires gh" "$(yq -o=json -I=0 '.tick.step
 check "example config: discover requires gh, git, python3 and cli" "$(yq -o=json -I=0 '.tick.steps[] | select(.name == "discover") | .requires' "$EXA")" '["gh","git","python3","cli"]'
 for f in "$PROD" "$EXA"; do check "$(basename "$f"): the steps that run jsanitize or jstrings (python3) require python3" "$(yq -o=json -I=0 '[.tick.steps[] | select(.name | test("^(discover|abrupt|waiting|asks|pane-stalls|session-tree)$")) | select((.requires // []) | contains(["python3"]) | not) | .name]' "$f")" "[]"; done
 
+# the drive ladder runs from the runner: the tick-start stamp first, the asks json after asks, stall.sh after both
+for f in "$PROD" "$EXA"; do
+  b="$(basename "$f")"
+  check "$b: the first step is tick-start" "$(yq '.tick.steps[0].name' "$f")" "tick-start"
+  check "$b: tick-start writes the stamp the drive ladder reads" "$(yq '.tick.steps[0].cmd' "$f" | grep -cF 'date -u +%FT%TZ > "$CM_HOME/tick-start"')" "1"
+  check "$b: asks-json comes right after asks, and needs python3 and cli" "$(yq -o=json -I=0 '.tick.steps' "$f" | jq '[.[].name] | index("asks-json") - index("asks")')/$(yq -o=json -I=0 '.tick.steps[] | select(.name == "asks-json") | .requires' "$f")" '1/["python3","cli"]'
+  check "$b: asks-json saves the peek to last-asks.json" "$(yq '.tick.steps[] | select(.name == "asks-json") | .cmd' "$f" | grep -cF 'scripts/asks.sh --json --peek > "$CM_HOME/last-asks.json"')" "1"
+  check "$b: stall comes right after asks-json" "$(yq -o=json -I=0 '.tick.steps' "$f" | jq '[.[].name] | index("stall") - index("asks-json")')" "1"
+  check "$b: stall needs discover and classify" "$(yq -o=json -I=0 '.tick.steps[] | select(.name == "stall") | .needs' "$f")" '["discover","classify"]'
+  sc="$(yq '.tick.steps[] | select(.name == "stall") | .cmd' "$f")"
+  check "$b: stall runs stall.sh on the saved classify, discover, asks, the ledger and the tick start" "$(for w in 'scripts/stall.sh' '--classify "$CM_HOME/last-classify.json"' '--discover "$CM_HOME/last-discover.json"' '--asks "$CM_HOME/last-asks.json"' '--ledger "$CM_HOME/ledger.json"' '--since "$(cat "$CM_HOME/tick-start")"'; do grep -qF -- "$w" <<<"$sc" && printf y || printf n; done)" "yyyyyy"
+done
+# the shipped tick-start step really writes an ISO stamp when the runner runs it
+ts="$(yq -o=json -I=0 '.tick.steps[0].cmd' "$EXA" | jq -r .)"
+mkcfg "    - { name: tick-start, cmd: $(jq -nr --arg c "$ts" '$c | @json') }"
+runner >/dev/null
+check "example tick-start step: the runner writes an ISO UTC stamp to \$CM_HOME/tick-start" "$(grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$CM_HOME/tick-start")" "1"
+
 # ---- a boolean is not a default: on_fail, timeout_s and needs reject false and true, null means omitted ----------
 for kv in 'on_fail: false' 'on_fail: true' 'timeout_s: false' 'timeout_s: true' 'needs: false' 'needs: true'; do
   rm -rf -- "${CM_HOME:?}/tick" "${CM_HOME:?}/tick.d"; mkcfg "    - { name: a, cmd: \"echo one\", $kv }"

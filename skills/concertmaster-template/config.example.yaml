@@ -191,6 +191,8 @@ tick:
   # [script] in order, each run from the skill directory by scripts/tick-runner.sh (SKILL.md, Scheduled tick). on_fail: continue (default),
   # fail (tick exits 1 after the rest ran), stop. needs: [step, ...] skips the step unless each ended rc=0 this tick. requires: [tool, ...] names what the step needs on the cron PATH (`cli` = the configured fleet CLI): tick-runner.sh --preflight, and so tick-install.sh, refuse when one is missing.
   steps:
+    # the drive ladder's tick start (SKILL.md tick step 1): written first, read by the stall step below
+    - { name: tick-start, cmd: 'date -u +%FT%TZ > "$CM_HOME/tick-start"' }
     - { name: ledger-guard, cmd: 'scripts/ledger-guard.sh', on_fail: stop }
     # exit 3 under 800 left in either bucket (SKILL.md hard rule 19): the steps that `needs: [rate]` are skipped, local checks go on
     - name: rate
@@ -216,6 +218,10 @@ tick:
     - { name: roster, cmd: 'scripts/roster.sh' }
     - { name: programme, needs: [discover], cmd: 'scripts/classify.sh < "$CM_HOME/last-discover.json" > "$CM_HOME/last-classify.json.new" && mv "$CM_HOME/last-classify.json.new" "$CM_HOME/last-classify.json" && scripts/programme-rollup.sh --classify "$CM_HOME/last-classify.json" --discover "$CM_HOME/last-discover.json" > "$CM_TICK_OUT/programmes.md"' }
     - { name: asks, cmd: 'scripts/asks.sh', requires: [python3, cli] }
+    # the saved asks the drive ladder reads: --peek does not age them again (a second asks.sh run in one tick would make a new blocker look old)
+    - { name: asks-json, cmd: 'scripts/asks.sh --json --peek > "$CM_HOME/last-asks.json"', requires: [python3, cli] }
+    # the drive ladder (SKILL.md tick step 4): read only, files only; its exit 3 or 4 is recorded in rc and the agent acts on stall.out
+    - { name: stall, needs: [discover, classify], cmd: 'scripts/stall.sh --classify "$CM_HOME/last-classify.json" --discover "$CM_HOME/last-discover.json" --asks "$CM_HOME/last-asks.json" --ledger "$CM_HOME/ledger.json" --since "$(cat "$CM_HOME/tick-start")"', requires: [python3] }
     - { name: owner-asks-overdue, cmd: 'scripts/owner-ask.sh overdue' }   # prints "apply default" for each owner ask past its deadline
     - { name: state-check, cmd: 'scripts/state.sh check', on_fail: fail }   # refuses a state path that does not exist
     - { name: pane-stalls, cmd: 'scripts/pane-stalls.sh', requires: [python3, cli] }
