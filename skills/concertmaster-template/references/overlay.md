@@ -47,6 +47,7 @@ were written there.
 | `deploy` | `SKILL.md`, end of § Deploy windows | more rails or window steps; the deploy worker brief carries them |
 | `teardown` | `SKILL.md`, end of § Retire and teardown | more checks before a retire or teardown; they can refuse, never unlock |
 | `scripts` | `SKILL.md`, end of § Scripts | rows for the project's own scripts (kept outside the engine directories) |
+| `test-room` | `SKILL.md`, § Messaging | the one channel or chat where probe and test messages may go (`references/practice-rules.md` rule 12); none named: no probe is sent anywhere |
 | `brief-footer` | `references/lanes.md`, end of § Common footer | lines added to the rules block of every brief |
 | `lane` | `references/lanes.md`, before § Placeholder map | `## lane: <label>` (for example `## lane: lane-a`) is appended to that lane's brief, last |
 
