@@ -62,9 +62,12 @@ cm_resolve_claude() {
   local -a cands=()
   p="$(bash -lc 'command -v claude' 2>/dev/null | tail -n 1)"
   case "$p" in /*) cands+=("$p") ;; esac
-  # CM_CLAUDE_SYSTEM_PATHS (space separated; set but empty = none) replaces the two system paths, so a test can hide the host's own claude
-  # shellcheck disable=SC2206
-  cands+=("$HOME/.local/bin/claude" "$HOME/.npm-global/bin/claude" ${CM_CLAUDE_SYSTEM_PATHS-/usr/local/bin/claude /home/linuxbrew/.linuxbrew/bin/claude})
+  # CM_CLAUDE_SYSTEM_PATHS (colon separated, no glob; set but empty = none) replaces the two system paths, so a test can hide
+  # the host's own claude. Limit: a path holding a colon cannot be named.
+  local sys="${CM_CLAUDE_SYSTEM_PATHS-/usr/local/bin/claude:/home/linuxbrew/.linuxbrew/bin/claude}"
+  local -a syslist=()
+  [ -z "$sys" ] || IFS=: read -r -a syslist <<<"$sys"
+  cands+=("$HOME/.local/bin/claude" "$HOME/.npm-global/bin/claude" ${syslist[@]+"${syslist[@]}"})
   for c in "${cands[@]}"; do
     [ -e "$c" ] || continue
     seen="$seen $c"
@@ -207,6 +210,10 @@ case "$cmd" in
       cm_warn "spawn-verify: no expected model/effort: pass --model and --effort, or set spawn.expected_model and spawn.expected_effort in the config"
       exit 2
     fi
+    # the model is matched as a regex after norm_model: a value that normalises to nothing (`claude-`) or holds anything but
+    # letters, digits, dots and dashes would match any model line, so it is refused before any regex is built
+    [[ "$(norm_model "$model")" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { cm_warn "spawn-verify: bad model '$model' (letters, digits, dots and dashes after the claude- prefix)"; exit 2; }
+    [[ "$effort" =~ ^[a-z]+$ ]] || { cm_warn "spawn-verify: bad effort '$effort'"; exit 2; }
     if [ -n "$file" ]; then
       [ -r "$file" ] || { cm_warn "spawn-verify: cannot read $file"; exit 2; }
     elif [ -z "$term" ]; then

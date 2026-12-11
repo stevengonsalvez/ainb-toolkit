@@ -159,6 +159,10 @@ check "status line 'eff med' against the configured high: not ok" test "$(rc "$S
 check "--model claude-sonnet-5-5 (API id) matches 'sonnet-5.5': ok" test "$(rc "$SV" check --file "$P/status.txt" --model claude-sonnet-5-5)" = 0
 check "--model sonnet-5-5 matches the banner 'Sonnet 5.5': ok" test "$(rc "$SV" check --file "$P/banner.txt" --model sonnet-5-5)" = 0
 check "--model claude-opus-5-5 against a sonnet pane: not ok" test "$(rc "$SV" check --file "$P/status.txt" --model claude-opus-5-5)" = 1
+# a model that normalises to nothing, or holds regex characters, would match any model line: refused (exit 2) before any match
+check "--model claude- (empty after the prefix): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model claude-)" = 2
+check "--model 'sonnet.*' (a regex): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model 'sonnet.*')" = 2
+check "--effort 'h.*': refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --effort 'h.*')" = 2
 check "--model/--effort override: opus pane at high verifies as opus-4.7" test "$(rc "$SV" check --file "$P/opus.txt" --model opus-4.7)" = 0
 check "banner, then an error, then a shell prompt (Claude died): not ok" test "$(rc "$SV" check --file "$P/crashed-banner.txt")" = 1
 check "status line, then a bash error, then a bash prompt (no space before \$): not ok" test "$(rc "$SV" check --file "$P/exited-status.txt")" = 1
@@ -317,6 +321,12 @@ OUTS="$(run_resolve 2>/dev/null)"; RC=$?
 check "real binary: absolute path printed, exit 0" test "$RC/$OUTS" = "0/$H/.local/bin/claude"
 rm -f "$H/.local/bin/claude"; head -c 200000 /dev/zero | tr '\0' 'x' > "$H/.npm-global/bin/claude"
 check "falls back to ~/.npm-global/bin/claude when it is real" test "$(run_resolve 2>/dev/null)" = "$H/.npm-global/bin/claude"
+# CM_CLAUDE_SYSTEM_PATHS is a colon list read without globbing: a space in a path stays one path, a * is never expanded
+mkdir -p "$ROOT/sys dir"; head -c 200000 /dev/zero | tr '\0' 'x' > "$ROOT/sys dir/claude"; chmod +x "$ROOT/sys dir/claude"
+mv "$H/.npm-global/bin/claude" "$H/.npm-global/bin/claude.off"
+check "a system path with a space is one candidate" test "$(HOME="$H" PATH=/usr/bin:/bin CM_CLAUDE_SYSTEM_PATHS="/nonexistent/claude:$ROOT/sys dir/claude" "$SV" resolve 2>/dev/null)" = "$ROOT/sys dir/claude"
+check "a * in a system path is not expanded" test "$(cd "$ROOT" && HOME="$H" PATH=/usr/bin:/bin CM_CLAUDE_SYSTEM_PATHS="$ROOT/sys*/claude" "$SV" resolve >/dev/null 2>&1; echo $?)" = 1
+mv "$H/.npm-global/bin/claude.off" "$H/.npm-global/bin/claude"
 # --ssh: a stub ssh that runs the piped lookup locally proves the function is shipped to the target.
 mkdir -p "$ROOT/bin"; printf '#!/usr/bin/env bash\nexec bash -s\n' > "$ROOT/bin/ssh"; chmod +x "$ROOT/bin/ssh"
 check "--ssh runs the same lookup on the target" test "$(HOME="$H" PATH="$ROOT/bin:/usr/bin:/bin" "$SV" resolve --ssh host-a 2>/dev/null)" = "$H/.npm-global/bin/claude"
