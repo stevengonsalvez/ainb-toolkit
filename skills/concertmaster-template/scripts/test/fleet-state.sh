@@ -50,6 +50,8 @@ case "\$1 \$2" in
       for f in "\$FX"/own/*.comment; do n="\$(basename "\$f" .comment)"; jq -cn --arg n "\$n" --rawfile c "\$f" '{path:("/w/acme/"+\$n), displayName:\$n, comment:(\$c | sub("\\n\$";""))}'; done | jq -sc '{ok:true,result:{worktrees:.}}'
     else f="\$FX/\$env.json"
       # <host>.fail-once: that host's NEXT list fails once (a transient miss), then it answers again
+      # <host>.truncate-once: that host's NEXT list is cut off once (truncated: true), then it answers in full
+      if [ -e "\$FX/\$env.truncate-once" ] && [ -r "\$f" ]; then mv -f "\$FX/\$env.truncate-once" "\$FX/\$env.truncated"; jq -c '.result.truncated = true' "\$f"; exit 0; fi
       if [ -e "\$FX/\$env.fail-once" ]; then mv -f "\$FX/\$env.fail-once" "\$FX/\$env.failed"; [ -z "\${STUB_AFTER_FAIL:-}" ] || "\$STUB_AFTER_FAIL"; echo "host unreachable" >&2; exit 1; fi
       [ -r "\$f" ] || { echo "host unreachable" >&2; exit 1; }; cat "\$f"; fi ;;
   "worktree show") f="\$FX/own/\$name.comment"; [ -r "\$f" ] || { echo "no such worktree" >&2; exit 1; }
@@ -321,6 +323,29 @@ OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=inf timeout 30 "$F" check --worktree
 touch "$FX/hl-fail-once"
 OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && [ -e "$FX/hl-failed" ] && pass "a failed host list is retried once for the pinned host: GO on its fresh line" || fail "m6b host list" "rc=$RC $OUT"
+# a cut-off FIRST read and a clean retry: the retry's full list decides (GO on its fresh line)
+touch "$FX/host-b.truncate-once"
+OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && [ -e "$FX/host-b.truncated" ] && pass "a truncated first read is retried; a clean retry gives GO" || fail "m6b truncated once" "rc=$RC $OUT"
+# The wait and the clock, with a fake clock: `date -u +%FT%TZ` reads it, `sleep N` advances it by N and logs N. CM_NOW is unset
+# so the script reads the clock itself. The line (at=09:58) is 30 minutes old before the wait (fresh at a 30 minute limit)
+# and 32 minutes old after a 120 s wait (stale): the decision must use the clock AFTER the wait.
+CLK="$ROOT/clock"; FB="$ROOT/fakebin"; mkdir -p "$FB"
+printf '#!/usr/bin/env bash\nif [ "$*" = "-u +%%FT%%TZ" ]; then /bin/date -u -d "@$(cat "%s")" +%%FT%%TZ; else exec /bin/date "$@"; fi\n' "$CLK" > "$FB/date"
+printf '#!/usr/bin/env bash\necho "$1" >> "%s.sleeps"; echo $(( $(cat "%s") + $1 )) > "%s"\n' "$CLK" "$CLK" "$CLK" > "$FB/sleep"
+chmod +x "$FB/date" "$FB/sleep"
+fakeclk() { /bin/date -u -d "$1" +%s > "$CLK"; : > "$CLK.sleeps"; }
+fakeclk 2026-11-01T10:28:00Z; touch "$FX/host-b.fail-once"
+OUT="$(env -u CM_NOW PATH="$FB:$PATH" CM_STATE_STALE_MIN=30 CM_SELF_HOST=host-b CM_FLEET_RETRY_S=120 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'stale' <<<"$OUT" && [ "$(cat "$CLK.sleeps")" = 120 ] && pass "a line fresh before the retry wait and stale after it is stale, never GO (the clock is read again)" || fail "m6b clock after wait" "rc=$RC sleeps=$(cat "$CLK.sleeps") $OUT"
+fakeclk 2026-11-01T10:20:00Z; touch "$FX/host-b.fail-once"
+OUT="$(env -u CM_NOW PATH="$FB:$PATH" CM_STATE_STALE_MIN=30 CM_SELF_HOST=host-b CM_FLEET_RETRY_S=120 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "the same wait on a line still fresh after it: GO" || fail "m6b clock fresh" "rc=$RC $OUT"
+for v in 0:0 300:300 301:10 999:10 -1:10 1e9:10 ' 5':10 '5;id':10; do
+  fakeclk 2026-11-01T10:00:00Z; touch "$FX/host-b.fail-once"
+  env -u CM_NOW PATH="$FB:$PATH" CM_SELF_HOST=host-b CM_FLEET_RETRY_S="${v%%:*}" "$F" check --worktree name:lane-a >/dev/null 2>&1
+  [ "$(cat "$CLK.sleeps")" = "${v##*:}" ] && pass "CM_FLEET_RETRY_S='${v%%:*}' waits ${v##*:} s" || fail "m6b retry value '${v%%:*}'" "slept: $(cat "$CLK.sleeps")"
+done
 mv -f "$FX/host-b.json" "$FX/host-b.json.off"
 setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:58:00Z)"
 jq -cn --arg c "$(st on 2026-11-01T15:00Z v1.4.58 2026-11-01T09:59:00Z)" '{ok:true,result:{worktrees:[{path:"/w/acme/concertmaster",displayName:"concertmaster",comment:$c}]}}' > "$FX/host-a.json"
