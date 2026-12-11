@@ -72,13 +72,19 @@ OUT="$(CM_HEALTH_MAX_LOAD_PER_CORE=abc "$H" --host local 2>&1)"; RC=$?
 # the one-heavy-run rule rides in the common footer every brief ends with
 awk 'index($0, "## Common footer") == 1 {on=1; next} index($0, "## Lead charter") == 1 {on=0} on' "$S/../references/lanes.md" \
   | grep -q 'One heavy run at a time per terminal' && pass "the common footer carries the one-heavy-run-per-terminal rule" || fail "footer rule" "missing"
-# round 2 of the review (#255, ruling cm-i221)
+# round 2 of the review (#255)
 printf 'schema: concertmaster.config/v1\ngithub: { org: Acme, main_repo: app }\nhosts:\n  min_free_disk_gb: false\n' > "$ROOT/cfg-bool.yaml"
 OUT="$(CM_CONFIG="$ROOT/cfg-bool.yaml" "$H" --host local 2>&1)"; RC=$?
 [ "$RC" = 2 ] && grep -q 'min_free_disk_gb is a boolean' <<<"$OUT" && pass "min_free_disk_gb: false is refused (exit 2), never read as the default" || fail "disk bool" "rc=$RC $OUT"
 mkdir -p "$ROOT/p-nocpu"; cp "$ROOT/p-remote/loadavg" "$ROOT/p-remote/meminfo" "$ROOT/p-nocpu/"
-OUT="$(CM_PROC_ROOT="$ROOT/p-nocpu" CM_DF_ROOT="$ROOT" "$H" --host local 2>&1)"; RC=$?
-grep -q "load_per_core=$(awk '{ printf "%.2f", $1 }' "$ROOT/p-remote/loadavg")" <<<"$OUT" && pass "no cpuinfo: one core is assumed, so the load per core is the whole load (errs toward WARN)" || fail "no cpuinfo" "rc=$RC $OUT"
+OUT="$(CM_HEALTH_MAX_LOAD_PER_CORE=1 CM_PROC_ROOT="$ROOT/p-nocpu" CM_DF_ROOT="$ROOT" "$H" --host local 2>&1)"; RC=$?
+grep -q "load_per_core=$(awk '{ printf "%.2f", $1 }' "$ROOT/p-remote/loadavg")" <<<"$OUT" && [ "$RC" = 1 ] && grep -q 'WARN load' <<<"$OUT" && pass "no cpuinfo: one core is assumed, so the load per core is the whole load (errs toward WARN)" || fail "no cpuinfo" "rc=$RC $OUT"
+
+for k in "health:\n  max_load_per_core: true" "health:\n  min_mem_available_pct: false"; do
+  printf "schema: concertmaster.config/v1\ngithub: { org: Acme, main_repo: app }\n$k\n" > "$ROOT/cfg-bool2.yaml"
+  OUT="$(CM_CONFIG="$ROOT/cfg-bool2.yaml" "$H" --host local 2>&1)"; RC=$?
+  [ "$RC" = 2 ] && grep -q 'is a boolean' <<<"$OUT" && pass "a boolean threshold is refused: ${k##* }" || fail "bool threshold" "rc=$RC $OUT"
+done
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
