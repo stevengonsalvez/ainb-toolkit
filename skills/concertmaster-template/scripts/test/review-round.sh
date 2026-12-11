@@ -125,7 +125,7 @@ pid_read() {
 OUT="$(pid_read "$R" 80)"
 check "while a start runs, the lock's pid file holds that start's own pid" '[ "${OUT% *}" = "${OUT#* }" ] && [ "${OUT% *}" != none ]'
 check "...and the lock is gone once the start has finished" '[ ! -e "$F.lock" ]'
-MUT_NOPID="$(mutant nopid '/printf .%s\\n. "\$\$" > "\$prep\/pid"/d')"
+MUT_NOPID="$(mutant nopid 's|^  printf .%s\\n. "\$\$" > "\$LOCKDIR/pid\.\$\$" 2>/dev/null && mv -f -- .*&& return 0$|  return 0|')"
 OUT="$(pid_read "$MUT_NOPID" 81)"
 check "that test FAILS on a copy where the pid is never written (so it guards the pid write)" '[ "${OUT% *}" != "${OUT#* }" ]'
 rm -rf "${F:?}.lock"
@@ -148,10 +148,15 @@ race() {
 }
 check "two starts that both find a dead lock, with ONE round left under the cap: exactly one round is recorded" '[ "$(race "$R" 82)" = 1 ]'
 check "...and no lock or renamed-aside lock is left behind" '[ ! -e "$F.lock" ] && [ -z "$(ls -d "$F".lock.* 2>/dev/null)" ]'
-MUT_STALE="$(mutant stale 's|^  mv -- "\$LOCKDIR" "\$aside" 2>/dev/null \|\| return 0$|  rm -f "$LOCKDIR/pid"; rmdir "$LOCKDIR" 2>/dev/null; return 0|')"
-check "that test FAILS on a copy that breaks a stale lock by deleting it (the old behaviour): both starts run and the cap is passed" '[ "$(race "$MUT_STALE" 83)" = 2 ]'
+MUT_STALE="$(mutant stale 's|^  if \[ "\$now" = "\$seen" \] && stale "\$now"; then|  if true; then|')"
+check "that test FAILS on a copy that removes the lock without reading its pid again under the breaker: both starts run and the cap is passed" '[ "$(race "$MUT_STALE" 83)" = 2 ]'
 rm -rf "${F:?}.lock"; unset CM_TEST
 
+echo "--- no mv -T: the lock runs the same on Linux and stock macOS (#249)"
+check "review-round.sh uses no mv -T (stock macOS mv has none)" '! grep -qE "mv[[:space:]]+-T" "$SCRIPTS/review-round.sh"'
+BSD="$ROOT/bsdbin"; mkdir -p "$BSD"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = -T ] && { echo "mv: illegal option -- T" >&2; exit 64; }; done\nexec /bin/mv "$@"\n' > "$BSD/mv"; chmod +x "$BSD/mv"
+check "with an mv that refuses -T on PATH a start still takes and releases the lock" 'PATH="$BSD:$PATH" "$R" acme-app 90 "$(h 1)" --round 1 >/dev/null 2>&1 && [ ! -e "$F.lock" ]'
 echo "--- three or more starts at once against a stale lock: no two ever hold the lock together (#249)"
 # The real lock code (LOCKDIR=... up to heads_of) is cut out of review-round.sh and run by four takers at once, so the test tracks
 # the script. Each taker takes the lock, writes `start <pid>`, holds it a moment, writes `end <pid>` and releases. The stale-break

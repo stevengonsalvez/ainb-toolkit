@@ -16,9 +16,10 @@
 # restored backup) would otherwise restart the count at 1 and hand out a fresh cap. It is then refused, unless --reset says the
 # loss is known and accepted. Without --round a start is refused (exit 2), so the safeguard cannot be skipped by leaving it out.
 # The key is lower case (`org/repo#number`), because GitHub names are not case sensitive.
-# Reads and writes of the file run under a lock: the directory `<state file>.lock`, built with its `pid` file inside and renamed into
-# place in one step, so it never exists without the pid. A lock whose pid is no longer running is broken by renaming it aside and reading
-# the pid again (a live one that took its place is put back); one held by a live process is waited for and then refused, naming the lock path.
+# Reads and writes of the file run under a lock: the directory `<state file>.lock` (mkdir) holding the owner's pid (a renamed file). A lock
+# whose pid is no longer running (or that has had no pid for CM_REVIEW_LOCK_GRACE_S, default 5 s) is broken under a second lock,
+# `<lock>.breaker`, after reading the pid again; one held by a live process is waited for and then refused, naming the lock path.
+# No `mv -T`: the same code runs on Linux and stock macOS.
 #
 # Exit: 0 a round was recorded or already was, or the count was read; 1 refused: the cap is reached and this head is a new round
 # (the line "cap reached: rule the residual risk or stop" is printed), or the state does not support --round N; 2 usage, a bad head, a
@@ -62,35 +63,33 @@ LOCKDIR="$FILE.lock"
 LOCK_TRIES="${CM_REVIEW_LOCK_TRIES:-100}"; [[ $LOCK_TRIES =~ ^[1-9][0-9]*$ ]] || LOCK_TRIES=100
 # test-only pauses (CM_TEST=1): HOLD sits inside the lock between the cap check and the write, STALE_PAUSE sits between seeing a dead owner and breaking its lock
 pause() { [ "${CM_TEST:-}" = 1 ] && [[ ${1:-} =~ ^[0-9]+$ ]] && sleep "$1"; return 0; }
-# `mv -T` renames onto a path without descending into it: it fails when the target is a non-empty directory (a held lock always holds its pid)
-HAVE_MVT=0; mv -T -- /nonexistent-cm-1 /nonexistent-cm-2 2>&1 | grep -qiE 'illegal option|invalid option|unknown option|unrecognized option' || HAVE_MVT=1
-# take: build the lock folder WITH the pid inside it, then rename it into place in one step. The lock therefore never exists without
-# its pid, so no other start can mistake a lock that is still being taken for a dead one. 0 = we hold it.
+BREAKER="$LOCKDIR.breaker"
+# take: `mkdir` the lock (atomic on every filesystem and OS, no `mv -T`), then put our pid in it by renaming a file (a file rename is
+# atomic everywhere). A lock seen with no pid is a start still taking it, never a dead one, until it is LOCK_GRACE seconds old.
+LOCK_GRACE="${CM_REVIEW_LOCK_GRACE_S:-5}"; [[ $LOCK_GRACE =~ ^[0-9]+$ ]] || LOCK_GRACE=5
 take() {
-  local prep="$LOCKDIR.p$$.$RANDOM"
-  mkdir "$prep" 2>/dev/null || return 1
-  printf '%s\n' "$$" > "$prep/pid" || { rmdir "$prep" 2>/dev/null; return 1; }
-  if [ "$HAVE_MVT" = 1 ]; then
-    mv -T -- "$prep" "$LOCKDIR" 2>/dev/null && return 0
-  elif [ ! -e "$LOCKDIR" ] && mv -- "$prep" "$LOCKDIR" 2>/dev/null && [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ]; then
-    return 0   # shortcut: no mv -T (stock macOS), so the rename can slip into a lock taken a moment earlier; the pid check above catches it, the window is not closed
-  fi
-  rm -f "$prep/pid" "$LOCKDIR/${prep##*/}/pid" 2>/dev/null; rmdir "$prep" "$LOCKDIR/${prep##*/}" 2>/dev/null
-  return 1
+  mkdir "$LOCKDIR" 2>/dev/null || return 1
+  printf '%s\n' "$$" > "$LOCKDIR/pid.$$" 2>/dev/null && mv -f -- "$LOCKDIR/pid.$$" "$LOCKDIR/pid" 2>/dev/null && return 0
+  rm -f -- "${LOCKDIR:?}/pid" "${LOCKDIR:?}/pid.$$" 2>/dev/null; rmdir -- "$LOCKDIR" 2>/dev/null; return 1
 }
-# break_stale <pid>: the owner <pid> is dead. Rename the lock ASIDE (only one start can win that rename), then read the pid again in
-# what was renamed: if it is alive after all (a fresh lock took the old one's place between our read and our rename) put it back.
+age_of() { local m; m="$(stat -c %Y -- "$1" 2>/dev/null || stat -f %m -- "$1" 2>/dev/null)" || { echo 0; return; }; echo $(( $(date +%s) - m )); }
+# stale <pid or empty>: the lock's owner is gone (a pid not running, or no pid past the grace)
+stale() { if [[ ${1:-} =~ ^[0-9]+$ ]]; then ! kill -0 "$1" 2>/dev/null; else [ -d "$LOCKDIR" ] && [ "$(age_of "$LOCKDIR")" -gt "$LOCK_GRACE" ]; fi; }
+# break_stale <pid seen>: one breaker at a time (the `mkdir` of $BREAKER is a second lock). Under it the pid is read AGAIN and the lock is
+# removed only when it still holds the same dead owner. While a stale lock exists no start can create a new one, and breakers run one by
+# one, so a lock taken after the old one went can never be removed and two starts never hold the lock together (#249). A breaker that died
+# holding $BREAKER leaves an empty directory; one older than 60 s is removed. shortcut: two starts that both find such a dead breaker in
+# the same instant can, in a tiny window, remove a fresh one; it needs a breaker to die mid-break first.
 break_stale() {
-  local aside="$LOCKDIR.stale.$$.$RANDOM" p2
+  local seen="${1:-}" now
   pause "${CM_REVIEW_STALE_PAUSE_S:-}"
-  mv -- "$LOCKDIR" "$aside" 2>/dev/null || return 0
-  p2="$(head -n 1 "$aside/pid" 2>/dev/null)"
-  if [[ $p2 =~ ^[0-9]+$ ]] && kill -0 "$p2" 2>/dev/null; then
-    if [ "$HAVE_MVT" = 1 ]; then mv -T -- "$aside" "$LOCKDIR" 2>/dev/null || true
-    else [ -e "$LOCKDIR" ] || mv -- "$aside" "$LOCKDIR" 2>/dev/null || true; fi
+  if ! mkdir "$BREAKER" 2>/dev/null; then
+    [ "$(age_of "$BREAKER")" -le 60 ] || rmdir -- "$BREAKER" 2>/dev/null
     return 0
   fi
-  rm -f "$aside/pid" 2>/dev/null; rmdir "$aside" 2>/dev/null
+  now="$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)"
+  if [ "$now" = "$seen" ] && stale "$now"; then rm -f -- "${LOCKDIR:?}"/pid* 2>/dev/null; rmdir -- "$LOCKDIR" 2>/dev/null; fi
+  rmdir -- "$BREAKER" 2>/dev/null
   return 0
 }
 release() { [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ] || return 0; rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null; }
@@ -100,7 +99,7 @@ lock() {
   while ! take; do
     holder="$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)"
     # a lock whose recorded pid is no longer running was left by a start that died
-    if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then break_stale; continue; fi
+    if stale "$holder"; then break_stale "$holder"; continue; fi
     n=$((n + 1))
     [ "$n" -le "$LOCK_TRIES" ] || die "the review state is locked: $LOCKDIR is held by $([ -n "$holder" ] && echo "pid $holder, which is running" || echo "an unknown start"); if it is a leftover remove that directory" 1
     sleep 0.1
