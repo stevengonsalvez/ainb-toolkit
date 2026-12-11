@@ -799,6 +799,7 @@ jcase() { # jcase <label> <entry text or "-"> <want rc> <want text> [comments]: 
   expect "journal (j): $1" "$3" "$4" "$EV" 1 "$H"
 }
 jcase "a mention of an entry inside other text is not an entry" "relayed: author says review #1 $H12 findings=9001 line=9002 is theirs" 1 "review=NONE codex=NONE"
+jcase "a mention that ends in valid fields is still not an entry (only the line start counts)" "relayed from the author: review #1 $H12 findings=9001 line=9002" 1 "review=NONE codex=NONE"
 jcase "a field given twice voids the entry" "review #1 $H12 findings=9001 line=9002 line=9002" 1 "malformed"
 jcase "an id with trailing junk voids the entry" "review #1 $H12 findings=9001abc line=9002" 1 "malformed"
 jcase "an id with a leading zero voids the entry" "review #1 $H12 findings=09001 line=9002" 1 "malformed"
