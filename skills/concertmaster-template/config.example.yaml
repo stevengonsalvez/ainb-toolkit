@@ -405,6 +405,20 @@ owner:
 review:
   max_rounds: 3                    # [script] whole number, 1 or more; env CM_REVIEW_MAX_ROUNDS wins
 
+# Scratch retention (scripts/scratch-retention.sh): frees disk under ONE rule the fleet owner approves once. [script]
+# Dry run by default: it only prints a list. The first --apply on a host needs that fleet owner's go, given after
+# reading a dry-run list from that host. No script installs a cron for it: --apply runs from a cron entry the owner
+# installs, or by the owner's own hand; an agent never passes --apply on its own decision. The defaults below delete nothing:
+# no root, so the script refuses.
+retention:
+  roots: []                      # [script] dirs whose DIRECT children are scratch. Empty: the script refuses, nothing is deleted. Env CM_SCRATCH_ROOTS (colon-separated) wins
+  allow: []                      # [script] absolute prefixes (three or more path components) under which a root is also accepted; a root must otherwise be an agent session scratchpad. Env CM_SCRATCH_ALLOW wins
+  clone_hours: 24                # [script] a clone whose PR is merged or closed goes after this many hours unchanged; 24 is the floor. Env CM_SCRATCH_CLONE_HOURS wins
+  run_hours: 48                  # [script] any other dir goes after this many hours unchanged; 48 is the floor. Env CM_SCRATCH_RUN_HOURS wins
+  log: ""                        # [script] journal of every --apply line; empty = $CM_HOME/scratch-retention.log. Env CM_SCRATCH_LOG wins
+  approved_by: ""                # [script] the owner's one-time approval of this rule, a role such as `owner`. --apply is refused unless this and approved_at are both set
+  approved_at: ""                # [script] the date of that approval, such as 2026-12-11. Env CM_SCRATCH_APPROVED_BY / CM_SCRATCH_APPROVED_AT win
+
 # The one posting helper (scripts/cm-post.sh) and the comment watcher (scripts/comment-watch.sh). [script]
 post:
   own_prefix: "[cm] "              # [script] put on every comment cm-post.sh posts
