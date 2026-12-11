@@ -11,8 +11,9 @@
 # next to SKILL.md, else $CM_HOME/config.yaml (config.example.yaml is never read
 # unless named with --config).
 # Required: schema, project.name, project.owner.name and id, github.org, main_repo and
-# only_repos (names, no globs), worktrees.plugly_repo and self_name, hosts.home, backup.host, and {head} in
-# merge.command (with --match-head-commit), merge.gates.evidence and merge.gates.review_verdict. Optional keys are
+# only_repos (names, no globs), worktrees.plugly_repo and self_name, hosts.home, backup.host, merge.command without
+# --match-head-commit (scripts/merge.sh appends it), merge.gates.ci_gate (a command or none), and {head} in
+# merge.gates.evidence and merge.gates.review_verdict. Optional keys are
 # checked only when set: the shape of the schedule, merge, messaging, lanes,
 # telemetry, ci, unlinked_prs, tick and health blocks. Run it after every config edit.
 # shellcheck disable=SC2016  # the single-quoted filters are jq programs, not shell
@@ -73,7 +74,8 @@ req "worktrees.self_name"                       ".worktrees.self_name | $nonempt
 req "hosts.home"                                ".hosts.home | $nonempty_str"
 req "github.only_repos is a non-empty list of strings" '.github.only_repos | type == "array" and length > 0 and all(.[]; type == "string" and length > 0)'
 req "github.only_repos holds names, no glob characters" '(.github.only_repos // []) | all(.[]; type == "string" and (test("[*?\\[\\]]") | not))'
-req "merge.command pins the head (--match-head-commit {head})" '(.merge.command // "") | contains("--match-head-commit {head}")'
+req "merge.command is set, without --match-head-commit (merge.sh appends it)" '(.merge.command // "") | type == "string" and (gsub("\\s"; "") | length > 0) and (contains("--match-head-commit") | not)'
+req "merge.gates.ci_gate is a command or none"  '(.merge.gates.ci_gate // "") | type == "string" and (gsub("\\s"; "") | length > 0)'
 req "merge.gates.evidence takes {head}"         '(.merge.gates.evidence // "") | contains("{head}")'
 req "merge.gates.review_verdict takes {head}"   '(.merge.gates.review_verdict // "") | contains("{head}")'
 # billing_fallback.expires_at: a real calendar date (date prints it back unchanged), today or later

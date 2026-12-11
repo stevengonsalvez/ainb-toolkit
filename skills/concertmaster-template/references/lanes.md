@@ -37,7 +37,7 @@ ci_gate, review_verdict) `{repo}` and `{head}` are never filled at spawn time, a
 | `{{owner_id}}` | `project.owner.id` |
 | `{{project}}` | `project.name` |
 | `{{terminology_lines}}` | `terminology.rules`, one line each: `User-facing copy says "<use>", never "<never>".` (empty list: drop the line) |
-| `{{merge_command}}` | `merge.env_prefix` + `merge.command` with `{org}` filled, `{pr}` left as `<n>`, `{repo}` as `<repo>`, `{head}` as `<full head sha>` |
+| `{{merge_command}}` | `merge.env_prefix` + `merge.command` with `{org}` filled, `{pr}` left as `<n>`, `{repo}` as `<repo>`, then ` --match-head-commit <full head sha>` (scripts/merge.sh appends the pin; the config never carries it) |
 | `{{evidence_cmd}}`, `{{ready_value}}` | `merge.gates.evidence` (`{pr}` as `<n>`, `{repo}` as `<repo>`, `{head}` as `<full head sha>`), `merge.gates.ready_value` |
 | `{{review_verdict_cmd}}` | `merge.gates.review_verdict` (`{pr}`, `{repo}`, `{head}` left as `<n>`, `<repo>`, `<full head sha>`; unused while no automated review pipeline runs; the gate is then the machine line of the review of record, § Review of record) |
 | `{{evidence_publish_cmd}}` | `evidence.publish_cmd` (a command that takes the PR number and the image paths and prints markdown links; may be empty: § Evidence standard) |
@@ -319,7 +319,7 @@ under another project.
    its PR is merged.
 3. Keeps its own comment as the single source of truth: first line `cm:<state>`, then
    `WORKERS I OWN: ...`, `cm:child` lines, open `cm:followup` lines, and any
-   `cm:merge-ready #N <sha12>` after ` | ` on line 1 until merged.
+   `cm:merge-ready #N <sha12>` after ` | ` on line 1 until merged, or until a CHANGES REQUESTED or BLOCK lands on it.
 4. Owns migration hygiene for its PRs: the generic rule is the re-stamp rule in the single-task
    worker brief (a new migration file is re-stamped above origin/main AND every open PR's stamps
    right before every push); how a migration file is shaped (locks, timeouts, rollback file) is
@@ -590,8 +590,10 @@ Merge gate, ALL at the current head sha:
   authored by a login in `merge.in_session_review_authors` (config; a collaborator or another bot account
   cannot approve by posting it). That login is shared with the author lanes, so count ONLY the machine line
   (and a `Codex review unavailable @<sha12>:` note) whose comment id you journaled for this round
-  (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`);
-  a newer line at the head that you did not post is ignored and reported. The machine line's sha equals the PR's
+  (`scripts/lane-journal.sh append <journal_lane> "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`);
+  a newer line at the head that you did not post is ignored by the script and you report it. `scripts/review-verdict.sh`, and so the
+  evidence command, counts only the ids of your NEWEST entry for that head, each for its own role, never an edited comment (the number `scripts/cm-post.sh` prints as `(comment <id>)`, the one after
+  `#issuecomment-` in the comment's url) and is NOT_READY on `review=` without them. The machine line's sha equals the PR's
   CURRENT head in full (all 40 characters for `APPROVED`; read both: `gh pr view <n> --json
   headRefOid,comments`), and whose NEWEST such comment for that head is `APPROVED`, plus
   `cm:merge-ready #<pr> <sha12>`. A head with no such comment, an older head's comment, a wrong
@@ -621,9 +623,17 @@ Merge gate, ALL at the current head sha:
 - {{approved_only_classes}} class: APPROVED only. Any of {{rails_list}}: set
   cm:blocked, do not merge.
 <!-- project-local: merge-gate -->
-Merge one at a time, one unchained command:
-  {{merge_command}}
-then prove it landed ({{verify_merged_cmd}}). Strategy {{strategy}} only.
+Merge one at a time, with ONE call for the merge step, pinned to the head you read:
+  scripts/merge.sh <n> <full head sha>
+It runs {{evidence_cmd}} (its stdout must be exactly the ready value), {{ci_gate_cmd}} (`none`: skipped, and it says
+so; empty is refused), then {{merge_command}}, then {{verify_merged_cmd}} (after a merge command that failed, only when
+the PR reads MERGED at this head), stops at the first that fails, and journals the merge (exit 0 merged, 1 refused, 3 the
+merge failed and the PR is not merged at this head, or the outcome is unknown, 4 merged but not verified: look now). It
+does not run, so you do before calling it: when the evidence command is a custom one, `scripts/review-verdict.sh <n>
+<full head sha>` (the review of record and its journaled machine line; only the default `scripts/pr-evidence.sh` runs
+it), screenshots (2a), the migration check (3a), the rails and the approved-only classes above, and the freeze
+(`scripts/fleet-state.sh check`). Do not type the steps it runs by hand.
+Strategy {{strategy}} only.
 
 Other authors ({{collaborators}}): you may push fixes to their branches. Merge
 main in, never rebase or force-push their commits; if they pushed while you
@@ -659,7 +669,8 @@ Each item ends at a non-draft PR that ready-to-ship verified at the merge gate o
 on its own branch from origin/main (never reuse the branch of an open PR). The
 worktree comment is one slot, so keep every PR you have raised in it:
 "cm:running <what now> | cm:merge-ready #a <sha12> #b <sha12>" (the marker lists every PR whose
-gates line is PASS at its head; a PR still being driven joins it on its PASS). The pr-sweeper sweeps
+gates line is PASS at its head; a PR still being driven joins it on its PASS, and a PR leaves it when it merges,
+or when a CHANGES REQUESTED or BLOCK lands on it, and rejoins after the fixed head's PASS). The pr-sweeper sweeps
 every open non-draft PR itself, so no other handoff is needed. A bead stays open
 until its PR merges (the item's bead is `in_progress` with a "waiting on merge"
 note). You are the epic owner and own closing it: each time you wake, run
@@ -808,11 +819,16 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    `CHANGES_REQUESTED`. `<sha>` is the FULL 40-character head for `APPROVED`; a `CHANGES_REQUESTED` may use 7 to 40.
    Both comments come from a login in `merge.in_session_review_authors`. `scripts/review-verdict.sh` is the single
    source of this grammar.
-5. Count only your own lines: the gate reads the machine line from any login in `merge.in_session_review_authors`, and the
-   author lanes post from the same fleet account, so the merging lane never accepts a verdict or machine line it did not
-   post itself for this round. Record the ids of the findings comment and the machine line you posted in your lane journal
-   (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`) and merge
-   only on those. Your group worker that reviews a collaborator's PR posts under the fleet account and you journal its ids.
+5. Count only your own lines: the author lanes post from the same fleet account as `merge.in_session_review_authors`,
+   so the merging lane never accepts a verdict or machine line it did not
+   post itself for this round, and `scripts/review-verdict.sh` counts only the comments whose ids it journaled. Record the ids of the findings comment and the machine line you posted in your lane journal
+   (`scripts/lane-journal.sh append <journal_lane> "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`) and merge
+   only on those: `<journal_lane>` is the lane `review.journal_lane` names (default pr-sweeper), one entry per head, both
+   `findings=` and `line=` in it, nothing else, each field once. A machine line the entry's `line=` does not name is
+   ignored, a CHANGES_REQUESTED included, so journal the line you decided on. Your group worker that reviews a collaborator's PR posts under the fleet account and you journal its ids.
+   Never edit a comment you journaled: an edited comment never counts; post a new one and journal a new entry. Trust
+   limit: any process running as the same OS user can append to that journal, so the rule holds against lanes that follow
+   their briefs, not against a hostile process on the host.
 6. A finding inside the diff is fixed, never deferred to win an approval; only code outside the diff may be deferred,
    with its follow-up issue named.
 

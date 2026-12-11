@@ -1185,7 +1185,8 @@ audits each `cm:merged` against GitHub. All required, at the current head sha:
    merge, review that head or send its findings back to its lead. The login is shared with the author lanes, so on every PR
    the gate counts only the machine line whose id the pr-sweeper journaled for the round (`findings=<id> line=<id>
    [unavailable=<id>]`). For a collaborator's PR the pr-sweeper's group worker runs the review and posts it under the
-   fleet account, and the pr-sweeper journals the ids of those lines. Add `--match-head-commit <the full head sha
+   fleet account, and the pr-sweeper journals the ids of those lines. `scripts/review-verdict.sh` reads the ids from that
+   journal and counts nothing else. `scripts/merge.sh` appends `--match-head-commit <the full head sha
    you verified>` to the merge command so a push between this check and the merge fails the
    merge. Format and procedure: `references/lanes.md` § Review of record. Review findings
    are fixed and verified, not just labelled. A project that also runs an automated review
@@ -1221,9 +1222,19 @@ audits each `cm:merged` against GitHub. All required, at the current head sha:
    the PR and filed as an issue. Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff. Neither the concertmaster nor that verdict waives a
    pertinent Critical or Major: the concertmaster proceeds only when every open finding
    is Minor or reclassified out of scope. Still blocked after that: an owner ask (`scripts/owner-ask.sh`), the owner decides.
-5. Merge with `cfg.merge.strategy`, one unchained command:
-   `cfg.merge.env_prefix cfg.merge.command`, then `cfg.merge.gates.verify_merged`
-   proves it landed. One merge at a time.
+5. Merge with `cfg.merge.strategy` through `scripts/merge.sh <pr> <full head sha>`. It is the merge step, not the whole
+   gate. It runs, and stops at the first that fails: the evidence command (step 1; its stdout must BE
+   `cfg.merge.gates.ready_value`, exactly), the ci gate command (step 3; `cfg.merge.gates.ci_gate` must be set: a
+   command, or `none` to skip it, said so; empty is refused), `cfg.merge.env_prefix cfg.merge.command` with
+   `--match-head-commit <head>` appended by merge.sh (the config must not carry the flag, nor `#`, `;`, `|`, `&`, `(`,
+   `)`, `<`, `>`, a quote, a backslash, a backtick or a newline), `cfg.merge.gates.verify_merged` (after a failed merge
+   command only when the PR reads MERGED at this head: gh can fail after the server merged), and one journal line
+   (exit 0 merged, 1 refused, 3 the merge failed and the PR is not merged at this head, or the outcome is unknown, 4
+   merged but not verified: look now). It never runs these, so you do them BEFORE calling it: with a custom evidence
+   command, `scripts/review-verdict.sh <pr> <head>` (the review of record and its journaled machine line; only the
+   default evidence command, `scripts/pr-evidence.sh`, runs it), screenshots (2a), the migration check (3a), the
+   rails and `cfg.merge.approved_only_classes`, and the freeze (`scripts/fleet-state.sh check`). One merge at a time;
+   a lock per PR enforces it for one PR.
 
 PRs in `cfg.merge.approved_only_classes` merge on APPROVED only. Any guardrail
 row marked ASK stops the merge until the owner answers.
@@ -1809,7 +1820,9 @@ shellcheck clean.
 | `scripts/pr-watch.sh <pr> <head> [--interval s] [--max s]` | waits on one PR at one head until `merged`, `closed`, `head-moved <sha>`, `ready` (every check passed or was waived as never-starting by the evidence command, the machine line posted at the head, and the gate passes for that head), `checks-red` (the same with a failed check) or `review-posted` (the machine line is there but the gate does not pass); `error` when the verdict can never come; exit 3 on timeout (`--max` default 1800, at most 3600); interval at least 60 s (hard rule 19); a terminal state removes its stamp |
 | `scripts/watch-check.sh` | runner step: `WATCH DEAD <name> last=<age>s` (or `unreadable`, `clock-skew`, `process-gone`) for a watch whose `$CM_HOME/watch/<name>.alive` stamp is older than 2 intervals plus 60 s, does not parse, is more than 60 s in the future, or whose pid is not a live watch; `WATCH MISSING lane-watch` when none was ever armed; exit 1 on either (every tick until lane-watch is armed) |
 | `scripts/test/lane-watch.sh`, `scripts/test/pr-watch.sh` | stub Plugly and gh: priming, one event per new tagged line, own and `never_touch` worktrees quiet, unread hosts keep their lines, timeouts; PR watch terminal states only; watch-check alive, dead, unreadable and missing |
-| `scripts/review-verdict.sh <pr> <head sha>` | the two-review gate for the PR's current head and the single source of the verdict grammar: an Opus `Review verdict @<sha>: <severity>` comment and a `in-session review: <tool> <verdict> at <sha>` comment, both from `cfg.merge.in_session_review_authors` |
+| `scripts/review-verdict.sh <pr> <head sha>` | the two-review gate for the PR's current head and the single source of the verdict grammar: an Opus `Review verdict @<sha>: <severity>` comment and a `in-session review: <tool> <verdict> at <sha>` comment, both from `cfg.merge.in_session_review_authors`, each counted only when the merging lane's newest journal entry for that head names it in its own field (`findings=`, `line=`, `unavailable=`) and it was never edited; a `hint:` on stderr says why nothing counted |
+| `scripts/merge.sh <pr> <head> [--dry-run]` | the evidence command, the ci gate, the merge and its verify, one pr-sweeper journal line, in one call pinned to one head (not the review of record, screenshots, the migration check, rails or the freeze: those stay the caller's): `merge.gates.evidence` (default `scripts/pr-evidence.sh`) must BE `merge.gates.ready_value`, `merge.gates.ci_gate` (a command, or `none`: skipped, said so; empty refused), the merge command with `--match-head-commit <head>` appended (refused when it carries the flag or holds `# ; \| & ( ) < >`, a quote, a backslash, a backtick or a newline), `merge.gates.verify_merged` (default `scripts/verify-merged.sh`; after a failed merge command only when the PR is MERGED at this head); exit 0, 1 refused, 3 not merged at this head or unknown, 4 not verified |
+| `scripts/test/merge.sh` | stub commands from a test config: order and stops, the head pinned in the merge, exit codes, `--dry-run` |
 | `scripts/verify-merged.sh <pr>` | proves the PR landed on origin's default branch (merge commit reachable from it) |
 | `scripts/test/merge-gate.sh` | stub `gh`, test config: evidence, billing-fallback never-start waivers, review pair at the head, stale and mismatched heads, per-repo policy |
 | `scripts/test/resume-close-dead.sh` | stub plugly: `resume.sh` closes the worktree's dead saved tabs only after the resume terminal exists, and fails open on an old CLI, an error, garbage output or a hang |
