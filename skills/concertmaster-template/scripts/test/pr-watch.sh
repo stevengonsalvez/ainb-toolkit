@@ -57,7 +57,8 @@ OUT="$(run 0)"; RC=$?; [ "$RC" = 3 ] && grep -q '^timeout checks 0/1 finished' <
 pr OPEN "$H" "$DONE" "Review verdict @${H:0:12}: MAJOR\\nfinding 1"
 OUT="$(run 0)"; RC=$?; [ "$RC" = 3 ] && grep -q "^timeout review of record at $H" <<<"$OUT" && pass "checks done, findings comment but no machine line yet: still waiting" || fail "no machine line" "$RC/$OUT"
 pr OPEN "$H" "$DONE" "Review verdict @${H:0:12}: MAJOR\\nfinding 1" "in-session review: /codex:review CHANGES_REQUESTED at ${H:0:12}"
-OUT="$(run 0)"; RC=$?; [ "$RC/$OUT" = "0/review-posted checks=1/2 review=MAJOR codex=CHANGES_REQUESTED head=$H" ] && pass "checks done and the review of record at the head, not passing: review-posted, never ready" || fail "review-posted" "$RC/$OUT"
+# the real gate counts only comments the merging lane journaled; none are journaled here, so it reads NONE (not passing)
+OUT="$(run 0)"; RC=$?; [ "$RC/$OUT" = "0/review-posted checks=1/2 review=NONE codex=NONE head=$H" ] && pass "checks done and the review of record at the head, the gate not passing: review-posted, never ready" || fail "review-posted" "$RC/$OUT"
 [ ! -e "$CM_HOME/watch/pr-7.alive" ] && pass "a terminal state removes the watch's own stamp" || fail "stamp kept" "still there"
 OUT="$(CM_REPO=other "$W" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^error NONE codex=NONE repo-out-of-scope=other' <<<"$OUT" && pass "a repo out of scope can never turn ready: error, exit 1, never a wait" || fail "scope" "$RC/$OUT"
