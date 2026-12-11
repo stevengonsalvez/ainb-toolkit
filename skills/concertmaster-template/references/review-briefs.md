@@ -25,7 +25,7 @@ scripts/review-round.sh <repo> <pr>                          # how many rounds s
 The head is the full 40 character sha; a short one is refused. The state is keyed on the lower-cased `org/repo#number`, and `--round <N>` is mandatory (the round the PR's own record says this is) and makes a lost state file refuse instead of restarting the cap (`--reset` only when the loss is known and accepted). The cap is at most 3. A head already recorded is the same round, so a re-run is free. A refused round is not recorded. At the cap, the
 concertmaster does one of two things and says which on the PR:
 
-1. Writes the residual risk (what is still open, why it is acceptable now, who owns the follow-up) and proceeds.
+1. Writes the residual risk (what is still open, why it is acceptable now, who owns the follow-up) and proceeds, only when every open finding is Minor or reclassified out of scope (pre-existing on the default branch, or outside the PR's goal) and filed as an issue. Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff. Neither the concertmaster nor an Opus verdict waives a pertinent Critical or Major.
 2. Stops: the PR stays unmerged and an owner ask goes out (`scripts/owner-ask.sh`, with a default of "stay unmerged").
 
 ## Reviewer brief (paste into the reviewer's brief)

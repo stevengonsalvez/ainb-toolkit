@@ -20,7 +20,7 @@
 #         the script says so (exit 0); an explicit --freeze is kept.
 #         One writer at a time: write takes $CM_HOME/fleet-state.lock (flock(1); a write without flock is refused)
 #         for 60 s around read, build, set and read-back, and drops it before --push.
-#         The line goes last, so a leading cm:merge-ready stays first. --push (a freeze flipping to on): one
+#         The line goes last, so a marker already in the comment keeps its place. --push (a freeze flipping to on): one
 #         `plugly terminal send` to every lane whose name matches fleet_state.push_match (default `-sweeper`, so
 #         pr-sweeper is included) and that has a Claude terminal. Freeze-off needs
 #         no push: leads read the line. It reads the comment back and exits 1 if the line is not what it wrote.
