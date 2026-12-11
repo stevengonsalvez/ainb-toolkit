@@ -33,6 +33,16 @@ run() { # run <step> <command>: prints the step line, returns the command's exit
   return "$rc"
 }
 
+# The merge line is checked before any gate runs. Both parts are run by `bash -c`, so a character that starts a comment, a second
+# command, a pipe, a background job or a substitution could drop the pin (`gh pr merge {pr} # --match-head-commit {head}`):
+# refused. What is left is one plain command whose arguments include the pin as two words, `--match-head-commit <the head>`.
+MCMD="$(cm_cfg .merge.command "")"; PREFIX="$(cm_cfg .merge.env_prefix "")"
+for part in "command:$MCMD" "env_prefix:$PREFIX"; do
+  case "${part#*:}" in *'#'*|*';'*|*'|'*|*'&'*|*'$('*|*'`'*|*$'\n'*)
+    echo "merge: FAIL merge.${part%%:*} holds one of # ; | & \$( a backtick or a newline"; echo "REFUSED #$PR: merge"; exit 1 ;; esac
+done
+case "$MCMD" in *' --match-head-commit {head}'|*' --match-head-commit {head} '*) ;;
+  *) echo "merge: FAIL merge.command has no --match-head-commit {head}"; echo "REFUSED #$PR: merge"; exit 1 ;; esac
 EVID="$(cm_cfg .merge.gates.evidence "")"; [ -n "$EVID" ] || EVID="'$HERE/pr-evidence.sh' {pr} {head} --json"
 READY="$(cm_cfg .merge.gates.ready_value MERGE_READY)"
 [ -n "$READY" ] || { echo "evidence: FAIL merge.gates.ready_value is empty"; echo "REFUSED #$PR: evidence"; exit 1; }
@@ -54,9 +64,6 @@ if [ -z "$CI" ]; then echo "ci gate: skipped (merge.gates.ci_gate is empty)"
 elif run ci "$(fill "$CI")"; then echo "ci gate: ok"
 else echo "ci gate: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "REFUSED #$PR: ci gate"; exit 1; fi
 
-MCMD="$(cm_cfg .merge.command "")"
-case "$MCMD" in *--match-head-commit*\{head\}*) ;; *) echo "merge: FAIL merge.command has no --match-head-commit {head}"; echo "REFUSED #$PR: merge"; exit 1 ;; esac
-PREFIX="$(cm_cfg .merge.env_prefix "")"
 M="${PREFIX:+$PREFIX }$(fill "$MCMD")"
 if [ "$DRY" = 1 ]; then echo "merge: would run: $M"; exit 0; fi
 if run merge "$M"; then echo "merge: ok"

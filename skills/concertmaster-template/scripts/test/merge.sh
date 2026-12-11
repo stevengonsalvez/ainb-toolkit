@@ -58,7 +58,7 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "echo merge {pr} >> $L" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'no --match-head-commit' <<<"$OUT" && ! grep -q '^merge' "$L" && pass "a merge command without --match-head-commit {head} is refused" || fail "match-head" "rc=$RC $OUT"
-cfg "$GOOD_E" "$GOOD_C" "echo head moved --match-head-commit {head} >&2; exit 1" "$GOOD_V"
+cfg "$GOOD_E" "$GOOD_C" "false --match-head-commit {head}" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q '^REFUSED #12: merge' <<<"$OUT" && ! grep -q '^verify' "$L" && pass "a failed merge (a moved head) is exit 3 and nothing is verified" || fail "merge fail" "rc=$RC $OUT"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "echo NOT_MERGED; exit 1"
@@ -131,6 +131,43 @@ accepted_at_evidence "pretty JSON over several lines" '{
 accepted_at_evidence "the bare value" 'MERGE_READY'
 accepted_at_evidence "the value and a space, then a detail" 'MERGE_READY head=abc'
 READY_V=READY; accepted_at_evidence "ready_value READY and the output READY" 'READY'; unset READY_V
+
+# the pin: merge.command and env_prefix are one plain command. A character that could drop the pin is refused before any gate runs.
+refused_merge_line() { # refused_merge_line <label> <merge.command> [env_prefix]
+  cfg "$GOOD_E" "$GOOD_C" "$2" "$GOOD_V" "${3:-}"
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -q '^REFUSED #12: merge' <<<"$OUT" && [ ! -s "$L" ] && pass "refused before any gate: $1" || fail "$1" "rc=$RC calls=$(cat "$L") $OUT"
+}
+PIN='--match-head-commit {head}'
+refused_merge_line "a # that comments the pin out" "gh pr merge {pr} # $PIN"
+refused_merge_line "a ; that runs the pin as an argument of another command" "gh pr merge {pr}; echo '$PIN'"
+refused_merge_line "a pipe" "gh pr merge {pr} $PIN | cat"
+refused_merge_line "an & (a background job or &&)" "gh pr merge {pr} $PIN && echo done"
+refused_merge_line "a \$( substitution" "gh pr merge {pr} $PIN \$(echo x)"
+refused_merge_line "a backtick substitution" "gh pr merge {pr} $PIN \`echo x\`"
+refused_merge_line "a newline" "gh pr merge {pr} $PIN\ntouch $ROOT/x"
+refused_merge_line "a # in the env_prefix" "gh pr merge {pr} $PIN" "FOO=1 #"
+refused_merge_line "a ; in the env_prefix" "gh pr merge {pr} $PIN" "FOO=1; echo hi"
+refused_merge_line "a pin glued to another word" "gh pr merge {pr} x--match-head-commit {head}"
+refused_merge_line "the pin with a different value" "gh pr merge {pr} --match-head-commit abc"
+
+# a fake gh records its real argv: the pin arrives as two arguments, the flag and the full 40-hex head
+mkdir -p "$ROOT/bin"; ARGV="$ROOT/gh.argv"
+cat > "$ROOT/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "${CM_TEST_ARGV:?}"
+GH
+chmod +x "$ROOT/bin/gh"
+cfg "$GOOD_E" "$GOOD_C" "gh pr merge {pr} -R {org}/{repo} --merge --match-head-commit {head}" "$GOOD_V"
+OUT="$(PATH="$ROOT/bin:$PATH" CM_TEST_ARGV="$ARGV" "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && [ "$(cat "$ARGV")" = "pr
+merge
+12
+-R
+Acme/app
+--merge
+--match-head-commit
+$H" ] && pass "gh gets --match-head-commit and the 40-hex head as two arguments" || fail "gh argv" "rc=$RC argv=$(tr '\n' ' ' < "$ARGV" 2>&1) $OUT"
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
