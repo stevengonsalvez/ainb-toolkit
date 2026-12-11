@@ -25,7 +25,12 @@
 #                                                                               (or one more than a minute in the future)
 #   UNREAD <host>: <why>                                                        that host's terminals were not read: its
 #                                                                               lanes are not judged (never "fine")
-#   UNREAD <id>: no path | empty host | empty lane | standing not boolean      a ledger row this check cannot judge
+#   UNREAD <id>: <why>                                                          a ledger row this check cannot judge: no path,
+#                                                                               standing not boolean, a host, lane or terminal
+#                                                                               that is not a string or is blank, a terminal
+#                                                                               two live rows claim
+# Known limit: the ledger terminal is trusted as the lane agent. If it names a busy sibling in the same worktree (a dead lead
+# whose handle was rewritten to a live child), the lane reads as fine; scripts/test/lane-wake-check.sh pins that fixture.
 # A standing lane with nothing queued is never flagged for quiet (idle is its normal state); on a cli_only host it is
 # still NO-AGENT when no agent terminal is there. A lane held on the owner (cm:waiting-owner in its comment) is held by
 # scripts/stall.sh: read that hold before nudging a flagged lane.
@@ -56,20 +61,31 @@ CO="$(cm_cli_only_hosts | jq -R . | jq -sc .)" || CO='[]'
 # shellcheck disable=SC2016  # jq program
 jq -c --argjson cfg "$LANES_CFG" --argjson def "$DEF_LOOP" --argjson co "$CO" "$CM_JQ_STATE_DEFS"'
   def lc: tostring | ascii_downcase;
+  def live: (.state | cm_state_asleep | not) and (.state | cm_state_dead | not)
+            and ((.state | cm_state_norm) | IN("parked", "blocked-on-owner") | not);
+  def blank: type == "string" and (test("\\S") | not);
   . as $L
+  # a terminal handle two live rows both claim names no one lane: both rows are UNREAD
+  | ([ ($L.workers // {})[]? | objects | select(live) | .terminal | strings | select(blank | not) ]
+     | group_by(.) | map(select(length > 1) | .[0])) as $dup
   | ([ ($L.queue.items // [])[]? | select(type == "object" and ((.state // "") | IN("queued", "granted"))) | (.lane // "") | lc ]) as $qi
   | (($L.lanes | objects) // {}) as $ll
   | ($L.workers // {}) | to_entries[]
   | .key as $id | .value as $w
   | select(($w | type) == "object")
-  | select(($w.state | cm_state_asleep | not) and ($w.state | cm_state_dead | not)
-           and (($w.state | cm_state_norm) | IN("parked", "blocked-on-owner") | not))
-  | (if $w.host == null then "local" else ($w.host | tostring) end) as $host
+  | select($w | live)
+  # a garbled host, lane or terminal is UNREAD, never skipped and never widened (null or absent keeps its default)
+  | (if $w.host == null then "local" else $w.host end) as $host
   | ($co | index($host) != null) as $onco
-  | if ($w | has("standing")) and ($w.standing | type) != "boolean" then {id: $id, host: $host, bad: "standing not boolean"}
-    elif $host == "" then {id: $id, host: $host, bad: "empty host"}
-    elif ($w.lane | type) == "string" and $w.lane == "" then {id: $id, host: $host, bad: "empty lane"}
+  | if ($w | has("standing")) and ($w.standing | type) != "boolean" then {id: $id, bad: "standing not boolean"}
     elif ($w.standing == true | not) and ($onco | not) then empty
+    elif ($host | type) != "string" then {id: $id, bad: "host not a string"}
+    elif ($host | blank) then {id: $id, bad: "empty host"}
+    elif $w.lane != null and ($w.lane | type) != "string" then {id: $id, bad: "lane not a string"}
+    elif ($w.lane | blank) then {id: $id, bad: "empty lane"}
+    elif $w.terminal != null and ($w.terminal | type) != "string" then {id: $id, bad: "terminal not a string"}
+    elif ($w.terminal | blank) then {id: $id, bad: "empty terminal"}
+    elif ($w.terminal != null) and ($dup | index($w.terminal)) != null then {id: $id, bad: "terminal \($w.terminal) claimed by two rows"}
     else
       (($w.lane // $id) | tostring) as $lane
       | (($w.path // $w.worktree // $w.worktreePath // "") | tostring | sub("/+$"; "")) as $path
@@ -81,7 +97,7 @@ jq -c --argjson cfg "$LANES_CFG" --argjson def "$DEF_LOOP" --argjson co "$CO" "$
           | ([ $qi[] | select(. == ($lane | lc)) ] | length) as $nq
           | ($ll[$lane].queue // [] | if type == "array" then length else 0 end) as $nl
           | {id: $id, host: $host, path: $path, lane: $lane, loop: $loop, queued: ($nq + $nl), std: ($w.standing == true), co: $onco,
-             term: (if ($w.terminal | type) == "string" and $w.terminal != "" then $w.terminal else null end)}
+             term: $w.terminal}
         end
     end' "$LEDGER" > "$TMP/lanes.ndjson" 2>/dev/null \
   || { cm_warn "lane-wake-check.sh: cannot read the ledger workers"; exit 2; }
@@ -108,7 +124,8 @@ while IFS= read -r host; do
                                            and ((.agentIdentity // "") | tostring) != "") ] as $all
     # the ledger terminal handle, when present, names the lane agent: a busy sibling in the worktree never stands in for it
     | (if $l.term == null then $all else [ $all[] | select(.handle == $l.term) ] end) as $ts
-    | if ($ts | length) == 0 and $l.term != null and ($all | length) > 0 then "NO-AGENT \($l.id) \($host) queued=\($l.queued) ledger-terminal-\($l.term)-not-found"
+    | if ($ts | length) == 0 and $l.term != null and ([ $t[0].result.terminals[] | select(.handle == $l.term) ] | length) == 0
+      then "NO-AGENT \($l.id) \($host) queued=\($l.queued) ledger-terminal-\($l.term)-not-found"
       elif ($ts | length) == 0 then "NO-AGENT \($l.id) \($host) queued=\($l.queued)"
       elif ($l.std and $l.queued > 0 | not) then empty
       else ([ $ts[] | .lastOutputAt | select(type == "number") ] | max) as $last
