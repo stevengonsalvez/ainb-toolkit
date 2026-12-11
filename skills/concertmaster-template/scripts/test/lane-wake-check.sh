@@ -89,5 +89,62 @@ OUT="$("$W" 2>&1)"; RC=$?
 OUT="$("$W" --ledger "$ROOT/nope.json" 2>&1)"; RC=$?
 [ "$RC" = 2 ] && pass "an unreadable ledger is exit 2" || fail "ledger" "rc=$RC $OUT"
 
+# round 1 of the review (#255): each case below failed before its fix
+L2="$ROOT/l2.json"
+led() { printf '{"workers": %s, "queue": {"items": [{"lane": "pr-sweeper", "state": "queued"}]}}' "$1" > "$L2"; }
+has() { grep -qx -- "$1" <<<"$OUT"; }
+# Major 1: the path under the key "worktree", a trailing slash, and a fresh agent terminal with no worktreePath elsewhere
+led '{"w-pr": {"standing": true, "state": "running", "lane": "pr-sweeper", "host": "local", "worktree": "/w/acme/pr-sweeper/"}}'
+term local "/w/acme/pr-sweeper=claude=99" "=claude=1"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'IDLE-WITH-WORK w-pr local agent=claude quiet=99m limit=60m queued=1' && [ "$RC" = 1 ] && pass "a path under worktree, with a trailing slash, is matched; a terminal with no path never stands in" || fail "M1 worktree key" "rc=$RC $OUT"
+led '{"w-pr": {"standing": true, "state": "running", "lane": "pr-sweeper", "host": "local"}}'
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'UNREAD w-pr: no path' && [ "$RC" = 3 ] && pass "a standing lane with no path is UNREAD (exit 3), never fine" || fail "M1 no path" "rc=$RC $OUT"
+term local "/w/acme/pr-sweeper/=claude=99"
+led '{"w-pr": {"standing": true, "state": "running", "lane": "pr-sweeper", "host": "local", "path": "/w/acme/pr-sweeper"}}'
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'IDLE-WITH-WORK w-pr local agent=claude quiet=99m limit=60m queued=1' && pass "a trailing slash on the terminal's path is no false NO-AGENT" || fail "M1 terminal slash" "rc=$RC $OUT"
+# Major 2: an answer that is not ok, or cut short, is never read as complete
+printf '{"ok": false, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "lastOutputAt": %s}]}}' "$(min 1)" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+grep -q '^UNREAD local:.*ok is not true' <<<"$OUT" && [ "$RC" = 3 ] && pass "ok false is UNREAD, never fine" || fail "M2 ok" "rc=$RC $OUT"
+printf '{"ok": true, "result": {"truncated": true, "terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "lastOutputAt": %s}]}}' "$(min 1)" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+grep -q '^UNREAD local:.*list truncated' <<<"$OUT" && [ "$RC" = 3 ] && pass "a truncated list is UNREAD, never fine" || fail "M2 truncated" "rc=$RC $OUT"
+# Major 3: a lastOutputAt in the future, and one second past the limit
+term local "/w/acme/pr-sweeper=claude=-5"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'QUIET-UNKNOWN w-pr local queued=1 lastOutputAt-in-the-future' && pass "a lastOutputAt in the future is QUIET-UNKNOWN" || fail "M3 future" "rc=$RC $OUT"
+printf '{"ok": true, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "lastOutputAt": %s}]}}' "$((NOW - 3600000 - 1000))" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'IDLE-WITH-WORK w-pr local agent=claude quiet=60m limit=60m queued=1' && pass "quiet one second past 2 x the loop is flagged (compared in ms)" || fail "M3 ms" "rc=$RC $OUT"
+# Major 4: on a cli_only host, every live worker with no agent terminal is NO-AGENT, queued work or not
+led '{"w-c1": {"standing": true, "state": "running", "lane": "ops-sweeper", "host": "host-c", "path": "/w/acme/ops"},
+      "w-c2": {"standing": false, "state": "running", "lane": "x", "host": "host-c", "path": "/w/acme/task"},
+      "w-c3": {"standing": true, "state": "running", "lane": "dev-sweeper", "host": "host-c", "path": "/w/acme/dev"},
+      "w-c4": {"standing": false, "state": "asleep", "lane": "y", "host": "host-c", "path": "/w/acme/zz"}}'
+term host-c "/w/acme/dev=codex=500"
+OUT="$(CM_CLI_ONLY_HOSTS=host-c "$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'NO-AGENT w-c1 host-c queued=0' && has 'NO-AGENT w-c2 host-c queued=0' && ! grep -q 'w-c3\|w-c4' <<<"$OUT" && [ "$RC" = 1 ] \
+  && pass "cli_only host: a dead standing lane with no queue and a dead worker are NO-AGENT; a live idle lane and an asleep one are not" || fail "M4 cli_only" "rc=$RC $OUT"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+[ -z "$OUT" ] && [ "$RC" = 0 ] && pass "the same host not cli_only: only queued standing lanes are judged (lane-health covers the rest)" || fail "M4 not cli_only" "rc=$RC $OUT"
+# Major 5: a lane blocked on the owner is held by stall.sh, never flagged here
+led '{"w-pr": {"standing": true, "state": "blocked-on-owner", "lane": "pr-sweeper", "host": "local", "path": "/w/acme/pr-sweeper"}}'
+term local "/w/acme/pr-sweeper=claude=500"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+[ -z "$OUT" ] && [ "$RC" = 0 ] && pass "a blocked-on-owner lane with queued work and no output is not flagged" || fail "M5 owner" "rc=$RC $OUT"
+# minors: standing not a boolean, no lane name (the id stands in), a ledger lanes array
+led '{"w-s": {"standing": "true", "state": "running", "lane": "pr-sweeper", "host": "local", "path": "/w/acme/pr-sweeper"}}'
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'UNREAD w-s: standing not boolean' && [ "$RC" = 3 ] && pass "a standing value that is not a boolean is UNREAD" || fail "standing string" "rc=$RC $OUT"
+led '{"pr-sweeper": {"standing": true, "state": "running", "host": "local", "path": "/w/acme/pr-sweeper"}}'
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'IDLE-WITH-WORK pr-sweeper local agent=claude quiet=500m limit=60m queued=1' && pass "a standing row with no lane is judged under its id" || fail "lane fallback" "rc=$RC $OUT"
+jq '.lanes = []' "$L2" > "$L2.n" && mv "$L2.n" "$L2"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'IDLE-WITH-WORK pr-sweeper local agent=claude quiet=500m limit=60m queued=1' && pass "a ledger lanes array does not abort the check" || fail "lanes array" "rc=$RC $OUT"
+
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
