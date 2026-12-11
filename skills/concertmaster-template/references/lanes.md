@@ -132,7 +132,7 @@ read a path there, and never put one in a brief, a nudge or a comment.
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cm:running <what now>`        | normal progress                                                                                                 | nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `cm:blocked <one question>`    | needs a decision it may not make                                                                                | relays to the owner or answers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `cm:merge-ready #<pr> <sha12>` | PR verified at the merge gate at head                                                                           | pr-sweeper takes it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `cm:merge-ready #<pr> <sha12>` | gates PASS at head (`Local gates @<sha12>: PASS`); the review of record is pending                              | pr-sweeper takes it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `cm:merged #<pr> <sha12>`      | pr-sweeper merged and proved it landed                                                                          | records for the deploy window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `cm:idle <n> open beads`       | standing lead with nothing assigned, or waiting on beads only the owner can decide                              | records the count, hands new work; never retires or tears it down                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `cm:done <deliverable>`        | single-task worker finished, nothing left, every bead in its epic closed                                        | checks beads, verifies, retires the worker; teardown once its PR merges or closes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -582,9 +582,11 @@ Merge gate, ALL at the current head sha:
   families, a fresh reviewer per round, ONE findings comment per head, then the machine line); the gate reads
   its machine line, a PR comment whose whole body matches
   `^in-session review: (/codex:review|/review) (APPROVED at [0-9a-f]{40}|CHANGES_REQUESTED at [0-9a-f]{7,40})$`,
-  authored by a login in `merge.in_session_review_authors` (config; the review must come from an account
-  named there. The fleet account that authored the PR may post it: self-review by design. A
-  collaborator or another bot account cannot approve by posting it), whose sha equals the PR's
+  authored by a login in `merge.in_session_review_authors` (config; a collaborator or another bot account
+  cannot approve by posting it). That login is shared with the author lanes, so count ONLY the machine line
+  (and a `Codex review unavailable @<sha12>:` note) whose comment id you journaled for this round
+  (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`);
+  a newer line at the head that you did not post is ignored and reported. The machine line's sha equals the PR's
   CURRENT head in full (all 40 characters for `APPROVED`; read both: `gh pr view <n> --json
   headRefOid,comments`), and whose NEWEST such comment for that head is `APPROVED`, plus
   `cm:merge-ready <pr> <sha>`. A head with no such comment, an older head's comment, a wrong
@@ -648,7 +650,6 @@ from the issue text and the repo, and relay anything else to the concertmaster
 as "cm:blocked <worker>: <question>".
 
 Each item ends at a non-draft PR that ready-to-ship verified at the merge gate on everything except `review=` (the review of record is the pr-sweeper's, after `cm:merge-ready`),
-
 on its own branch from origin/main (never reuse the branch of an open PR). The
 worktree comment is one slot, so keep every PR you have raised in it:
 "cm:running <what now> | ready: #a <sha12> #b <sha12>". The pr-sweeper sweeps
@@ -684,7 +685,8 @@ item when items are independent; investigate yourself when it is one short read.
 Production data writes, PII exports and anything the runbook marks as needing
 approval: set "cm:blocked <item>: <exact proposed change + blast radius>" and
 wait. Never send PII through any channel that logs query text. A code fix
-becomes a PR driven to the merge gate on everything except `review=` (the review of record is the pr-sweeper's, after `cm:merge-ready`) (then cm:merge-ready). Each item ends with
+becomes a PR driven to the merge gate on everything except `review=`, then cm:merge-ready (the review of record is
+the pr-sweeper's). Each item ends with
 an incident note in the issue or PR: symptom, cause (fact vs inference), fix,
 follow-ups. Boundary per item: fixed or escalated. When the queue is empty, set
 "cm:idle <n> open beads <summary>" and wait for more items; never cm:done.
@@ -773,7 +775,9 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
 **Merging lane side (the review of record).**
 
 1. Start when a PR shows `cm:merge-ready` AND a `Local gates @<sha12>: PASS` comment at that head (the evidence command is
-   NOT_READY on `review=` until this review is posted: that is expected, never a reason for the author to review). The
+   NOT_READY on `review=` until this review is posted: that is expected, never a reason for the author to review). A PR
+   from the owner or a collaborator has no lane and no gates line: you (or your group worker) run the gates at its head
+   and post the gates line yourself, then start. The
    merging lane owns the round record: `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (full 40 character head). Rounds are
    capped at `review.max_rounds` (3); at the cap the concertmaster rules the residual risk (`references/review-briefs.md`).
 2. A FRESH reviewer of each family per round (never a resumed one: a resume re-reads the whole history for a small
@@ -799,7 +803,8 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
 5. Count only your own lines: the gate reads the machine line from any login in `merge.in_session_review_authors`, and the
    author lanes post from the same fleet account, so the merging lane never accepts a verdict or machine line it did not
    post itself for this round. Record the ids of the findings comment and the machine line you posted in your lane journal
-   (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id>"`) and merge only on those.
+   (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`) and merge
+   only on those. Your group worker that reviews a collaborator's PR posts under the fleet account and you journal its ids.
 6. A finding inside the diff is fixed, never deferred to win an approval; only code outside the diff may be deferred,
    with its follow-up issue named.
 
