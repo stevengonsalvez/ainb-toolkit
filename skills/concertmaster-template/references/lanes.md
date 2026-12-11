@@ -590,7 +590,9 @@ Merge gate, ALL at the current head sha:
   cannot approve by posting it). That login is shared with the author lanes, so count ONLY the machine line
   (and a `Codex review unavailable @<sha12>:` note) whose comment id you journaled for this round
   (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`);
-  a newer line at the head that you did not post is ignored and reported. The machine line's sha equals the PR's
+  a newer line at the head that you did not post is ignored and reported. `scripts/review-verdict.sh`, and so the
+  evidence command, counts only those ids (the number `scripts/cm-post.sh` prints as `(comment <id>)`, the one after
+  `#issuecomment-` in the comment's url) and is NOT_READY on `review=` without them. The machine line's sha equals the PR's
   CURRENT head in full (all 40 characters for `APPROVED`; read both: `gh pr view <n> --json
   headRefOid,comments`), and whose NEWEST such comment for that head is `APPROVED`, plus
   `cm:merge-ready <pr> <sha>`. A head with no such comment, an older head's comment, a wrong
@@ -804,9 +806,9 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    `CHANGES_REQUESTED`. `<sha>` is the FULL 40-character head for `APPROVED`; a `CHANGES_REQUESTED` may use 7 to 40.
    Both comments come from a login in `merge.in_session_review_authors`. `scripts/review-verdict.sh` is the single
    source of this grammar.
-5. Count only your own lines: the gate reads the machine line from any login in `merge.in_session_review_authors`, and the
-   author lanes post from the same fleet account, so the merging lane never accepts a verdict or machine line it did not
-   post itself for this round. Record the ids of the findings comment and the machine line you posted in your lane journal
+5. Count only your own lines: the author lanes post from the same fleet account as `merge.in_session_review_authors`,
+   so the merging lane never accepts a verdict or machine line it did not
+   post itself for this round, and `scripts/review-verdict.sh` counts only the comments whose ids it journaled. Record the ids of the findings comment and the machine line you posted in your lane journal
    (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`) and merge
    only on those. Your group worker that reviews a collaborator's PR posts under the fleet account and you journal its ids.
 6. A finding inside the diff is fixed, never deferred to win an approval; only code outside the diff may be deferred,
