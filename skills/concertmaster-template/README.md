@@ -64,7 +64,7 @@ copy them into the new project or replace them with equivalents.
 | skill | used for | where it lives today |
 |---|---|---|
 | `pr-sweep` | pr-sweeper orchestration, `verbs/ship.md` (deploy), `adapters/plugly.md`, `scripts/verdict-at-head.sh`, `scripts/verify-merge.sh` | source project repo `.agents/skills/pr-sweep` |
-| `ready-to-ship` | drives one PR to merge-ready with evidence (the project CI evidence script), on everything except the review of record, which the pr-sweeper runs | source project repo |
+| `ready-to-ship` | drives one PR to merge-ready with evidence (the project CI evidence script); an author lane drives it only to ready on everything except `review=`, because the pr-sweeper runs the review of record (`references/lanes.md` § Review of record) | source project repo |
 | `dev-flow` | dev-sweeper's per-item flow | source project repo; generic copy in `companions/dev-flow.md` |
 | `plugly-cli` | every Plugly call (worktree, terminal, host) | global skill |
 | beads (`bd`) | epics, the beads gate | CLI + global `beads` skill |

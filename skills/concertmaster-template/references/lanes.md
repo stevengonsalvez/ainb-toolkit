@@ -187,7 +187,7 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - Report through your Plugly worktree comment at every checkpoint:
     plugly worktree set --worktree active --comment "cm:<state> <detail>" --json
   (resolve the CLI the same way the skill does: `$PLUGLY_CLI_COMMAND`, else `plugly`)
-  states: running, blocked, merge-ready, merged, idle, done, failed.
+  states: running, blocked, merged, idle, done, failed (a PR ready for review goes in the marker after ` | `, never as the state).
 - All hosts, every tick: run `plugly host list --json`, then per host
   `timeout 30 plugly worktree list --json --repo name:{{plugly_repo}} --limit 500 --environment <host>`
   (no `--environment` for the host whose `kind` is `local`; `gtimeout` on
@@ -212,7 +212,7 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - Never use AskUserQuestion. To ask, set "cm:blocked <question>", print the
   question with options (recommended first), and end your turn.
 - Stop at your boundary: {{boundary}}. Single-task worker: when you reach it,
-  set cm:done or cm:merge-ready and end your turn. Standing lead: follow the
+  set cm:done, or put the PR in the marker after ` | ` (`cm:idle <what> | cm:merge-ready #<pr> <sha12>`), and end your turn. Standing lead: follow the
   Standing lane rules below instead; never cm:done. Do not start adjacent work.
 - Gates and evidence before every `cm:merge-ready`, never a review of your own (owner rule, #247 T3): the
   merging lane runs the ONE review of record per head (§ Review of record). Run the local gates at the final
@@ -225,10 +225,11 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - After `cm:merge-ready`, read the review verdict on your own PR; a CHANGES REQUESTED or BLOCK
   reopens it. Run the query in § Relaying review verdicts on your PR every 10 minutes, bounded (about
   2 hours). It reads trusted authors only and names the verdict for the FULL 40-hex head sha
-  (`APPROVED`, `CHANGES REQUESTED`, `BLOCK`, `none` or `UNKNOWN`). On CHANGES REQUESTED or BLOCK set
-  line 1 back to `cm:running <step>` at once, fix every finding in one push, run the gates again on the
-  new head and post its gates line, then set `cm:merge-ready` again. Never leave line 1 at `cm:merge-ready` while either is open on the
-  PR, or while you work on another PR. A lead reads the verdict within the hour and relays it once
+  (`APPROVED`, `CHANGES REQUESTED`, `BLOCK`, `none` or `UNKNOWN`). On CHANGES REQUESTED or BLOCK take
+  that PR out of the marker at once, fix every finding in one push, run the gates again on the
+  new head and post its gates line, then put it back with the new sha. Line 1 is always `cm:<state> <what now>` and
+  the marker follows it after ` | `: `cm:running <what now> | cm:merge-ready #a <sha12> #b <sha12>`. Never leave a PR in
+  the marker while a CHANGES REQUESTED or BLOCK is open on it. A lead reads the verdict within the hour and relays it once
   per comment id. Why: a PR sat at merge-ready for a CHANGES REQUESTED the worker had not read while
   it worked on its next PR.
 - One heavy run at a time per terminal: never run a whole test directory, a build and a review in parallel inside one
@@ -318,7 +319,7 @@ under another project.
    its PR is merged.
 3. Keeps its own comment as the single source of truth: first line `cm:<state>`, then
    `WORKERS I OWN: ...`, `cm:child` lines, open `cm:followup` lines, and any
-   `cm:merge-ready #N <sha12>` at the start until merged.
+   `cm:merge-ready #N <sha12>` after ` | ` on line 1 until merged.
 4. Owns migration hygiene for its PRs: the generic rule is the re-stamp rule in the single-task
    worker brief (a new migration file is re-stamped above origin/main AND every open PR's stamps
    right before every push); how a migration file is shaped (locks, timeouts, rollback file) is
@@ -593,7 +594,7 @@ Merge gate, ALL at the current head sha:
   a newer line at the head that you did not post is ignored and reported. The machine line's sha equals the PR's
   CURRENT head in full (all 40 characters for `APPROVED`; read both: `gh pr view <n> --json
   headRefOid,comments`), and whose NEWEST such comment for that head is `APPROVED`, plus
-  `cm:merge-ready <pr> <sha>`. A head with no such comment, an older head's comment, a wrong
+  `cm:merge-ready #<pr> <sha12>`. A head with no such comment, an older head's comment, a wrong
   author, or `CHANGES_REQUESTED` newest is NOT mergeable: do not merge; review that head, or send the
   findings back to the author (§ Review of record). Merge with `--match-head-commit <full head sha you verified>`.
   Review findings are fixed and verified, not just labelled. An automated review verdict
@@ -607,11 +608,12 @@ Merge gate, ALL at the current head sha:
 - CI gates run locally where Actions did not run; {{ci_gate_cmd}} passes.
 - Review loop ends only when a round reports ONLY Minor findings. Any Critical
   or Major finding pertinent to the diff blocks the merge until fixed. Rounds
-  capped at {{review_round_cap}}; past the cap one independent Opus
-  code-reviewer verdict on the whole diff may reclassify a finding as out of
+  capped at {{review_round_cap}}; at the cap the concertmaster rules
+  (references/review-briefs.md § The cap): it may take one independent Opus
+  code-reviewer verdict on the whole diff to reclassify a finding as out of
   scope (pre-existing on main or outside the PR's goal), recorded on the PR and
-  filed as an issue. It never waives a pertinent Critical or Major: still
-  blocked, set cm:blocked.
+  filed as an issue. Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff. Neither the concertmaster nor that verdict waives a
+  pertinent Critical or Major: still blocked, set cm:blocked.
 - Every review subagent brief you write (the Opus adversarial review, a verdict subagent) says:
   "never run rm; mktemp -d under the scratchpad and leave it". Why: a test harness `rm` raised a
   "Dangerous rm operation" approval prompt that stalled review subagents, and a subagent prompt
@@ -656,13 +658,14 @@ as "cm:blocked <worker>: <question>".
 Each item ends at a non-draft PR that ready-to-ship verified at the merge gate on everything except `review=` (the review of record is the pr-sweeper's, after `cm:merge-ready`),
 on its own branch from origin/main (never reuse the branch of an open PR). The
 worktree comment is one slot, so keep every PR you have raised in it:
-"cm:running <what now> | ready: #a <sha12> #b <sha12>". The pr-sweeper sweeps
+"cm:running <what now> | cm:merge-ready #a <sha12> #b <sha12>" (the marker lists every PR whose
+gates line is PASS at its head; a PR still being driven joins it on its PASS). The pr-sweeper sweeps
 every open non-draft PR itself, so no other handoff is needed. A bead stays open
 until its PR merges (the item's bead is `in_progress` with a "waiting on merge"
 note). You are the epic owner and own closing it: each time you wake, run
-`gh pr view <n> --json state,mergeCommit` for every PR in your `ready:` list and
+`gh pr view <n> --json state,mergeCommit` for every PR in your `cm:merge-ready` marker and
 close the beads of merged ones with `bd close <id> --reason "merged #<pr> <sha12>"`.
-A worker you spawned reports its PR to you; add it to your `ready:` list and close
+A worker you spawned reports its PR to you; add it to your `cm:merge-ready` marker and close
 its bead the same way. Workers never close beads at merge-ready. When the item list
 is empty and every bead in your epic is closed, set
 "cm:idle 0 open beads, <n> PRs raised: #a #b" and wait for more items; the
@@ -768,8 +771,8 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    (`scripts/cm-post.sh comment <repo> <N> --no-prefix -`): first line `Local gates @<sha12>: PASS` (or `FAIL`), then the
    commands run and their counts. A failing suite is not called "baseline" unless the same failure is shown on the
    default branch at the same base sha.
-2. Only on a PASS gates line, set `cm:merge-ready #<PR> <sha12>` (the same 12 characters), and keep it at the start of every later comment until
-   the PR is merged. Several PRs: one comment, `cm:merge-ready #12 ea0f8b55a992 #13 2ae2328fad26`.
+2. Only on a PASS gates line, set `cm:merge-ready #<PR> <sha12>` (the same 12 characters) on line 1 after ` | `, and keep it there until
+   the PR is merged or a CHANGES REQUESTED or BLOCK lands on it (then take it out until the fix is pushed and gated). Several PRs: one marker, `cm:running <what now> | cm:merge-ready #12 ea0f8b55a992 #13 2ae2328fad26`.
 3. When the review of record lists findings, fix EVERY one in ONE push (`references/review-briefs.md`, author brief),
    run the gates again on the new head, post the new gates line and set `cm:merge-ready` again. Every push voids the
    verdict, so never push twice for one round.
@@ -781,7 +784,8 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
 1. Start when a PR shows `cm:merge-ready` AND a `Local gates @<sha12>: PASS` comment at that head (the evidence command is
    NOT_READY on `review=` until this review is posted: that is expected, never a reason for the author to review). A PR
    from the owner or a collaborator has no lane and no gates line: you (or your group worker) run the gates at its head
-   and post the gates line yourself, then start. The
+   and post the gates line yourself, then, only on a PASS gates line, set `cm:merge-ready #<pr> <sha12>` for it in your own worktree comment (the
+   merge gate reads that marker; on a new head you post the gates line at that head and set it again), then start. The
    merging lane owns the round record: `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (full 40 character head). Rounds are
    capped at `review.max_rounds` (3); at the cap the concertmaster rules the residual risk (`references/review-briefs.md`).
 2. A FRESH reviewer of each family per round (never a resumed one: a resume re-reads the whole history for a small
@@ -1034,13 +1038,13 @@ head and post ONE PR comment "Local gates @<sha12>: PASS" (or FAIL) with the com
 visible UI (references/lanes.md § Screenshot gate: UI changes), attach before/after screenshots
 published per § Evidence standard and link them in the PR; a PR with no visible UI change says
 "no visible UI change" in its body. Set "cm:running <step>" at each checkpoint and
-"cm:merge-ready #<pr> <sha12>" at the end. After cm:merge-ready, read the review verdict on your PR:
+"cm:merge-ready #<pr> <sha12>" at the end, only on a PASS gates line. After cm:merge-ready, read the review verdict on your PR:
 run the query in references/lanes.md § Relaying review verdicts every 10 minutes, bounded (about 2 hours). It
 reads only trusted authors and names the verdict for the FULL 40-hex head sha
-(verdict=APPROVED|CHANGES REQUESTED|BLOCK|none|UNKNOWN). On CHANGES REQUESTED or BLOCK set line 1 back to
-"cm:running <step>" at once, fix every finding in one push, run the gates again and post the new gates line, then
-set cm:merge-ready again. Never leave line 1 at cm:merge-ready while a CHANGES REQUESTED or BLOCK is open on the PR or while you
-work on another PR. For investigation-only tasks the deliverable is the written answer; set "cm:done <where it is>".
+(verdict=APPROVED|CHANGES REQUESTED|BLOCK|none|UNKNOWN). On CHANGES REQUESTED or BLOCK take the PR out
+of the marker at once, fix every finding in one push, run the gates again and post the new gates line, then put it back
+with the new sha. Line 1 is always "cm:<state> <what now>", the marker after it: "cm:running <what now> | cm:merge-ready #<pr> <sha12>".
+Never leave a PR in the marker while a CHANGES REQUESTED or BLOCK is open on it. For investigation-only tasks the deliverable is the written answer; set "cm:done <where it is>".
 Migrations: right before every push, re-stamp any new migration file above BOTH origin/main's
 highest stamp AND every open PR's stamps: `git fetch origin main`, then list the highest stamp
 on main (`git ls-tree --name-only origin/main <migrations-dir>/ | sed 's|.*/||' | grep -E '^[0-9]{14}_' | cut -c1-14 | sort | tail -1`;
