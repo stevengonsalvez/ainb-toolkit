@@ -152,6 +152,40 @@ MUT_STALE="$(mutant stale 's|^  mv -- "\$LOCKDIR" "\$aside" 2>/dev/null \|\| ret
 check "that test FAILS on a copy that breaks a stale lock by deleting it (the old behaviour): both starts run and the cap is passed" '[ "$(race "$MUT_STALE" 83)" = 2 ]'
 rm -rf "${F:?}.lock"; unset CM_TEST
 
+echo "--- three or more starts at once against a stale lock: no two ever hold the lock together (#249)"
+# The real lock code (LOCKDIR=... up to heads_of) is cut out of review-round.sh and run by four takers at once, so the test tracks
+# the script. Each taker takes the lock, writes `start <pid>`, holds it a moment, writes `end <pid>` and releases. The stale-break
+# pause (the `pause` hook between seeing a dead owner and renaming its lock) is given a random fraction of a second, which widens
+# the window the test looks for. Two `start` lines with no `end` between them mean two takers held the lock together.
+sed -n '/^LOCKDIR=/,/^heads_of() {/p' "$SCRIPTS/review-round.sh" | sed '$d' > "$ROOT/lockcode.sh"
+cat > "$ROOT/taker.sh" <<'TAKER'
+#!/usr/bin/env bash
+# taker.sh <state file> <order file>
+set -uo pipefail
+FILE="$1"; ORDER="$2"; CM_HOME="$(dirname "$FILE")"
+die() { echo "taker: $*" >&2; exit 1; }
+. "$(dirname "$0")/lockcode.sh"
+pause() { sleep "0.0$((RANDOM % 8))"; }
+lock
+echo "start $$" >> "$ORDER"
+sleep 0.02
+echo "end $$" >> "$ORDER"
+TAKER
+STRESS_ROUNDS="${CM_LOCK_STRESS_ROUNDS:-50}"; STRESS_TAKERS=4; OVERLAPS=0; SHORT=0; LEFT=0
+for i in $(seq 1 "$STRESS_ROUNDS"); do
+  d="$ROOT/stress/$i"; mkdir -p "$d"; : > "$d/order"
+  dead="$(sh -c 'echo $$')"; mkdir "$d/state.lock"; printf '%s\n' "$dead" > "$d/state.lock/pid"
+  tp=(); for t in $(seq 1 "$STRESS_TAKERS"); do bash "$ROOT/taker.sh" "$d/state" "$d/order" >/dev/null 2>&1 & tp+=($!); done
+  wait "${tp[@]}" 2>/dev/null
+  read -r bad starts < <(awk '$1=="start"{ if (open > 0) bad++; open++; n++ } $1=="end"{ open-- } END{ print bad + 0, n + 0 }' "$d/order")
+  [ "$bad" = 0 ] || OVERLAPS=$((OVERLAPS + 1))
+  [ "$starts" = "$STRESS_TAKERS" ] || SHORT=$((SHORT + 1))
+  { [ ! -e "$d/state.lock" ] && [ -z "$(ls -d "$d"/state.lock.* 2>/dev/null)" ]; } || LEFT=$((LEFT + 1))
+done
+echo "three-start stress: rounds=$STRESS_ROUNDS takers=$STRESS_TAKERS rounds-with-overlap=$OVERLAPS rounds-where-a-taker-never-held-it=$SHORT rounds-with-a-lock-left=$LEFT"
+check "$STRESS_ROUNDS rounds of $STRESS_TAKERS starts against a stale lock: in no round did two starts hold the lock at once" '[ "$OVERLAPS" = 0 ]'
+check "...every start got the lock in the end, and no lock or renamed-aside lock was left behind" '[ "$SHORT" = 0 ] && [ "$LEFT" = 0 ]'
+
 echo "--- bad input"
 N3="$(lines)"
 "$R" "bad repo" 1 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
