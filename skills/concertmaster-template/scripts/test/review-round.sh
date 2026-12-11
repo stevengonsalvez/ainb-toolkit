@@ -153,7 +153,7 @@ check "that test FAILS on a copy that removes the lock without reading its pid a
 rm -rf "${F:?}.lock"; unset CM_TEST
 
 echo "--- no mv -T: the lock runs the same on Linux and stock macOS (#249)"
-check "review-round.sh uses no mv -T (stock macOS mv has none)" '! grep -qE "mv[[:space:]]+-T" "$SCRIPTS/review-round.sh"'
+check "review-round.sh runs no mv -T (stock macOS mv has none; comments aside)" '! grep -vE "^[[:space:]]*#" "$SCRIPTS/review-round.sh" | grep -qE "mv[[:space:]]+-T"'
 BSD="$ROOT/bsdbin"; mkdir -p "$BSD"
 printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = -T ] && { echo "mv: illegal option -- T" >&2; exit 64; }; done\nexec /bin/mv "$@"\n' > "$BSD/mv"; chmod +x "$BSD/mv"
 check "with an mv that refuses -T on PATH a start still takes and releases the lock" 'PATH="$BSD:$PATH" "$R" acme-app 90 "$(h 1)" --round 1 >/dev/null 2>&1 && [ ! -e "$F.lock" ]'
