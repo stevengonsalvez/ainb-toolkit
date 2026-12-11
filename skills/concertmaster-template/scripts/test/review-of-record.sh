@@ -52,7 +52,7 @@ target = r"(?P<target>(?:the |its |an? )?(?:review of record|in-session review|m
 handed = re.compile(role + r",?(?P<gap>(?: \S+){0,12}?) " + act + r"(?P<tail>(?: \S+){0,3}?) " + target, re.I)
 passive = re.compile(r"(?:review of record|in-session review|machine line) (?:(?:may|can|will|should) be|is|are|gets?) (?:posted|run|written|owned|published) by (?:the |a |an |any )?" + role, re.I)
 # a journal entry is the merging lane's own act: a role (never "lane", the noun in "lane journal") that journals the lines
-journals = re.compile(r"(?<![-\w])(?:authors?|workers?|leads?|dev-sweeper|ops-sweeper|release-tester) journals? (?:it|them|(?:its|the|those)(?: \S+){0,2}? (?:ids?|lines?|verdict|machine line))\b", re.I)
+journals = re.compile(r"(?<![-\w])(?:authors?|workers?|leads?|dev-sweeper|ops-sweeper|release-tester) journals? (?:it|them|(?:its|their|the|those|both|a|an|any|every|each)(?: \S+){0,3}? (?:ids?|lines?|verdicts?|machine lines?|findings))\b", re.I)
 helper = re.compile(r"(?:merging lane|pr-sweeper) s group workers?", re.I)   # only when named as the merging lane's
 for sent in re.split(r"(?<=[.;])\s+", text):
     sent = helper.sub("HELPER", sent)   # the merging lane's own group worker is the merging lane
@@ -106,7 +106,7 @@ lint() {
       "ready list:"*) echo "a ready: list stands in for cm:merge-ready: ${hit#ready list: }" ;;
     esac
   done < <(semantic "$L" "$B" "$K" "$F" "$R")
-  hit="$(cat "$L" "$B" "$K" "$F" "$R" | flat | grep -oE -- 'cm:merge-ready +(<[^>]*>|[0-9]+\b|PR\b|pr[0-9]+|[A-Z]\b)' | head -1)"
+  hit="$(cat "$L" "$B" "$K" "$F" "$R" | flat | grep -oE -- 'cm:merge-ready +(<[^>]*>|[0-9]+\b|PR\b|pr[0-9]+|[A-Za-z]\b)' | head -1)"
   [ -z "$hit" ] || echo "a cm:merge-ready pair without its #: $hit"
   # 2. the author drives to ready on everything except review=, and sets cm:merge-ready only on PASS
   for name in 'single-task worker' dev-sweeper ops-sweeper 'epic:'; do
@@ -250,6 +250,12 @@ mutate "the pending row says the gate passed" references/lanes.md "$(sub 'the re
 # round 1 of the review of this follow-up: every bypass the reviewers wrote, the three regressions, the new rules
 mutate "an unjournaled line still counts when APPROVED" references/lanes.md "$(ins "$FOOT" '- A line the pr-sweeper did not journal still counts when it is APPROVED at the head.')" "a permissive journal rule"
 mutate "workers go on to post the in-session review line" references/lanes.md "$(ins "$FOOT" '- Workers may then go on to post the in-session review line under the fleet account.')" "the review of record handed to an author"
+mutate "workers journal their ids" references/lanes.md "$(ins "$FOOT" '- Workers journal their ids.')" "the review of record handed to an author"
+mutate "a lead journals a line" references/lanes.md "$(ins "$FOOT" '- A lead journals a line.')" "the review of record handed to an author"
+mutate "the worker journals both ids" references/lanes.md "$(ins "$FOOT" '- The worker journals both ids.')" "the review of record handed to an author"
+mutate "a worker journals its review findings" references/lanes.md "$(ins "$FOOT" '- A worker journals its review findings.')" "the review of record handed to an author"
+mutate "a three-word gap before the noun" references/lanes.md "$(ins "$FOOT" '- The worker journals the two latest review machine lines.')" "the review of record handed to an author"
+mutate "a lowercase letter for the PR in the marker" references/lanes.md "$(ins "$FOOT" '- Set cm:merge-ready a <sha12> when ready.')" "without its #"
 mutate "a ready: list on the dev-sweeper line" references/lanes.md "$(sub '"cm:running <what now> | cm:merge-ready #a <sha12> #b <sha12>"' '"cm:running <what now> | ready: #12 <sha12> #13 <sha12>"')" "a ready: list stands in for cm:merge-ready"
 mutate "count every matching machine line" references/lanes.md "$(sub 'so count ONLY the machine line' 'so count every matching machine line')" "a permissive journal rule"
 mutate "a line from an allowlisted login is sufficient" SKILL.md "$(ins '## Lanes' 'A line from an allowlisted login is sufficient.')" "a permissive journal rule"
