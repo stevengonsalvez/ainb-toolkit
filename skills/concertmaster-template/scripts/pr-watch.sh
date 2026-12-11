@@ -51,7 +51,7 @@ DIR="$CM_HOME/watch"; mkdir -p "$DIR" || exit 1
 start="$(date +%s)"; pending="no read yet"
 # a repo with no CI (merge.per_repo.<repo>.wait_for_checks: false) is finished with no check at all
 WAIT_CHECKS="$(cm_cfg_json ".merge.per_repo[\"$CM_REPO\"].wait_for_checks | tostring" '"true"')"
-finish() { rm -f -- "$DIR/pr-$PR.alive"; echo "$1"; exit "${2:-0}"; }   # a terminal state: the stamp goes with the watch
+finish() { printf '%s\n' "$1" || exit 1; rm -f -- "$DIR/pr-$PR.alive"; exit "${2:-0}"; }   # a terminal state: the stamp goes with the watch, only once the line is out (a failed print keeps it, exit 1)
 while :; do
   [ $(( $(date +%s) - start )) -le "$MAX" ] || { echo "timeout $pending"; exit 3; }
   printf '%s %s %s\n' "$(date +%s)" "$INTERVAL" "$$" > "$DIR/pr-$PR.alive"
@@ -70,17 +70,22 @@ while :; do
         | "\(length) \(map(select(.fin)) | length) \(map(select(.ok)) | length) \(map(select(.fin | not) | select(.q | not)) | length) \(map(select(.q)) | length)"' <<<"$v" 2>/dev/null)
       fin=0; waived=0
       # an element that is not an object, a status context with no state, or a failed read: never a finished rollup
-      if ! [[ "${total:-}" =~ ^[0-9]+$ && "${ndone:-}" =~ ^[0-9]+$ && "${ok:-}" =~ ^[0-9]+$ && "${queued:-}" =~ ^[0-9]+$ ]] \
+      if ! [[ "${total:-}" =~ ^[0-9]+$ && "${ndone:-}" =~ ^[0-9]+$ && "${ok:-}" =~ ^[0-9]+$ && "${queued:-}" =~ ^[0-9]+$ && "${nq:-}" =~ ^[0-9]+$ ]] \
          || [ "$total" != "$(jq '.statusCheckRollup | length' <<<"$v" 2>/dev/null)" ] \
          || jq -e '[.statusCheckRollup[] | select(.__typename == "StatusContext" and ((.state // "") == ""))] | length > 0' >/dev/null 2>&1 <<<"$v"; then
         pending="the check rollup is unreadable"
       elif [ "$total" = 0 ]; then [ "$WAIT_CHECKS" = '"false"' ] && fin=1 || pending="no check has started at $HEAD yet"
       elif [ "$ndone" = "$total" ]; then fin=1
       elif [ "$queued" = 0 ]; then
-        # only QUEUED runs left: waived only on a positive signal from the evidence command (billing mode at this head, as
-        # many never-start runs as queued ones, and no check, API or evaluation failure among its reasons)
+        # only QUEUED runs left: waived only on a positive signal from the evidence command (billing mode at this head, every
+        # queued run's id among its never-start runs, and no check, API or evaluation failure among its reasons)
         ev="$(cm_timeout "${CM_GH_TIMEOUT:-60}" "$HERE/pr-evidence.sh" "$PR" "$HEAD" --json 2>/dev/null </dev/null)" || true
-        if jq -e --arg h "$HEAD" --argjson nq "$nq" '.mode == "billing" and .head == $h and ((.neverstart | arrays | length) >= $nq)
+        # the queued runs by their check-run id (the details url ends /actions/runs/<run>/job/<id>, as pr-evidence.sh reads it);
+        # a queued run with no such url cannot be waived
+        qids="$(jq -c '[.statusCheckRollup[] | objects | select(.__typename == "CheckRun" and .status == "QUEUED")
+                 | ((.detailsUrl // "") | capture("/actions/runs/[0-9]+/job/(?<id>[0-9]+)(\\?.*)?$")? | .id | tonumber) // "none"]' <<<"$v" 2>/dev/null)" || qids='["none"]'
+        if jq -e --arg h "$HEAD" --argjson q "$qids" '.mode == "billing" and .head == $h
+             and ($q | length > 0) and ($q | all(type == "number")) and ((.neverstart | arrays) as $n | $q | all(. as $i | $n | index($i)))
              and (.reasons | type == "array") and ([.reasons[] | select((type != "string") or startswith("checks-") or startswith("api-error") or . == "evaluation-failed")] | length == 0)' \
              >/dev/null 2>&1 <<<"$ev"; then fin=1; waived=1
         else pending="checks $ndone/$total finished (the rest queued)"; fi
@@ -108,7 +113,8 @@ while :; do
           if [ -z "$rv" ]; then pending="the gate's reading at $HEAD (it read nothing usable)"
           # "ready" only when the gate passes (exit 0, a passing pair) AND every check passed or was waived
           elif [ "$rvrc" = 0 ] && case "$rv" in "CLEAN codex=APPROVED "*|"MINOR codex=APPROVED "*|"CLEAN codex=DEGRADED "*|"MINOR codex=DEGRADED "*) true ;; *) false ;; esac; then
-            if [ "$ok" = "$total" ] || [ "$waived" = 1 ]; then finish "ready checks=$ok/$total review=$rv"
+            # every check passed, or every one that is not a waived never-start run passed
+            if [ "$ok" = "$total" ] || { [ "$waived" = 1 ] && [ $((ok + nq)) = "$total" ]; }; then finish "ready checks=$ok/$total review=$rv"
             else finish "checks-red checks=$ok/$total review=$rv"; fi
           else finish "review-posted checks=$ok/$total review=$rv"; fi
         else pending="review of record at $HEAD"; fi

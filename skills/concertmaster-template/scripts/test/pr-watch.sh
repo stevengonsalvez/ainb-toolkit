@@ -86,6 +86,9 @@ ALLOK='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]'
 pr OPEN "$H" "$ALLOK" "in-session review: /codex:review APPROVED at $H"
 OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC/$OUT" = "0/ready checks=1/1 review=CLEAN codex=APPROVED head=$H" ] && pass "every check passed and a passing reading at the head is ready" || fail "ready" "$RC/$OUT"
+"$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 >/dev/full 2>/dev/null; RC=$?
+[ "$RC" = 1 ] && [ -s "$CM_HOME/watch/pr-7.alive" ] && pass "a terminal line that cannot be printed exits 1 and keeps the stamp (watch-check still sees the watch)" || fail "full stdout" "rc=$RC"
+rm -f -- "$CM_HOME/watch/pr-7.alive"
 pr OPEN "$H" "$DONE" "in-session review: /codex:review APPROVED at $H"
 OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC/$OUT" = "0/checks-red checks=1/2 review=CLEAN codex=APPROVED head=$H" ] && pass "a failed check with a passing review is checks-red, never ready" || fail "checks-red" "$RC/$OUT"
@@ -101,7 +104,8 @@ OUT="$(CM_CONFIG="$ROOT/config-noci.yaml" "$FAKE/pr-watch.sh" 7 "$H" --interval 
 pr OPEN "" "$DONE" "in-session review: /codex:review APPROVED at $H"
 OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'head is unreadable' <<<"$OUT" && pass "an OPEN PR with no head is pending, never head-moved" || fail "null head" "$RC/$OUT"
-QUEUED='[{"__typename":"CheckRun","status":"QUEUED","conclusion":null}]'
+JOB=https://github.com/acme/app/actions/runs/77/job
+QUEUED='[{"__typename":"CheckRun","status":"QUEUED","conclusion":null,"detailsUrl":"'"$JOB"'/5001"}]'
 pr OPEN "$H" "$QUEUED" "in-session review: /codex:review APPROVED at $H"
 evidence() { printf '#!/usr/bin/env bash\ncat <<'"'"'J'"'"'\n%s\nJ\n' "$1" > "$FAKE/pr-evidence.sh"; chmod +x "$FAKE/pr-evidence.sh"; }
 evidence "{\"result\":\"NOT_READY\",\"mode\":\"billing\",\"head\":\"$H\",\"neverstart\":[5001],\"reasons\":[\"review=x\"]}"
@@ -110,6 +114,25 @@ OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 evidence "{\"result\":\"NOT_READY\",\"mode\":\"billing\",\"head\":\"$H\",\"neverstart\":[5001],\"reasons\":[\"checks-not-finished=tests\"]}"
 OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'the rest queued' <<<"$OUT" && pass "a QUEUED run the evidence command still waits on keeps the watch waiting" || fail "queued kept" "$RC/$OUT"
+# the waiver is bound to the queued run's id, at this head, in billing mode, and never covers a red run beside it
+waive() { evidence "{\"result\":\"NOT_READY\",\"mode\":\"$1\",\"head\":\"$2\",\"neverstart\":$3,\"reasons\":[\"review=x\"]}"; }
+while IFS='|' read -r mode hd ns ck why; do
+  waive "$mode" "$hd" "$ns"; pr OPEN "$H" "$ck" "in-session review: /codex:review APPROVED at $H"
+  OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+  [ "$RC" = 3 ] && grep -q 'the rest queued' <<<"$OUT" && pass "no waiver: $why" || fail "waiver: $why" "$RC/$OUT"
+done <<ROWS
+billing|$H|[5001]|[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"$JOB/8888"}]|a queued run whose id is not a never-start run
+billing|$H|["x",null]|$QUEUED|never-start ids that are not numbers
+billing|$H|[5001]|[{"__typename":"CheckRun","status":"QUEUED"}]|a queued run with no details url
+billing|$H|["none"]|[{"__typename":"CheckRun","status":"QUEUED"}]|a queued run with no id, even against a never-start list naming "none"
+billing|$H|[5001]|[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"$JOB/5001/x"}]|a details url that does not end in the job id
+normal|$H|[5001]|$QUEUED|evidence in normal mode
+billing|$H2|[5001]|$QUEUED|evidence read at another head
+ROWS
+waive billing "$H" '[5001]'
+pr OPEN "$H" '[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"'"$JOB"'/5001"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]' "in-session review: /codex:review APPROVED at $H"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^checks-red checks=0/2' <<<"$OUT" && pass "a waived never-start run beside a failed one is checks-red, never ready" || fail "waiver and red" "$RC/$OUT"
 "$W" 7 "$H" --max 7200 >/dev/null 2>&1; [ $? = 2 ] && pass "--max over 3600 is refused" || fail "max cap" "not 2"
 # round 2 of the review: only a positive waiver; garbled rollups and gate readings stay pending
 for ev in "{\"result\":\"NOT_READY\",\"reasons\":[\"evaluation-failed\"]}" \
