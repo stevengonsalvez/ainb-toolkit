@@ -146,7 +146,7 @@ jq '.lanes = []' "$L2" > "$L2.n" && mv "$L2.n" "$L2"
 OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
 has 'IDLE-WITH-WORK pr-sweeper local agent=claude quiet=500m limit=60m queued=1' && pass "a ledger lanes array does not abort the check" || fail "lanes array" "rc=$RC $OUT"
 
-# round 2 of the review (#255, ruling cm-i221): each case below failed before its fix
+# round 2 of the review (#255): each case below failed before its fix
 # 1. a busy sibling terminal must not hide a quiet lead (the reviewer's fixture: lead quiet 500 min, child quiet 1 min)
 led '{"w-pr": {"standing": true, "state": "running", "lane": "pr-sweeper", "host": "local", "path": "/w/acme/pr-sweeper", "terminal": "term_lead"}}'
 printf '{"ok": true, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "handle": "term_lead", "lastOutputAt": %s},
@@ -178,6 +178,56 @@ OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
 printf '{"ok": true, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "lastOutputAt": %s}]}}' "$((NOW + 90000))" > "$FX/term-local.json"
 OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
 has 'QUIET-UNKNOWN w-pr local queued=1 lastOutputAt-in-the-future' && pass "lastOutputAt 90 s ahead is past the grace: QUIET-UNKNOWN" || fail "future 90s" "rc=$RC $OUT"
+
+# round 3 of the review (#255), carried here: a garbled field is UNREAD, a handle two rows claim is UNREAD, the known limit
+row() { printf '{"standing": true, "state": "running", "lane": "pr-sweeper", "host": "local", "path": "/w/acme/pr-sweeper"%s}' "$1"; }
+term local "/w/acme/pr-sweeper=claude=1"
+for c in 'lane:false|"lane": false|lane not a string' 'lane:blank|"lane": "  "|empty lane' \
+         'terminal:array|"terminal": ["term_a"]|terminal not a string' 'terminal:number|"terminal": 5|terminal not a string' \
+         'terminal:blank|"terminal": " "|empty terminal' 'host:false|"host": false|host not a string' 'host:blank|"host": " "|empty host'; do
+  IFS='|' read -r name field why <<<"$c"
+  led "{\"w-pr\": $(row ", $field")}"   # a repeated key: jq reads the last one, so the field overrides the row's default
+  OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+  has "UNREAD w-pr: $why" && [ "$RC" = 3 ] && pass "$name is UNREAD ($why), never skipped or widened" || fail "$name" "rc=$RC $OUT"
+done
+led "{\"w-a\": $(row ', "terminal": "term_x"'), \"w-b\": $(row ', "terminal": "term_x"' | sed 's#/w/acme/pr-sweeper#/w/acme/other#')}"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'UNREAD w-a: terminal term_x claimed by two rows' && has 'UNREAD w-b: terminal term_x claimed by two rows' && [ "$RC" = 3 ] && pass "a handle two live rows claim is UNREAD for both" || fail "dup handle" "rc=$RC $OUT"
+led '{"w-one": {"standing": false, "state": "running", "lane": "", "host": "local", "path": "/w/acme/one"}}'
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+[ -z "$OUT" ] && [ "$RC" = 0 ] && pass "a garbled field on a row this check never judges (non-standing, not cli_only) is not reported" || fail "below filter" "rc=$RC $OUT"
+# the not-found suffix only when the handle is absent from the host's list
+led "{\"w-pr\": $(row ', "terminal": "term_lead"')}"
+printf '{"ok": true, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": null, "handle": "term_lead", "lastOutputAt": %s}]}}' "$(min 1)" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'NO-AGENT w-pr local queued=1' && [ "$RC" = 1 ] && pass "a ledger handle listed without an agent is a plain NO-AGENT, not not-found" || fail "listed no agent" "rc=$RC $OUT"
+# known limit (documented in the script header): the ledger handle names a busy sibling, so a quiet lead reads as fine
+led "{\"w-pr\": $(row ', "terminal": "term_child"')}"
+printf '{"ok": true, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "handle": "term_lead", "lastOutputAt": %s},
+  {"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "handle": "term_child", "lastOutputAt": %s}]}}' "$(min 500)" "$(min 1)" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+[ -z "$OUT" ] && [ "$RC" = 0 ] && pass "known limit pinned: a ledger handle that names a busy sibling hides the quiet lead (header says so)" || fail "known limit" "rc=$RC $OUT"
+
+# round 1 of the review of the event wake PR
+led "{\"w-pr\": $(row ', "host": "local\n"')}"
+term local "/w/acme/pr-sweeper=claude=500"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'UNREAD w-pr: host not a plain name' && [ "$RC" = 3 ] && pass "a host with a newline is UNREAD, never unjudged" || fail "host newline" "rc=$RC $OUT"
+led "{\"w-a\": $(row ', "terminal": "term_x"'), \"w-b\": $(row ', "terminal": "term_x", "host": "host-a"' | sed 's#/w/acme/pr-sweeper#/w/acme/other#')}"
+term local "/w/acme/pr-sweeper=claude=1"; term host-a "/w/acme/other=claude=1"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+! grep -q 'claimed by two rows' <<<"$OUT" && pass "the same handle on two hosts is two terminals, not a duplicate" || fail "dup hosts" "rc=$RC $OUT"
+led "{\"w-a\": $(row ', "terminal": "term_x"'), \"w-b\": $(row ', "terminal": "term_x", "state": "asleep"' | sed 's#/w/acme/pr-sweeper#/w/acme/other#')}"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+! grep -q 'claimed by two rows' <<<"$OUT" && pass "an asleep row does not make a live row's handle a duplicate" || fail "dup live" "rc=$RC $OUT"
+led "{\"w-pr\": $(row ', "terminal": "term_lead"')}"
+printf '{"ok": true, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": null, "handle": "term_lead", "lastOutputAt": %s},
+  {"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "handle": "term_child", "lastOutputAt": %s}]}}' "$(min 1)" "$(min 1)" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'NO-AGENT w-pr local queued=1' && [ "$RC" = 1 ] && pass "a listed ledger handle with no agent, beside a live sibling, is a plain NO-AGENT" || fail "listed beside sibling" "rc=$RC $OUT"
+printf '{"ok": true, "result": {"terminals": []}}' > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'NO-AGENT w-pr local queued=1 ledger-terminal-term_lead-not-found' && pass "a missing handle on a host with no agent terminals says not-found" || fail "missing no agents" "rc=$RC $OUT"
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
