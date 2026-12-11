@@ -163,6 +163,10 @@ check "--model claude-opus-5-5 against a sonnet pane: not ok" test "$(rc "$SV" c
 check "--model claude- (empty after the prefix): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model claude-)" = 2
 check "--model 'sonnet.*' (a regex): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model 'sonnet.*')" = 2
 check "--effort 'h.*': refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --effort 'h.*')" = 2
+check "--model 5.5 (no family): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model 5.5)" = 2
+check "--model net-5.5 (not a model family): refused, exit 2" test "$(rc "$SV" check --file "$P/banner.txt" --model net-5.5)" = 2
+check "--effort HIGH reads as high: ok" test "$(rc "$SV" check --file "$P/banner.txt" --effort HIGH)" = 0
+check "--model Sonnet-5.5 reads as sonnet-5.5: ok" test "$(rc "$SV" check --file "$P/banner.txt" --model Sonnet-5.5)" = 0
 check "--model/--effort override: opus pane at high verifies as opus-4.7" test "$(rc "$SV" check --file "$P/opus.txt" --model opus-4.7)" = 0
 check "banner, then an error, then a shell prompt (Claude died): not ok" test "$(rc "$SV" check --file "$P/crashed-banner.txt")" = 1
 check "status line, then a bash error, then a bash prompt (no space before \$): not ok" test "$(rc "$SV" check --file "$P/exited-status.txt")" = 1

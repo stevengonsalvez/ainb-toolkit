@@ -212,7 +212,9 @@ case "$cmd" in
     fi
     # the model is matched as a regex after norm_model: a value that normalises to nothing (`claude-`) or holds anything but
     # letters, digits, dots and dashes would match any model line, so it is refused before any regex is built
-    [[ "$(norm_model "$model")" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { cm_warn "spawn-verify: bad model '$model' (letters, digits, dots and dashes after the claude- prefix)"; exit 2; }
+    model="$(printf '%s' "$model" | tr '[:upper:]' '[:lower:]')"; effort="$(printf '%s' "$effort" | tr '[:upper:]' '[:lower:]')"
+    [[ "$(norm_model "$model")" =~ ^(sonnet|opus|haiku|fable)-[0-9]+(\.[0-9]+)?$ ]] \
+      || { cm_warn "spawn-verify: bad model '$model' (a family and a version, such as sonnet-5.5 or claude-sonnet-5-5)"; exit 2; }
     [[ "$effort" =~ ^[a-z]+$ ]] || { cm_warn "spawn-verify: bad effort '$effort'"; exit 2; }
     if [ -n "$file" ]; then
       [ -r "$file" ] || { cm_warn "spawn-verify: cannot read $file"; exit 2; }
