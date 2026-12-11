@@ -7,11 +7,13 @@
 #
 # Each watch writes $CM_HOME/watch/<name>.alive as `<epoch> <interval seconds> <pid>` on every pass
 # (scripts/lane-watch.sh, scripts/pr-watch.sh). A watch is
-#   alive    its stamp is younger than 2 x its interval plus 60 s
-#   DEAD     its stamp is older: `WATCH DEAD <name> last=<age>s: re-arm it`
+#   alive    its stamp parses (three whole numbers: epoch, interval over 0, pid), is younger than 2 x its interval plus
+#            60 s, is not more than 60 s in the future, and its pid is a live process on this host
+#   DEAD     anything else: `WATCH DEAD <name> last=<age>s|unreadable|clock-skew|process-gone: re-arm it`
 #   MISSING  lane-watch has never written a stamp: `WATCH MISSING lane-watch: arm it`
-# A pr-<n> watch whose PR is finished removes nothing here: the watch itself exits on a merge or close and its stamp
-# ages out after one report. The check only reads; arming a watch is the concertmaster's own act (a background shell in
+# A pr-<n> watch removes its own stamp when it ends on a terminal state (merged, closed, head moved, ready, review
+# posted, error), so a finished PR is never reported; a pr watch that timed out leaves its stamp, which ages into DEAD
+# (re-arm it). Which PRs should have a watch is not known here: a pr watch that was never armed is not reported. The check only reads; arming a watch is the concertmaster's own act (a background shell in
 # its session, so that the watch's exit wakes that session; cron cannot do that).
 # Exit: 0 all alive; 1 a watch is dead or missing; 2 usage.
 set -uo pipefail
@@ -24,9 +26,15 @@ if [ ! -s "$DIR/lane-watch.alive" ]; then echo "WATCH MISSING lane-watch: arm it
 for f in "$DIR"/*.alive; do
   [ -e "$f" ] || continue
   name="$(basename "$f" .alive)"
-  read -r at iv _ < "$f" 2>/dev/null || { at=""; iv=""; }
-  case "$at$iv" in ''|*[!0-9]*) echo "WATCH DEAD $name last=unreadable: re-arm it"; bad=1; continue ;; esac
+  at=""; iv=""; pid=""; extra=""
+  read -r at iv pid extra < "$f" 2>/dev/null || true
+  if ! [[ "$at" =~ ^[0-9]+$ && "$iv" =~ ^[1-9][0-9]*$ && "$pid" =~ ^[1-9][0-9]*$ && -z "$extra" ]]; then
+    echo "WATCH DEAD $name last=unreadable: re-arm it"; bad=1; continue
+  fi
   age=$((now - at))
-  [ "$age" -le $((2 * iv + 60)) ] || { echo "WATCH DEAD $name last=${age}s: re-arm it"; bad=1; }
+  if [ "$age" -lt -60 ]; then echo "WATCH DEAD $name last=clock-skew (stamp $(( -age ))s in the future): re-arm it"; bad=1
+  elif [ "$age" -gt $((2 * iv + 60)) ]; then echo "WATCH DEAD $name last=${age}s: re-arm it"; bad=1
+  elif ! kill -0 "$pid" 2>/dev/null; then echo "WATCH DEAD $name last=process-gone (pid $pid): re-arm it"; bad=1
+  fi
 done
 exit "$bad"
