@@ -147,6 +147,10 @@ hosts:
   per_host:
     local: { role: general, maxWorkers: 6 }
     # build-mac: { role: native, maxWorkers: 2, hostname: build-mac }
+    # cli-box: { role: general, maxWorkers: 4, cli_only: true }
+    # cli_only: true = the fleet CLI reaches this host and ssh never does (a fleet that wrote ssh: false means this). [script]
+    # lane-health.sh then does not probe it (no "did not answer" every tick) and scripts/lane-wake-check.sh judges its lanes
+    # through the fleet CLI. Env CM_CLI_ONLY_HOSTS (space separated) wins.
     # hostname = what `hostname -s` prints on that host (case is ignored, a FQDN is cut to its short name).
     # Set it for every remote host: teardown.sh runs `hostname -s` over ssh and refuses ("ssh target is not
     # host <h>") when the answer differs from this key; with no key the host's own name (the Plugly

@@ -764,6 +764,15 @@ case "$MODE" in
         | $r + ($c | {live, health, resumeAttempts, lastStopAt, lastStopCause, stopHistory} | with_entries(select(.value != null))))' \
       "$TMP/rows.json" > "$TMP/rows.n.json" && mv "$TMP/rows.n.json" "$TMP/rows.json" ;;
 esac
+# hosts.per_host.<h>.cli_only: reachable by the fleet CLI and never by ssh, so no process scan can run there. Their rows are
+# left out of this check (never "not judged" every tick) and named once on stderr; scripts/lane-wake-check.sh judges those
+# lanes through the fleet CLI.
+CLI_ONLY="$(cm_cli_only_hosts | tr '\n' ' ')"
+if [ -n "${CLI_ONLY// /}" ] && [ "$MODE" != sleep ] && [ "$MODE" != wake ]; then
+  jq --arg co " $CLI_ONLY" 'map(select((" " + (.host // "local") + " ") as $h | ($co + " ") | contains($h) | not))' "$TMP/rows.json" > "$TMP/rows.n.json" \
+    && mv "$TMP/rows.n.json" "$TMP/rows.json"
+  echo "lane-health: cli_only host(s) not scanned (no ssh, hosts.per_host.<h>.cli_only):$CLI_ONLY; scripts/lane-wake-check.sh judges their lanes" >&2
+fi
 case "$MODE" in sleep|wake)
   jq -e --arg t "$TARGET" 'any(.[]; .id == $t)' "$TMP/rows.json" >/dev/null 2>&1 || { cm_warn "lane-health.sh $MODE: no live ledger worker \"$TARGET\""; exit 1; }
   jq --arg t "$TARGET" 'map(select(.id == $t))' "$TMP/rows.json" > "$TMP/rows.n.json" && mv "$TMP/rows.n.json" "$TMP/rows.json" ;;
@@ -779,7 +788,7 @@ if [ "$MODE" = all ] || [ "$MODE" = wake ]; then
       | jq -r '.result.hosts[]? | if (.kind // "") == "local" or .name == "this machine" then "local" else (.name // empty) end' >> "$TMP/hosts.txt" 2>/dev/null || true
   fi
 fi
-IGNORE_HOSTS="${CM_HEALTH_IGNORE_HOSTS-$(cm_cfg .health.ignore_hosts)}"
+IGNORE_HOSTS="${CM_HEALTH_IGNORE_HOSTS-$(cm_cfg .health.ignore_hosts)} $CLI_ONLY"
 sort -u "$TMP/hosts.txt" | grep -v '^$' | while IFS= read -r h; do
   case " $IGNORE_HOSTS " in *" $h "*) ;; *) printf '%s\n' "$h" ;; esac
 done > "$TMP/hosts.u" || true
