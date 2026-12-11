@@ -232,6 +232,10 @@ recommended option, and ends its turn. The answer arrives as a typed message.
   the marker while a CHANGES REQUESTED or BLOCK is open on it. A lead reads the verdict within the hour and relays it once
   per comment id. Why: a PR sat at merge-ready for a CHANGES REQUESTED the worker had not read while
   it worked on its next PR.
+- One heavy run at a time per terminal: never run a whole test directory, a build and a review in parallel inside one
+  terminal or one subagent fan-out. Each agent terminal may be capped in memory (`health.terminal_mem_gb`, 4 GiB on fleets
+  that set one) and a terminal over it is killed with its agent. Keep one gate checkout per repo, switched per head, and
+  install dependencies only when a lockfile changed.
 - Never merge unless this brief says you are the merger. Never deploy staging or
   production. Never change shared infrastructure (databases, secrets, hosting)
   outside the reviewed pipeline.
@@ -357,8 +361,8 @@ under another project.
    Never put a secret, a token or project data in a lesson. `scripts/lessons-recon.sh` reads these
    lines daily (SKILL.md § The tick, lessons loop); up to `lessons.per_lane_per_day` lessons per lane
    per day count, a gap needs `lessons.min_lessons` lessons or one marked `[failure]`, and an id listed
-   in the project's lessons blocklist (`lessons.rejected_file`) is dropped. The concertmaster turns the
-   clusters into one skill PR and nudges you once ("re-read <section>"): re-read that section then.
+   in the project's lessons blocklist (`lessons.rejected_file`) is dropped. The concertmaster has a single-task
+   worker turn the clusters into one skill PR (a lead's own lessons PR, hard rule 25, is a separate case) and nudges you once ("re-read <section>"): re-read that section then.
    5c. Review relay: check every child PR each pass and relay a CHANGES REQUESTED or BLOCK to the
    worker (§ Relaying review verdicts).
 6. Never writes prod data, never merges, never deploys, never flips a flag on prod.

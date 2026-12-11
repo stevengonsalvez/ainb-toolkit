@@ -258,6 +258,17 @@ check "(c) a name that does not resolve and a failing host key are told apart, e
   '[ "$(jq -r ".hosts[] | select(.host == \"host-m\") | .kind" <<<"$OUT")" = unresolvable ] && jq -r ".hosts[] | select(.host == \"host-m\") | .hint" <<<"$OUT" | grep -q "does not resolve: stale name in config, check hosts" && [ "$(jq -r ".hosts[] | select(.host == \"host-g\") | .kind" <<<"$OUT")" = hostkey ] && jq -r ".hosts[] | select(.host == \"host-g\") | .hint" <<<"$OUT" | grep -q "host key verification failed"' "$OUT"
 check "(d) done, retired and cm:done workers on a host that did not answer are not reported; a standing lead with a cm:done comment is" \
   '[ "$(jq -r "[.sessions[] | select(.host == \"host-m\" or .host == \"host-g\") | .name] | sort | join(\",\")" <<<"$OUT")" = "k1,k2,lead-c,lead-d,lead-g" ]' "$(jq -c '[.sessions[] | [.name, .host, .word]]' <<<"$OUT")"
+# hosts.per_host.<h>.cli_only (#247 P-S10): a host the fleet CLI reaches and ssh never does is not probed and its lanes are
+# left out (never "did not answer" every tick); stderr names it once
+OUTCO="$(CM_CLI_ONLY_HOSTS=host-g lhj --all --no-write)"
+check "cli_only host: not probed, its lanes left out, named once on stderr" \
+  '[ -z "$(jq -c ".hosts[] | select(.host == \"host-g\")" <<<"$OUTCO")" ] && [ -z "$(jq -c ".sessions[] | select(.host == \"host-g\")" <<<"$OUTCO")" ] && [ -n "$(jq -c ".sessions[] | select(.host == \"host-m\")" <<<"$OUTCO")" ] && grep -q "cli_only host(s) not scanned.*host-g" "$ROOT/lh.err"' \
+  "$(jq -c '[.hosts[].host]' <<<"$OUTCO") $(cat "$ROOT/lh.err")"
+# the cli_only match is on the whole name: a configured host named "x host-m" (a space in it) never hides host-m
+sed 's/^    host-e: { hostname: Alpha-Laptop-5 }$/    host-e: { hostname: Alpha-Laptop-5 }\n    "x host-m": { cli_only: true }/' "$ROOT/config.yaml" > "$ROOT/cfg-co.yaml"
+OUTCO2="$(CM_CONFIG="$ROOT/cfg-co.yaml" lhj --all --no-write)"
+check "cli_only host: a name that contains another host's name hides only itself" \
+  'grep -q "x host-m" "$ROOT/cfg-co.yaml" && [ -n "$(jq -c ".sessions[] | select(.host == \"host-m\")" <<<"$OUTCO2")" ]' "$(jq -c '[.sessions[].host] | unique' <<<"$OUTCO2")"
 check "(d) retired work that is running again is still reported (it is not expected to run, but it does)" \
   '[ "$(word "$OUT" w-retired-2)" = unknown ] && meaning "$OUT" w-retired-2 | grep -q "retired work came back"'
 V="$("$SCRIPTS/cm-status.sh" 2>&1)"; VRC=$?

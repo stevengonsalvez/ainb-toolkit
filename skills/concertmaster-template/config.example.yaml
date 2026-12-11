@@ -147,6 +147,10 @@ hosts:
   per_host:
     local: { role: general, maxWorkers: 6 }
     # build-mac: { role: native, maxWorkers: 2, hostname: build-mac }
+    # cli-box: { role: general, maxWorkers: 4, cli_only: true }
+    # cli_only: true = the fleet CLI reaches this host and ssh never does (a fleet that wrote ssh: false means this). [script]
+    # lane-health.sh then does not probe it (no "did not answer" every tick) and scripts/lane-wake-check.sh judges its lanes
+    # through the fleet CLI. Env CM_CLI_ONLY_HOSTS (space separated) wins.
     # hostname = what `hostname -s` prints on that host (case is ignored, a FQDN is cut to its short name).
     # Set it for every remote host: teardown.sh runs `hostname -s` over ssh and refuses ("ssh target is not
     # host <h>") when the answer differs from this key; with no key the host's own name (the Plugly
@@ -209,6 +213,9 @@ tick:
     - { name: waiting, cmd: 'scripts/waiting.sh', requires: [python3, cli] }
     - { name: runtime-check, cmd: 'scripts/runtime-check.sh', requires: [cli] }
     - { name: lane-health, cmd: 'scripts/lane-health.sh --all --act', requires: [cli] }
+    # lane-wake-check and host-health are new in #247: a config copied before them has neither step, add both lines
+    - { name: lane-wake-check, cmd: 'scripts/lane-wake-check.sh', requires: [cli] }   # a standing lane with queued work, quiet past 2 x its loop
+    - { name: host-health, cmd: 'scripts/host-health.sh' }   # disk, load and memory per host
     - { name: followups-reconcile, needs: [discover], cmd: 'scripts/followups.sh reconcile < "$CM_HOME/last-discover.json"' }
     - { name: followups-escalate, cmd: 'scripts/followups.sh escalate', requires: [gh] }
     - { name: followups-report, cmd: 'scripts/followups.sh report' }
@@ -266,6 +273,9 @@ health:
   running_seconds: 120             # a transcript written this recently counts as running (no busy footer needed)
   unknown_idle_minutes: 60         # an unknown worker (not in the ledger, merged, clean) is put to sleep only when its transcript is this old
   resume_reset_hours: 6            # a session healthy this long after its one auto-resume gets one try again at its next stop
+  max_load_per_core: 2.0           # [script] scripts/host-health.sh: a 1 minute load per core over this is WARN load
+  min_mem_available_pct: 15        # [script] scripts/host-health.sh: MemAvailable under this share of MemTotal is WARN memory
+  terminal_mem_gb: 4               # the memory limit of ONE agent terminal where the fleet sets one (a terminal over it is killed with its agent): one heavy run at a time per terminal (references/lanes.md common footer)
   verify_seconds: 90               # how long a resume has to show one process on the id, the bypass footer and the same transcript
   run_budget_seconds: 540          # a pass starts a resume or a sleep only while its worst case still ends inside this many seconds from the start (the rest waits for the next pass), so it ends inside the tick's 600 s call
   probe_seconds: 150               # (at most 300; every host is probed at the same time, so the probe phase costs one bound, not their sum) the bound on one host probe (the scan of every process and a git status per worktree, local or over ssh). A loaded machine (load average 30 to 85) needs far more than a plain ssh call; a probe that still runs out marks that HOST as not checked, once, never every session on it. Env CM_HEALTH_PROBE_S
