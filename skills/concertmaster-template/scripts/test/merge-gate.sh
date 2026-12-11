@@ -857,10 +857,34 @@ rawrow "a newer row with a tab between fields" 'review #1 %s findings=9001\tline
 rawrow "a newer row with a double space between fields" 'review #1 %s findings=9001  line=9002'
 rawrow "a newer row with a leading zero on the number" 'review #01 %s findings=9001 line=9002'
 rawrow "a newer row spelled Review" 'Review #1 %s findings=9001 line=9002'
+rawrow "a newer row with an NBSP between the number and the sha" 'review #1\302\240%s findings=9001 line=9002'
+rawrow "a newer row with an NBSP between review and the number" 'review\302\240#1 %s findings=9001 line=9002'
+rawrow "a newer row with a colon after the number" 'review #1: %s findings=9001 line=9002'
+rawrow "a newer row with no space before the number" 'review#1 %s findings=9001 line=9002'
+rawrow "a newer row with a space inside the number" 'review # 1 %s findings=9001 line=9002'
+rawrow "a newer row with an @ before the sha" 'review #1 @%s findings=9001 line=9002'
+rawrow "a newer row with a letter after the number" 'review #1x %s findings=9001 line=9002'
+rawrow "a newer row with two spaces before the sha" 'review #1  %s findings=9001 line=9002'
+rawrow "a newer row with a space then a tab after the sha" 'review #1 %s \tfindings=9001 line=9002'
+rawrow "a newer row with a 9-hex sha" "review #1 ${H12:0:9} findings=9001 line=9002"
+rawrow "a newer row with its fields out of order" 'review #1 %s line=9002 findings=9001'
+rawrow "a newer row with no PR number" 'review %s findings=9001 line=9002'
+rawline() { # rawline <label> <whole row, printf format, %s is the sha12>: a newer row with its own timestamp form
+  JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+  # shellcheck disable=SC2059  # the format is the test's own row
+  printf "$2\n" "$H12" >> "$JN/pr-sweeper/journal.md"
+  expect "journal (j): $1 after an older passing row is NOT_READY (malformed)" 1 "malformed" "$EV" 1 "$H"
+}
+rawline "a newer row with a fractional timestamp" '2026-12-11T00:00:02.5Z review #1 %s findings=9001 line=9002'
+rawline "a newer row with a blank before the timestamp" ' 2026-12-11T00:00:02Z review #1 %s findings=9001 line=9002'
+rawline "a newer row with a lower-case t and z" '2026-12-11t00:00:02z review #1 %s findings=9001 line=9002'
 JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
 printf '2026-12-11T00:00:02Z review #12 %s findings=9001 line=9002\n' "$H12" >> "$JN/pr-sweeper/journal.md"
 printf '2026-12-11T00:00:03Z review #1 aaaaaaaaaaaa findings=9001 line=9002\n' >> "$JN/pr-sweeper/journal.md"
 expect "journal (j): newer rows for another PR (#12) or another head leave the older passing row deciding" 0 "MERGE_READY" "$EV" 1 "$H"
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+printf '2026-12-11T00:00:04Z cm:running reviewing #1 %s now\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+expect "journal (j): a newer status line that only says reviewing (not the word review) leaves the older passing row deciding" 0 "MERGE_READY" "$EV" 1 "$H"
 QURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1?x=1#issuecomment-9001"')"
 jcase "a url with a query string never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=NONE" "$LOCAL_GATES,$QURL,$CODEX_OK"
 TURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9001\nx"')"
