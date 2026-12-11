@@ -22,6 +22,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 [ $# -eq 0 ] || { case "$1" in -h|--help) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;; *) cm_warn "watch-check.sh: no arguments"; exit 2 ;; esac; }
 DIR="$CM_HOME/watch"; now="${CM_NOW_EPOCH:-$(date +%s)}"; bad=0
+# a live watch process: its command line names a watch (a reused pid is another program); kill -0 only where there is no /proc
+alive_watch() {
+  if [ -r "/proc/$1/cmdline" ]; then tr '\0' ' ' < "/proc/$1/cmdline" | grep -qE 'lane-watch|pr-watch'; else kill -0 "$1" 2>/dev/null; fi
+}
 if [ ! -s "$DIR/lane-watch.alive" ]; then echo "WATCH MISSING lane-watch: arm it (scripts/lane-watch.sh in a background shell)"; bad=1; fi
 for f in "$DIR"/*.alive; do
   [ -e "$f" ] || continue
@@ -31,10 +35,10 @@ for f in "$DIR"/*.alive; do
   if ! [[ "$at" =~ ^[0-9]+$ && "$iv" =~ ^[1-9][0-9]*$ && "$pid" =~ ^[1-9][0-9]*$ && -z "$extra" ]]; then
     echo "WATCH DEAD $name last=unreadable: re-arm it"; bad=1; continue
   fi
-  age=$((now - at))
+  at=$((10#$at)); iv=$((10#$iv)); age=$((now - at))   # 10#: a leading zero is decimal, never octal
   if [ "$age" -lt -60 ]; then echo "WATCH DEAD $name last=clock-skew (stamp $(( -age ))s in the future): re-arm it"; bad=1
   elif [ "$age" -gt $((2 * iv + 60)) ]; then echo "WATCH DEAD $name last=${age}s: re-arm it"; bad=1
-  elif ! kill -0 "$pid" 2>/dev/null; then echo "WATCH DEAD $name last=process-gone (pid $pid): re-arm it"; bad=1
+  elif ! alive_watch "$pid"; then echo "WATCH DEAD $name last=process-gone (pid $pid): re-arm it"; bad=1
   fi
 done
 exit "$bad"
