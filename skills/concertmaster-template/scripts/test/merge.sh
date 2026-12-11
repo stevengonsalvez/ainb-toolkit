@@ -125,7 +125,7 @@ refused_at_evidence "two JSON documents, one ready" '{"result":"MERGE_READY"} {"
 refused_at_evidence "a JSON array holding the value" '["MERGE_READY"]'
 refused_at_evidence "empty output" ''
 READY_V=READY; refused_at_evidence "ready_value READY and the output NOT_READY" 'NOT_READY'; unset READY_V
-READY_V=""; printf '\nNOT a ready line\n' > "$ROOT/ev.out"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
+READY_V=""; printf 'MERGE_READY\n' > "$ROOT/ev.out"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^REFUSED #12: evidence' <<<"$OUT" && ! grep -q '^merge' "$L" && pass "an empty ready_value is refused" || fail "empty ready" "rc=$RC $OUT"
 accepted_at_evidence() { # accepted_at_evidence <label> <output>
@@ -163,7 +163,7 @@ refused_merge_line "a pipe" "gh pr merge {pr} $PIN | cat"
 refused_merge_line "an & (a background job or &&)" "gh pr merge {pr} $PIN && echo done"
 refused_merge_line "a \$( substitution" "gh pr merge {pr} $PIN \$(echo x)"
 refused_merge_line "a backtick substitution" "gh pr merge {pr} $PIN \`echo x\`"
-refused_merge_line "a newline" "gh pr merge {pr} $PIN\ntouch $ROOT/x"
+refused_merge_line "a newline" "gh pr merge {pr}\ntouch $ROOT/x $PIN"
 refused_merge_line "a # in the env_prefix" "gh pr merge {pr} $PIN" "FOO=1 #"
 refused_merge_line "a ; in the env_prefix" "gh pr merge {pr} $PIN" "FOO=1; echo hi"
 refused_merge_line "a pin glued to another word" "gh pr merge {pr} x--match-head-commit {head}"
@@ -214,6 +214,9 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "bash $ROOT/bin/noisy.sh --match-head-commit {head}" "echo NOT_MERGED; exit 1"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && no_raw_bytes "$OUT" && pass "a failed merge command prints no escape, CR or token" || fail "merge noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
+cfg "$GOOD_E" "$GOOD_C" "false --match-head-commit {head}" "bash $ROOT/bin/noisy.sh"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && no_raw_bytes "$OUT" && pass "a failed verify after a failed merge command prints no escape, CR or token" || fail "verify-after-merge noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "bash $ROOT/bin/noisy.sh"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 4 ] && no_raw_bytes "$OUT" && pass "a failed verify prints no escape, CR or token" || fail "verify noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
