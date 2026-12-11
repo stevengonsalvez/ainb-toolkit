@@ -28,10 +28,14 @@ PR="${1:-}"; HEAD="${2:-}"; DRY=0
 [ "${CM_CFG_BROKEN:-0}" -eq 0 ] || { echo "REFUSED #$PR: config unreadable"; exit 1; }
 [[ "$CM_ORG" =~ ^[A-Za-z0-9._-]+$ && "$CM_REPO" =~ ^[A-Za-z0-9._-]+$ && "$CM_ORG$CM_REPO" != *..* ]] || { echo "REFUSED #$PR: org or repo is not a plain name"; exit 1; }
 fill() { local c="$1"; c="${c//\{pr\}/$PR}"; c="${c//\{head\}/$HEAD}"; c="${c//\{org\}/$CM_ORG}"; c="${c//\{repo\}/$CM_REPO}"; printf '%s' "$c"; }
-run() { # run <step> <command>: prints the step line, returns the command's exit code; output kept in $OUT
-  OUT="$(bash -c "$2" 2>&1)"; local rc=$?
-  return "$rc"
+run() { # run <command>: runs it by bash -c, returns its exit code; stdout and stderr together are kept in $OUT, never printed raw
+  OUT="$(bash -c "$1" 2>&1)"
 }
+# Whatever a command printed reaches a lead's context only through clean: newlines, escape sequences and every other
+# non-printable byte become a space or "?", and a GitHub token is masked. show cuts the result to 200 characters AFTER the mask,
+# so a token cut in half is never shown.
+clean() { printf '%s' "$1" | tr '\n\r' '  ' | LC_ALL=C tr -c '[:print:]' '?' | sed -E 's/(gh[pousr]|github_pat)_[A-Za-z0-9_]{10,}/gh?_***/g'; }
+show() { clean "$1" | cut -c1-200; }
 
 # The merge line is checked before any gate runs. Both parts are run by `bash -c`, so a character that starts a comment, a second
 # command, a pipe, a background job or a substitution could drop the pin (`gh pr merge {pr} # --match-head-commit {head}`):
@@ -56,25 +60,25 @@ ready_exact() {
     [ "$first" = "$READY" ] || [[ "$first" == "$READY "* ]]
   fi
 }
-if run evidence "$(fill "$EVID")" && ready_exact; then echo "evidence: ok $READY"
-else echo "evidence: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "REFUSED #$PR: evidence"; exit 1; fi
+if run "$(fill "$EVID")" && ready_exact; then echo "evidence: ok $READY"
+else echo "evidence: FAIL $(show "$OUT")"; echo "REFUSED #$PR: evidence"; exit 1; fi
 
 CI="$(cm_cfg .merge.gates.ci_gate "")"
 if [ -z "$CI" ]; then echo "ci gate: skipped (merge.gates.ci_gate is empty)"
-elif run ci "$(fill "$CI")"; then echo "ci gate: ok"
-else echo "ci gate: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "REFUSED #$PR: ci gate"; exit 1; fi
+elif run "$(fill "$CI")"; then echo "ci gate: ok"
+else echo "ci gate: FAIL $(show "$OUT")"; echo "REFUSED #$PR: ci gate"; exit 1; fi
 
 M="${PREFIX:+$PREFIX }$(fill "$MCMD")"
-if [ "$DRY" = 1 ]; then echo "merge: would run: $M"; exit 0; fi
+if [ "$DRY" = 1 ]; then echo "merge: would run: <env_prefix> $(clean "$(fill "$MCMD")")"; exit 0; fi
 MERGE_FAILED=0
-if run merge "$M"; then echo "merge: ok"
-else echo "merge: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; MERGE_FAILED=1; fi
+if run "$M"; then echo "merge: ok"
+else echo "merge: FAIL $(show "$OUT")"; MERGE_FAILED=1; fi
 
 # Verify runs after a failed merge command too: gh can fail after the server merged, and then a retry would only be refused.
 VER="$(cm_cfg .merge.gates.verify_merged "")"; [ -n "$VER" ] || VER="'$HERE/verify-merged.sh' {pr}"
-if run verify "$(fill "$VER")"; then echo "verify: ok $(printf '%s' "$OUT" | tail -n 1 | cut -c1-120)"
-elif [ "$MERGE_FAILED" = 1 ]; then echo "verify: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "REFUSED #$PR: merge (a push after the gate fails here)"; exit 3
-else echo "verify: FAIL $(printf '%s' "$OUT" | tr '\n' ' ' | cut -c1-200)"; echo "merged #$PR at ${HEAD:0:12} but NOT VERIFIED on the default branch: look now"; exit 4; fi
+if run "$(fill "$VER")"; then echo "verify: ok $(show "$(printf '%s' "$OUT" | tail -n 1)" | cut -c1-120)"
+elif [ "$MERGE_FAILED" = 1 ]; then echo "verify: FAIL $(show "$OUT")"; echo "REFUSED #$PR: merge (a push after the gate fails here)"; exit 3
+else echo "verify: FAIL $(show "$OUT")"; echo "merged #$PR at ${HEAD:0:12} but NOT VERIFIED on the default branch: look now"; exit 4; fi
 [ "$MERGE_FAILED" = 0 ] || echo "merge: the command failed but the PR is merged"
 
 # The journal result is the LAST line, so a failure is the last thing the lead reads.

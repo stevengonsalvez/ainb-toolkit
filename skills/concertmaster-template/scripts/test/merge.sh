@@ -178,5 +178,49 @@ Acme/app
 --match-head-commit
 $H" ] && pass "gh gets --match-head-commit and the 40-hex head as two arguments" || fail "gh argv" "rc=$RC argv=$(tr '\n' ' ' < "$ARGV" 2>&1) $OUT"
 
+# what a lead's context receives: --dry-run shows a fixed <env_prefix> marker, never its value; every printed command output has its
+# escape sequences, CR and other non-printable bytes replaced, its GitHub tokens masked, and is cut to 200 characters after the mask
+TOK=ghp_abcdefghijklmnop0123456789
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V" "GH_TOKEN=$TOK"
+OUT="$("$M" 12 "$H" --dry-run 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -qx "merge: would run: <env_prefix> echo merge Acme/app 12 --match-head-commit $H >> $L" <<<"$OUT" && ! grep -qE 'ghp_|GH_TOKEN' <<<"$OUT" \
+  && pass "--dry-run prints the <env_prefix> marker, never the prefix" || fail "dry prefix" "rc=$RC $OUT"
+cat > "$ROOT/bin/noisy.sh" <<NOISY
+#!/usr/bin/env bash
+printf 'start \033[31mred\033[0m\rafter-CR $TOK gho_ABCDEFGHIJKLMNOP12 github_pat_ABCDEFGHIJ1234567 \303\251 end\n'
+exit 1
+NOISY
+chmod +x "$ROOT/bin/noisy.sh"
+no_raw_bytes() { # no_raw_bytes <output>: no ESC, CR, token or token prefix; the masked token and "?" are there
+  ! LC_ALL=C grep -q $'\033' <<<"$1" && ! LC_ALL=C grep -q $'\r' <<<"$1" && ! grep -qE 'ghp_|gho_|github_pat_|abcdefghijklmnop' <<<"$1" && grep -q 'gh?_\*\*\*' <<<"$1" && grep -q 'start ?\[31mred' <<<"$1"
+}
+cfg "bash $ROOT/bin/noisy.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && no_raw_bytes "$OUT" && pass "a failed evidence prints no escape, CR or token" || fail "evidence noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
+cfg "$GOOD_E" "bash $ROOT/bin/noisy.sh" "$GOOD_M" "$GOOD_V"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && no_raw_bytes "$OUT" && pass "a failed ci gate prints no escape, CR or token" || fail "ci noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
+cfg "$GOOD_E" "$GOOD_C" "bash $ROOT/bin/noisy.sh --match-head-commit {head}" "echo NOT_MERGED; exit 1"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && no_raw_bytes "$OUT" && pass "a failed merge command prints no escape, CR or token" || fail "merge noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "bash $ROOT/bin/noisy.sh"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 4 ] && no_raw_bytes "$OUT" && pass "a failed verify prints no escape, CR or token" || fail "verify noise" "rc=$RC $(printf '%s' "$OUT" | od -c | head -5)"
+printf '#!/usr/bin/env bash\nprintf "MERGED \\033[31m %s\\n" %s\n' "$TOK" "$TOK" > "$ROOT/bin/okline.sh"; chmod +x "$ROOT/bin/okline.sh"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "bash $ROOT/bin/okline.sh"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && ! LC_ALL=C grep -q $'\033' <<<"$OUT" && ! grep -q 'ghp_' <<<"$OUT" && grep -q '^verify: ok MERGED ?\[31m gh?_\*\*\*' <<<"$OUT" && pass "the verify line of a good run is cleaned too" || fail "verify ok noise" "rc=$RC $OUT"
+# a token that straddles character 200 is masked first and cut after, so no half of it shows
+cat > "$ROOT/bin/long.sh" <<LONG
+#!/usr/bin/env bash
+printf '%0196d $TOK tail\n' 0
+exit 1
+LONG
+chmod +x "$ROOT/bin/long.sh"
+cfg "bash $ROOT/bin/long.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+LINE="$(grep '^evidence: FAIL' <<<"$OUT")"
+[ "$RC" = 1 ] && ! grep -q 'ghp' <<<"$OUT" && [ "${#LINE}" -le 215 ] && pass "a token across the 200-character cut is masked before the cut" || fail "cut order" "rc=$RC $OUT"
+
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
