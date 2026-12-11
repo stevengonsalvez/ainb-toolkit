@@ -7,24 +7,26 @@
 # It exits only on a terminal state, one line on stdout:
 #   merged | closed                         the PR is finished
 #   head-moved <new sha>                    a push replaced the head: the verdict and the gates of the old head are void
-#   ready checks=<pass>/<total> review=<the first line of scripts/review-verdict.sh, a passing one>
-#   review-posted checks=<pass>/<total> review=<that first line, not passing: CHANGES_REQUESTED, NONE, UNNOTED ...>
-#                                           every check run at the head is finished (success, failure, cancelled,
-#                                           timed out, skipped, neutral, action required) AND the review of record's
-#                                           machine line is posted at this head by a login in merge.in_session_review_authors
-#                                           (read from the comments, so an author lane on a host without the merging lane's
-#                                           journal still wakes; the review= field is the gate's own reading, which counts
-#                                           only journaled ids and may say NONE there); a failed check or a CHANGES_REQUESTED is still "ready":
-#                                           the watch ends, the reader judges
-#   timeout <what is still pending>         --max passed first (exit 3): re-arm or look
-# Each pass is one `gh pr view` (hard rule 19: --interval defaults to 180 s and may not be under 60), plus one
-# review-verdict.sh call once the checks are finished. A failed gh call is retried next pass, never in a loop.
-# Liveness: every pass writes `<epoch> <interval> <pid>` to $CM_HOME/watch/pr-<pr>.alive (scripts/watch-check.sh); a
-# terminal state removes it, a timeout leaves it to age into WATCH DEAD. --max: default 1800 s, at most 3600 s; the
-# deadline is checked before every read. A head that is not 40 hex, a rollup that is not a list, or no check at all
-# (unless merge.per_repo.<repo>.wait_for_checks is false) is still pending, never ready. Only QUEUED runs left: the
-# evidence command's reading decides (it waives runs that will never start, the billing case).
+#   ready checks=<p>/<t> review=<line>      every check finished and passed (or never starts and the evidence command
+#                                           waived it), the review of record's machine line is posted at this head, and
+#                                           scripts/review-verdict.sh exits 0 with a passing pair for THIS head
+#   checks-red checks=<p>/<t> review=<line> the same, but a check finished without passing: the reader judges
+#   review-posted checks=<p>/<t> review=<line>  the machine line is posted but the gate's reading for this head does not
+#                                           pass (CHANGES_REQUESTED, NONE, UNNOTED ...). The machine line is read from the
+#                                           comments (a login in merge.in_session_review_authors), so an author lane on a
+#                                           host without the merging lane's journal still wakes; review= is the gate's
+#                                           own reading, which counts only journaled ids
 #   error <review-verdict line>             the verdict can never come (config unreadable, repo out of scope): exit 1
+#   timeout <what is still pending>         --max passed first (exit 3): re-arm or look
+# Still pending, never terminal: a head that is not 40 hex, a rollup that is not a list of objects (or a status context
+# with no state), no check at all (unless merge.per_repo.<repo>.wait_for_checks is false), QUEUED runs the evidence command
+# does not positively waive (billing mode at this head, enough never-start runs, no check, API or evaluation failure), and a
+# gate reading that is empty, failed or for another head.
+# Each pass is one `gh pr view` (hard rule 19: --interval defaults to 180 s and may not be under 60), plus one bounded
+# review-verdict.sh call once the checks are finished. A failed gh call is retried next pass, never in a loop.
+# --max: default 1800 s, at most 3600 s; the deadline is checked before every read.
+# Liveness: every pass writes `<epoch> <interval> <pid>` to $CM_HOME/watch/pr-<pr>.alive (scripts/watch-check.sh); a
+# terminal state removes it, a timeout leaves it to age into WATCH DEAD.
 # Exit: 0 a terminal state; 1 error; 3 timeout; 2 usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -36,7 +38,8 @@ INTERVAL=180; MAX=1800
 while [ $# -gt 0 ]; do
   case "$1" in
     --interval) [[ "${2:-}" =~ ^[0-9]+$ ]] || exit 2; INTERVAL="$2"; shift ;;
-    --max) [[ "${2:-}" =~ ^[0-9]+$ ]] && [ "$2" -le 3600 ] || { cm_warn "pr-watch.sh: --max takes whole seconds, at most 3600"; exit 2; }; MAX="$2"; shift ;;
+    --max) if ! [[ "${2:-}" =~ ^[0-9]+$ ]] || [ "$2" -gt 3600 ]; then cm_warn "pr-watch.sh: --max takes whole seconds, at most 3600"; exit 2; fi
+           MAX="$2"; shift ;;
     *) cm_warn "pr-watch.sh: unknown arg: $1"; exit 2 ;;
   esac
   shift
@@ -61,22 +64,31 @@ while :; do
     elif ! jq -e '.statusCheckRollup | type == "array"' >/dev/null 2>&1 <<<"$v"; then pending="the check rollup is unreadable"
     else
       # a check run is finished when its status is COMPLETED; a status context when its state is not PENDING or EXPECTED
-      read -r total ndone ok queued < <(jq -r '[.statusCheckRollup[]
+      read -r total ndone ok queued nq < <(jq -r '[.statusCheckRollup[] | objects
           | if .__typename == "StatusContext" then {fin: ((.state // "") | IN("PENDING", "EXPECTED") | not), ok: (.state == "SUCCESS"), q: false}
             else {fin: ((.status // "") == "COMPLETED"), ok: ((.conclusion // "") | IN("SUCCESS", "SKIPPED", "NEUTRAL")), q: ((.status // "") == "QUEUED")} end]
-        | "\(length) \(map(select(.fin)) | length) \(map(select(.ok)) | length) \(map(select(.fin | not) | select(.q | not)) | length)"' <<<"$v")
-      fin=0
-      if [ "$total" = 0 ]; then [ "$WAIT_CHECKS" = '"false"' ] && fin=1 || pending="no check has started at $HEAD yet"
+        | "\(length) \(map(select(.fin)) | length) \(map(select(.ok)) | length) \(map(select(.fin | not) | select(.q | not)) | length) \(map(select(.q)) | length)"' <<<"$v" 2>/dev/null)
+      fin=0; waived=0
+      # an element that is not an object, a status context with no state, or a failed read: never a finished rollup
+      if ! [[ "${total:-}" =~ ^[0-9]+$ && "${ndone:-}" =~ ^[0-9]+$ && "${ok:-}" =~ ^[0-9]+$ && "${queued:-}" =~ ^[0-9]+$ ]] \
+         || [ "$total" != "$(jq '.statusCheckRollup | length' <<<"$v" 2>/dev/null)" ] \
+         || jq -e '[.statusCheckRollup[] | select(.__typename == "StatusContext" and ((.state // "") == ""))] | length > 0' >/dev/null 2>&1 <<<"$v"; then
+        pending="the check rollup is unreadable"
+      elif [ "$total" = 0 ]; then [ "$WAIT_CHECKS" = '"false"' ] && fin=1 || pending="no check has started at $HEAD yet"
       elif [ "$ndone" = "$total" ]; then fin=1
       elif [ "$queued" = 0 ]; then
-        # only QUEUED runs left: the evidence command waives runs that will never start (the billing case); use its reading
+        # only QUEUED runs left: waived only on a positive signal from the evidence command (billing mode at this head, as
+        # many never-start runs as queued ones, and no check, API or evaluation failure among its reasons)
         ev="$(cm_timeout "${CM_GH_TIMEOUT:-60}" "$HERE/pr-evidence.sh" "$PR" "$HEAD" --json 2>/dev/null </dev/null)" || true
-        if jq -e '(.reasons | type == "array") and ([.reasons[] | strings | select(startswith("checks-not-finished"))] | length == 0)' >/dev/null 2>&1 <<<"$ev"; then fin=1
+        if jq -e --arg h "$HEAD" --argjson nq "$nq" '.mode == "billing" and .head == $h and ((.neverstart | arrays | length) >= $nq)
+             and (.reasons | type == "array") and ([.reasons[] | select((type != "string") or startswith("checks-") or startswith("api-error") or . == "evaluation-failed")] | length == 0)' \
+             >/dev/null 2>&1 <<<"$ev"; then fin=1; waived=1
         else pending="checks $ndone/$total finished (the rest queued)"; fi
       else pending="checks $ndone/$total finished"
       fi
       if [ "$fin" = 1 ]; then
-        rv="$(cm_timeout "${CM_GH_TIMEOUT:-60}" "$HERE/review-verdict.sh" "$PR" "$HEAD" 2>/dev/null </dev/null | head -n 1)"
+        rvrc=0; rvout="$(cm_timeout "${CM_GH_TIMEOUT:-60}" "$HERE/review-verdict.sh" "$PR" "$HEAD" 2>/dev/null </dev/null)" || rvrc=$?
+        rv="${rvout%%$'\n'*}"
         case "$rv" in
           # a verdict that can never change (config unreadable, repo out of scope) ends the watch as an error
           *config-unreadable*|*repo-out-of-scope*) finish "error $rv" 1 ;;
@@ -88,13 +100,18 @@ while :; do
             | .body | capture("\\Ain-session review: (/codex:review|/review) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?
             | select(.s as $s | if .v == "APPROVED" then $s == $h else ($h | startswith($s)) end)] | length' <<<"$v" 2>/dev/null)"
         if [ "${posted:-0}" -gt 0 ] 2>/dev/null; then
-          # "ready" only when the gate's own reading passes; any other reading is "review-posted" (the reader judges)
           case "$rv" in
-            "CLEAN codex=APPROVED "*|"MINOR codex=APPROVED "*|"CLEAN codex=DEGRADED "*|"MINOR codex=DEGRADED "*) finish "ready checks=$ok/$total review=$rv" ;;
-            *) finish "review-posted checks=$ok/$total review=${rv:-unread}" ;;
+            # a reading for another head (a push between the reads) or no reading at all: not a terminal state
+            *" head=$HEAD") ;;
+            *) rv="" ;;
           esac
-        fi
-        pending="review of record at $HEAD"
+          if [ -z "$rv" ]; then pending="the gate's reading at $HEAD (it read nothing usable)"
+          # "ready" only when the gate passes (exit 0, a passing pair) AND every check passed or was waived
+          elif [ "$rvrc" = 0 ] && case "$rv" in "CLEAN codex=APPROVED "*|"MINOR codex=APPROVED "*|"CLEAN codex=DEGRADED "*|"MINOR codex=DEGRADED "*) true ;; *) false ;; esac; then
+            if [ "$ok" = "$total" ] || [ "$waived" = 1 ]; then finish "ready checks=$ok/$total review=$rv"
+            else finish "checks-red checks=$ok/$total review=$rv"; fi
+          else finish "review-posted checks=$ok/$total review=$rv"; fi
+        else pending="review of record at $HEAD"; fi
       fi
     fi
   else
