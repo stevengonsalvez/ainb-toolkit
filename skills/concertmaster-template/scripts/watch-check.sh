@@ -22,9 +22,11 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 [ $# -eq 0 ] || { case "$1" in -h|--help) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;; *) cm_warn "watch-check.sh: no arguments"; exit 2 ;; esac; }
 DIR="$CM_HOME/watch"; now="${CM_NOW_EPOCH:-$(date +%s)}"; bad=0
-# a live watch process: its command line names a watch (a reused pid is another program); kill -0 only where there is no /proc
+# a live watch process: its script argument (argv[1]) is lane-watch.sh or pr-watch.sh exactly (a reused pid, or a command
+# line that only mentions one, is not); without /proc, kill -0, where "not permitted" means alive
 alive_watch() {
-  if [ -r "/proc/$1/cmdline" ]; then tr '\0' ' ' < "/proc/$1/cmdline" | grep -qE 'lane-watch|pr-watch'; else kill -0 "$1" 2>/dev/null; fi
+  if [ -r "/proc/$1/cmdline" ]; then tr '\0' '\n' < "/proc/$1/cmdline" | sed -n 2p | grep -qE '(^|/)(lane|pr)-watch\.sh$'
+  else local e; e="$(kill -0 "$1" 2>&1)" && return 0; grep -qi 'not permitted' <<<"$e"; fi
 }
 if [ ! -s "$DIR/lane-watch.alive" ]; then echo "WATCH MISSING lane-watch: arm it (scripts/lane-watch.sh in a background shell)"; bad=1; fi
 for f in "$DIR"/*.alive; do

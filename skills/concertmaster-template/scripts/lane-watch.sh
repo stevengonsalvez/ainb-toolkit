@@ -24,7 +24,7 @@
 # the same line posted again later is a new event; a host that was not read in full (unreachable, its list cut off, or
 # its list not parsed) keeps its lines (absence there proves nothing).
 #
-# One watch at a time: the lock is the directory $CM_HOME/watch/lane-watch.lockd holding the owner's pid; a second run
+# One watch at a time: the lock is the symlink $CM_HOME/watch/lane-watch.lock whose target is the owner's pid; a second run
 # while that pid is a live lane-watch prints `lane-watch: already armed (pid <n> ...)` and exits 4 (nothing to do: the
 # watch is running). A lock whose pid is gone, or is another program, is stale and taken over. Liveness: before and after
 # every pass the watch writes `<epoch> <interval> <pid>` to $CM_HOME/watch/lane-watch.alive (scripts/watch-check.sh).
@@ -59,21 +59,54 @@ done
 umask 077
 DIR="$CM_HOME/watch"; mkdir -p "$DIR" || { cm_warn "lane-watch.sh: cannot create $DIR"; exit 1; }
 SEEN="$DIR/lane-watch.seen.json"; ALIVE="$DIR/lane-watch.alive"
-# one watch at a time: a directory lock holding the owner's pid (no flock, so it works on a host without one, and a child
-# process never inherits it); a lock whose pid is not a live lane-watch is stale and taken over
-LOCKD="$DIR/lane-watch.lockd"
-alive_watch() { # alive_watch <pid>: a live process that is a lane-watch (a reused pid is not)
+# one watch at a time: a symlink whose target is the owner's pid. Creating a symlink fails when the name exists (it never
+# replaces anything, unlike a rename onto an empty directory), and it carries its pid from the start. No flock, so it
+# works on a host without one, and a child process never inherits it.
+LOCK="$DIR/lane-watch.lock"
+# alive_watch <pid>: a live lane-watch, matched on the script argument exactly (argv[1] is .../lane-watch.sh), so a reused
+# pid or a command line that only mentions lane-watch is not one. Without /proc: kill -0, where "not permitted" is alive.
+alive_watch() {
   [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || return 1
-  if [ -r "/proc/$1/cmdline" ]; then tr '\0' ' ' < "/proc/$1/cmdline" | grep -q 'lane-watch'; else kill -0 "$1" 2>/dev/null; fi
+  if [ -r "/proc/$1/cmdline" ]; then
+    tr '\0' '\n' < "/proc/$1/cmdline" | sed -n 2p | grep -qE '(^|/)lane-watch\.sh$'
+  else
+    local e; e="$(kill -0 "$1" 2>&1)" && return 0
+    grep -qi 'not permitted' <<<"$e"
+  fi
 }
-if ! mkdir "$LOCKD" 2>/dev/null; then
-  holder="$(cat "$LOCKD/pid" 2>/dev/null)"
-  if alive_watch "$holder"; then echo "lane-watch: already armed (pid $holder holds $LOCKD)"; exit 4; fi
-  rm -rf -- "${LOCKD:?}"; mkdir "$LOCKD" 2>/dev/null || { echo "lane-watch: already armed (another watch took $LOCKD)"; exit 4; }
+# mklock <pid> <path>: create the link, or fail when the name exists (ln -T never makes a link inside a directory)
+mklock() {
+  ln -sT -- "$1" "$2" 2>/dev/null && return 0
+  ln -sT -- 1 /nonexistent-cm-1/x 2>&1 | grep -qiE 'illegal option|invalid option|unknown option|unrecognized option' || return 1
+  ln -s -- "$1" "$2" 2>/dev/null
+}
+# take the lock. One held by a live lane-watch is left alone (exit 4). A stale one is removed only by the holder of the
+# break lock, after it reads the same stale pid again: nothing else can change the lock in between (it cannot be created
+# while it exists, and its dead owner never removes it), so a live lock is never moved or removed.
+# shortcut: a break lock left by a crashed breaker is removed when its pid is not a live lane-watch; two starters that
+# both see that at once could both break. Needs a crash inside the break and a second start in the same instant.
+if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+  [ -L "$LOCK" ] || { cm_warn "lane-watch.sh: $LOCK is not a symlink: remove it by hand"; exit 1; }
 fi
-echo "$$" > "$LOCKD/pid"
+BRK="$LOCK.break"; got=0
+for _ in 1 2 3; do
+  if mklock "$$" "$LOCK"; then got=1; break; fi
+  holder="$(readlink -- "$LOCK" 2>/dev/null)" || continue   # gone between the two calls: try again
+  if alive_watch "$holder"; then echo "lane-watch: already armed (pid $holder holds $LOCK)"; exit 4; fi
+  [ -z "${CM_LANE_WATCH_TEST_PAUSE:-}" ] || sleep "$CM_LANE_WATCH_TEST_PAUSE"   # tests only: widens the read-to-break window
+  if mklock "$$" "$BRK"; then
+    [ "$(readlink -- "$LOCK" 2>/dev/null)" != "$holder" ] || rm -f -- "$LOCK"
+    rm -f -- "$BRK"
+  else
+    b="$(readlink -- "$BRK" 2>/dev/null)"
+    if alive_watch "$b"; then echo "lane-watch: already armed (pid $b is taking $LOCK)"; exit 4; fi
+    rm -f -- "$BRK"
+  fi
+done
+[ "$got" = 1 ] || { echo "lane-watch: already armed (could not take $LOCK)"; exit 4; }
+held() { [ "$(readlink -- "$LOCK" 2>/dev/null)" = "$$" ]; }
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-lane-watch.XXXXXX")" || { cm_warn "lane-watch.sh: cannot create a temp dir"; exit 1; }
-trap 'rm -rf -- "${TMP:?}"; [ "$(cat "$LOCKD/pid" 2>/dev/null)" != "$$" ] || rm -rf -- "${LOCKD:?}"' EXIT
+trap 'rm -rf -- "${TMP:?}"; held && rm -f -- "$LOCK"' EXIT
 # the names never read: this concertmaster and never_touch (a list in the config, or a space-separated env override)
 { printf '%s\n' "${CM_SELF_WORKTREE:-}"
   if [ -n "${CM_NEVER_TOUCH:-}" ]; then tr ' ' '\n' <<<"$CM_NEVER_TOUCH"
@@ -120,12 +153,14 @@ commit_seen() { # commit_seen <dir> [all]: the current lines plus the kept lines
       (map({(.key): .host}) | add // {}) + ($s[0] | with_entries(select(.value as $h | ($r[0] | index($h)) == null)))' "$1/cur.json" > "$n"
   fi && mv -f "$n" "$SEEN"
 }
-events() { jq -r '.[] | "EVENT \(.tag) \(.host) \({path, worktree, text, cut} | @json)"' "$1"; }
+# built first, then printed by the printf builtin, whose exit status is the write's (a closed or full output fails it)
+events() { local out; out="$(jq -r '.[] | "EVENT \(.tag) \(.host) \({path, worktree, text, cut} | @json)"' "$1")" || return 1; [ -z "$out" ] || printf '%s\n' "$out"; }
 
 start="$(date +%s)"; n=0
 while :; do
   [ $(( $(date +%s) - start )) -le "$MAX" ] || { echo "lane-watch: no event in ${MAX}s: re-arm"; exit 3; }
   n=$((n + 1)); d="$TMP/p$n"
+  held || { echo "lane-watch: the lock was taken by another watch: this one stops"; exit 4; }
   stamp; pass "$d"; stamp
   if [ ! -e "$SEEN" ] || ! jq -e 'type == "object"' "$SEEN" >/dev/null 2>&1; then
     # no usable seen file (a first run, an install, a torn write): every current line is printed BEFORE anything moves, so a

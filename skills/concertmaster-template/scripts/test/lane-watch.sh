@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
-# lane-watch.sh and watch-check.sh (test): the event wake on lane worktree comments (#247 P-T8, W-R9, W-T24). A first
-# run primes and prints nothing; a NEW cm:ask, cm:blocked or cm:merge-ready on any host wakes (one EVENT line, exit 0);
-# a plain status line, the concertmaster's own worktree and a never_touch name never wake; an unchanged comment never
-# wakes twice; a host that was not read keeps its lines, so its return is not a flood; no event before --max is exit 3.
-# watch-check flags a missing lane-watch, a stale stamp and an unreadable one, and passes a fresh one.
+# lane-watch.sh and watch-check.sh (test): the event wake on lane worktree comments (#247 P-T8, W-R9, W-T24). A run with
+# no usable seen file prints every open line, then records them; a NEW cm:ask, cm:blocked or cm:merge-ready on any host
+# wakes (one EVENT line, exit 0); a plain status line, the concertmaster's own worktree and a never_touch name never
+# wake; an unchanged comment never wakes twice; a host that was not read keeps its lines, so its return is not a flood;
+# a failed print commits nothing; one watch at a time, even when six start at once on a stale lock; no event before
+# --max is exit 3. watch-check flags a missing lane-watch, a stale stamp, an unreadable one and a pid that is not a
+# watch (matched on its script argument), and passes a fresh one.
 # Stub Plugly, synthetic names, a mktemp dir; touches nothing else.
 #
 #   scripts/test/lane-watch.sh     # exit 0 when every case passes
@@ -23,6 +25,8 @@ BIN="$ROOT/bin"; FX="$ROOT/fx"; mkdir -p "$BIN" "$FX"
 cat > "$BIN/plugly" <<STUB
 #!/usr/bin/env bash
 env=""
+[ -z "\${CM_T_CALLS:-}" ] || echo "\$1 \$2" >> "\$CM_T_CALLS"
+[ -z "\${CM_T_SLOW:-}" ] || sleep "\$CM_T_SLOW"
 for ((i = 1; i <= \$#; i++)); do [ "\${!i}" = "--environment" ] && { j=\$((i + 1)); env="\${!j}"; }; done
 case "\$1 \$2" in
   "host list") printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"kind":"environment","name":"host-a"}]}}' ;;
@@ -110,15 +114,74 @@ OUT="$("$W" --once 2>"$ROOT/err")"; RC=$?
 [ "$RC" = 0 ] && grep -q '^EVENT cm:merge-ready local' <<<"$OUT" && [ -s "$SEEN.bak" ] && ! grep -q primed "$ROOT/err" \
   && pass "a torn seen file is kept as .bak and every current line is printed, never a silent prime" || fail "torn" "rc=$RC $OUT $(cat "$ROOT/err")"
 [ "$(stat -c %a "$SEEN")" = 600 ] && pass "the seen file is mode 0600" || fail "mode" "$(stat -c %a "$SEEN")"
-LK="$CM_HOME/watch/lane-watch.lockd"; mkdir -p "$LK"; echo "$$" > "$LK/pid"   # this test's own process: its name holds lane-watch
+LK="$CM_HOME/watch/lane-watch.lock"; FAKE="$ROOT/fake"; mkdir -p "$FAKE"
+printf 'sleep 30\n' > "$FAKE/lane-watch.sh"; bash "$FAKE/lane-watch.sh" & LIVE=$!   # argv[1] is a lane-watch.sh: a live watch
+ln -sfn "$LIVE" "$LK"
 OUT="$("$W" --once 2>/dev/null)"; RC=$?
-[ "$RC" = 4 ] && grep -q "already armed (pid $$" <<<"$OUT" && pass "a second watch while a live one holds the lock exits 4 and names the pid" || fail "lock" "rc=$RC $OUT"
-sh -c 'exit 0' & GONE=$!; wait "$GONE"; echo "$GONE" > "$LK/pid"
+[ "$RC" = 4 ] && grep -q "already armed (pid $LIVE" <<<"$OUT" && [ "$(readlink "$LK")" = "$LIVE" ] \
+  && pass "a second watch while a live one holds the lock exits 4, names the pid and leaves the lock" || fail "lock" "rc=$RC $OUT"
+kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
 OUT="$("$W" --once 2>/dev/null)"; RC=$?
-[ "$RC" != 4 ] && [ ! -e "$LK" ] && pass "a lock whose process is gone is stale: taken over, and released on exit" || fail "stale lock" "rc=$RC $OUT"
-sleep 30 & OTHER=$!; mkdir -p "$LK"; echo "$OTHER" > "$LK/pid"
+[ "$RC" != 4 ] && [ ! -L "$LK" ] && pass "a lock whose process is gone is stale: taken over, and released on exit" || fail "stale lock" "rc=$RC $OUT"
+sleep 30 & OTHER=$!; ln -sfn "$OTHER" "$LK"
 OUT="$("$W" --once 2>/dev/null)"; RC=$?
 [ "$RC" != 4 ] && pass "a lock held by a live process that is not a lane-watch (a reused pid) is stale" || fail "reused pid lock" "rc=$RC $OUT"
+bash -c 'sleep 30; :' lane-watch.sh & NAMED=$!; ln -sfn "$NAMED" "$LK"
+OUT="$("$W" --once 2>/dev/null)"; RC=$?
+[ "$RC" != 4 ] && pass "a live process whose command line only mentions lane-watch.sh (not as its script) is not a watch" || fail "mention" "rc=$RC $OUT"
+kill "$NAMED" 2>/dev/null; wait "$NAMED" 2>/dev/null
+for kind in file dir; do
+  rm -rf -- "${LK:?}"; if [ "$kind" = file ]; then : > "$LK"; else mkdir "$LK"; fi
+  OUT="$("$W" --once 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -q 'not a symlink' <<<"$OUT" && [ -e "$LK" ] && pass "a lock path that is a plain $kind is refused and left for a person" || fail "lock $kind" "rc=$RC $OUT"
+done
+rm -rf -- "${LK:?}"
+ln -sfn 999999 "$LK"; : > "$ROOT/race.rc"
+for n in 1 2 3 4 5 6; do ( "$W" --interval 1 --max 3 >/dev/null 2>&1; echo "$?" >> "$ROOT/race.rc" ) & done; wait
+[ "$(grep -cvx 4 "$ROOT/race.rc")" = 1 ] && [ "$(grep -cx 4 "$ROOT/race.rc")" = 5 ] && [ ! -L "$LK" ] \
+  && pass "six watches started at once on a stale lock: exactly one runs, five exit 4" || fail "race" "$(tr '\n' ' ' < "$ROOT/race.rc")"
+# a starter that finds a stale lock while a live watch holds the break lock leaves both alone
+bash "$FAKE/lane-watch.sh" & BREAKER=$!; ln -sfn 999999 "$LK"; ln -sfn "$BREAKER" "$LK.break"
+OUT="$("$W" --once 2>/dev/null)"; RC=$?
+[ "$RC" = 4 ] && grep -q "pid $BREAKER is taking" <<<"$OUT" && [ "$(readlink "$LK")" = 999999 ] && [ "$(readlink "$LK.break")" = "$BREAKER" ] \
+  && pass "a stale lock another watch is breaking is left to it (exit 4)" || fail "break held" "rc=$RC $OUT"
+kill "$BREAKER" 2>/dev/null; wait "$BREAKER" 2>/dev/null; rm -f -- "$LK" "$LK.break"
+# a lock that turns live between the stale read and the break is re-read under the break lock and never removed
+ln -sfn 999999 "$LK"; bash "$FAKE/lane-watch.sh" & NEWER=$!
+CM_LANE_WATCH_TEST_PAUSE=2 "$W" --once > "$ROOT/slowbreak.out" 2>/dev/null & SLOWB=$!
+sleep 1; ln -sfn "$NEWER" "$LK"; wait "$SLOWB"; RC=$?
+[ "$RC" = 4 ] && [ "$(readlink "$LK")" = "$NEWER" ] && grep -q "pid $NEWER" "$ROOT/slowbreak.out" \
+  && pass "a lock taken by a live watch after the stale read is not broken" || fail "re-read" "rc=$RC $(cat "$ROOT/slowbreak.out") lock=$(readlink "$LK")"
+kill "$NEWER" 2>/dev/null; wait "$NEWER" 2>/dev/null; rm -f -- "$LK"
+[ -z "$(find "$CM_HOME/watch" -maxdepth 1 -name 'lane-watch.lock.*' 2>/dev/null)" ] && pass "no lock attempt leaves a break link behind" || fail "leftovers" "$(ls "$CM_HOME/watch")"
+"$W" --interval 1 --max 30 > "$ROOT/loop.out" 2>&1 & LOOP=$!
+for _ in $(seq 1 50); do [ "$(readlink "$LK" 2>/dev/null)" = "$LOOP" ] && break; sleep 0.2; done
+ln -sfn "$OTHER" "$LK"; wait "$LOOP"; RC=$?
+[ "$RC" = 4 ] && grep -q 'lock was taken by another watch' "$ROOT/loop.out" && [ "$(readlink "$LK")" = "$OTHER" ] \
+  && pass "a watch whose lock another took stops at its next pass and leaves that lock alone" || fail "lost lock" "rc=$RC $(cat "$ROOT/loop.out")"
+rm -f -- "$LK"
+# 3. a failed print commits nothing, even with no usable seen file; files are private under any umask; the deadline and
+# the stamp hold around a slow read or an overlong sleep
+rm -rf -- "${CM_HOME:?}/watch"; wlp local 'lane-a=cm:ask first-run line'
+(umask 022; "$W" --once >/dev/full 2>/dev/null); RC=$?
+[ "$RC" = 1 ] && [ ! -e "$SEEN" ] && pass "a first run whose print fails exits 1 and writes no seen file (the line is printed next time)" || fail "first full" "rc=$RC $(ls "$CM_HOME/watch")"
+[ "$(stat -c %a "$CM_HOME/watch")" = 700 ] && [ "$(stat -c %a "$CM_HOME/watch/lane-watch.alive")" = 600 ] \
+  && pass "under umask 022 the watch dir is 0700 and its stamp 0600" || fail "umask" "$(stat -c '%a %n' "$CM_HOME/watch" "$CM_HOME/watch"/*)"
+printf '{"torn' > "$SEEN"
+"$W" --once >/dev/full 2>/dev/null; RC=$?
+[ "$RC" = 1 ] && [ "$(cat "$SEEN")" = '{"torn' ] && [ ! -e "$SEEN.bak" ] \
+  && pass "a torn seen file whose print fails stays where it is (no .bak before the print)" || fail "torn full" "rc=$RC $(ls "$CM_HOME/watch")"
+OUT="$("$W" --once 2>/dev/null)"; RC=$?
+[ "$RC" = 0 ] && grep -q 'first-run line' <<<"$OUT" && [ -s "$SEEN.bak" ] && pass "the next run prints the line and only then keeps the torn file as .bak" || fail "torn next" "rc=$RC $OUT"
+T0="$(date +%s)"; CM_T_SLOW=2 "$W" --once >/dev/null 2>&1
+read -r at _ < "$CM_HOME/watch/lane-watch.alive"
+[ "$at" -ge $((T0 + 2)) ] && pass "the stamp is written again after a slow read (not only before it)" || fail "post stamp" "at=$at t0=$T0"
+SLOWB="$ROOT/slowbin"; mkdir -p "$SLOWB"; printf '#!/usr/bin/env bash
+exec /bin/sleep 3
+' > "$SLOWB/sleep"; chmod +x "$SLOWB/sleep"
+: > "$ROOT/calls"; OUT="$(PATH="$SLOWB:$PATH" CM_T_CALLS="$ROOT/calls" "$W" --interval 1 --max 2 2>/dev/null)"; RC=$?
+[ "$RC" = 3 ] && [ "$(grep -c "^host list" "$ROOT/calls")" = 1 ] \
+  && pass "a sleep that overruns --max ends the watch before another read" || fail "pre-read deadline" "rc=$RC passes=$(grep -c "^host list" "$ROOT/calls")"
 # 4. one garbled element or list never hides the rest; self and never_touch match on either name
 reset 'lane-a=cm:running'
 jq -c '.result.worktrees += ["junk", {"path": 7}, {"path": "/w/acme/lane-z", "displayName": "lane-z", "comment": "cm:ask after the junk"}]' "$FX/local.json" > "$FX/local.n" && mv "$FX/local.n" "$FX/local.json"
@@ -165,7 +228,8 @@ OUT="$(CM_LANE_WATCH_MIN_INTERVAL=60 "$W" --interval 10 --once 2>&1)"; RC=$?
 # watch-check
 C="$S/watch-check.sh"
 read -r at iv _ < "$CM_HOME/watch/lane-watch.alive"
-printf '%s %s %s\n' "$at" "$iv" "$$" > "$CM_HOME/watch/lane-watch.alive"   # a live pid: this test
+bash "$FAKE/lane-watch.sh" & LIVE=$!
+printf '%s %s %s\n' "$at" "$iv" "$LIVE" > "$CM_HOME/watch/lane-watch.alive"   # a live pid whose script is a lane-watch.sh
 OUT="$(CM_NOW_EPOCH=$((at + 2)) "$C")"; RC=$?
 [ "$RC" = 0 ] && [ -z "$OUT" ] && pass "watch-check: a fresh lane-watch stamp is alive" || fail "alive" "rc=$RC $OUT"
 OUT="$(CM_NOW_EPOCH=$((at + 2 * iv + 61)) "$C")"; RC=$?
@@ -190,7 +254,11 @@ OUT="$(CM_NOW_EPOCH=$((at + 2)) "$C")"; RC=$?
 printf '%s 60 %s\n' "$at" "$OTHER" > "$CM_HOME/watch/pr-7.alive"
 OUT="$(CM_NOW_EPOCH=$((at + 2)) "$C")"; RC=$?
 [ "$RC" = 1 ] && grep -q '^WATCH DEAD pr-7 last=process-gone' <<<"$OUT" && pass "watch-check: a stamp whose pid is a live process that is not a watch is DEAD" || fail "reused pid stamp" "rc=$RC $OUT"
-kill "$OTHER" 2>/dev/null; wait "$OTHER" 2>/dev/null
+bash -c 'sleep 30; :' pr-watch.sh & NAMED=$!
+printf '%s 60 %s\n' "$at" "$NAMED" > "$CM_HOME/watch/pr-7.alive"
+OUT="$(CM_NOW_EPOCH=$((at + 2)) "$C")"; RC=$?
+[ "$RC" = 1 ] && grep -q '^WATCH DEAD pr-7 last=process-gone' <<<"$OUT" && pass "watch-check: a pid whose command line only mentions pr-watch.sh (not as its script) is DEAD" || fail "mention stamp" "rc=$RC $OUT"
+kill "$OTHER" "$NAMED" "$LIVE" 2>/dev/null; wait "$OTHER" "$NAMED" "$LIVE" 2>/dev/null
 rm -f -- "$CM_HOME/watch/pr-7.alive"
 OUT="$(CM_HOME="$ROOT/empty" "$C")"; RC=$?
 [ "$RC" = 1 ] && grep -q '^WATCH MISSING lane-watch' <<<"$OUT" && pass "watch-check: no lane-watch stamp at all is MISSING" || fail "missing" "rc=$RC $OUT"
