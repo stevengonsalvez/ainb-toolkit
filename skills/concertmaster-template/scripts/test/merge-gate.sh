@@ -1003,11 +1003,13 @@ printf 'schema: concertmaster.config/v1\ngithub: { org: AcmeOrg, main_repo: acme
 anyallow() { ( export CM_CONFIG="$ROOT/noallow-any.yaml"; . "$HERE/../lib.sh" 2>/dev/null; cm_scope_ok 2>/dev/null && echo "broken=0" || echo "broken=1"; cm_org_slug "$1" ); }
 expect "allowlist: CM_CONFIG without only_repos is broken outside a test run" 1 "broken=1" env -u CM_TEST bash -c "$(declare -f anyallow); HERE='$HERE' ROOT='$ROOT'; anyallow https://github.com/AcmeOrg/acme-app"
 expect "allowlist: the same config is usable under CM_TEST=1" 0 "broken=0" env CM_TEST=1 bash -c "$(declare -f anyallow); HERE='$HERE' ROOT='$ROOT'; anyallow https://github.com/AcmeOrg/acme-app"
-# config-check: no globs in only_repos, {head} pinned in the merge path
+# config-check: no globs in only_repos, {head} in the gates, the pin left to merge.sh, a ci gate set
 yq '.github.only_repos = ["*"]' "$ROOT/noallow.yaml" > "$ROOT/glob.yaml"
 expect "config-check: only_repos with a glob fails" 1 "FAIL github.only_repos holds names" "$CC" --config "$ROOT/glob.yaml"
-yq '.github.only_repos = ["acme-app"] | .merge.command = "gh pr merge {pr} -R {org}/{repo} --merge"' "$ROOT/noallow.yaml" > "$ROOT/nohead.yaml"
-expect "config-check: merge.command without --match-head-commit {head} fails" 1 "FAIL merge.command pins the head" "$CC" --config "$ROOT/nohead.yaml"
+yq '.github.only_repos = ["acme-app"] | .merge.command = "gh pr merge {pr} -R {org}/{repo} --merge --match-head-commit {head}"' "$ROOT/noallow.yaml" > "$ROOT/nohead.yaml"
+expect "config-check: merge.command that carries --match-head-commit fails (merge.sh appends it)" 1 "FAIL merge.command is set, without --match-head-commit" "$CC" --config "$ROOT/nohead.yaml"
+yq '.github.only_repos = ["acme-app"] | .merge.gates.ci_gate = " "' "$ROOT/noallow.yaml" > "$ROOT/noci.yaml"
+expect "config-check: a blank merge.gates.ci_gate fails (a command, or none)" 1 "FAIL merge.gates.ci_gate is a command or none" "$CC" --config "$ROOT/noci.yaml"
 yq '.github.only_repos = ["acme-app"] | .merge.gates.review_verdict = "x {pr}"' "$ROOT/noallow.yaml" > "$ROOT/norvhead.yaml"
 expect "config-check: review_verdict without {head} fails" 1 "FAIL merge.gates.review_verdict takes {head}" "$CC" --config "$ROOT/norvhead.yaml"
 yq '.github.only_repos = ["acme-app"] | .merge.gates.evidence = "x {pr} --json"' "$ROOT/noallow.yaml" > "$ROOT/noevhead.yaml"
