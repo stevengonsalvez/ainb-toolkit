@@ -10,7 +10,8 @@
 # Per standing lane in the ledger (workers.<id>.standing exactly true; never asleep, gone, repurposed, parked or
 # blocked-on-owner), and on a host marked hosts.per_host.<h>.cli_only every live worker (presence only):
 #   its agent terminals  `plugly terminal list --json` on the lane's host (only an answer with ok true and not truncated),
-#                        matched by worktree path (path, worktree or worktreePath; trailing slashes ignored), any agentIdentity
+#                        matched by worktree path (path, worktree or worktreePath; trailing slashes ignored), any agentIdentity;
+#                        when the ledger row has a terminal handle (workers.<id>.terminal), only that terminal
 #   quiet                now minus the newest lastOutputAt of those terminals
 #   limit                2 x the lane's loop: workers.<id>.loopIntervalMin, else lanes[<lane>].loop_minutes, else
 #                        schedule.lane_loop_minutes (30)
@@ -24,7 +25,7 @@
 #                                                                               (or one more than a minute in the future)
 #   UNREAD <host>: <why>                                                        that host's terminals were not read: its
 #                                                                               lanes are not judged (never "fine")
-#   UNREAD <id>: no path | standing not boolean                                 a ledger row this check cannot judge
+#   UNREAD <id>: no path | empty host | empty lane | standing not boolean      a ledger row this check cannot judge
 # A standing lane with nothing queued is never flagged for quiet (idle is its normal state); on a cli_only host it is
 # still NO-AGENT when no agent terminal is there. A lane held on the owner (cm:waiting-owner in its comment) is held by
 # scripts/stall.sh: read that hold before nudging a flagged lane.
@@ -63,9 +64,11 @@ jq -c --argjson cfg "$LANES_CFG" --argjson def "$DEF_LOOP" --argjson co "$CO" "$
   | select(($w | type) == "object")
   | select(($w.state | cm_state_asleep | not) and ($w.state | cm_state_dead | not)
            and (($w.state | cm_state_norm) | IN("parked", "blocked-on-owner") | not))
-  | (($w.host // "local") | tostring) as $host
+  | (if $w.host == null then "local" else ($w.host | tostring) end) as $host
   | ($co | index($host) != null) as $onco
   | if ($w | has("standing")) and ($w.standing | type) != "boolean" then {id: $id, host: $host, bad: "standing not boolean"}
+    elif $host == "" then {id: $id, host: $host, bad: "empty host"}
+    elif ($w.lane | type) == "string" and $w.lane == "" then {id: $id, host: $host, bad: "empty lane"}
     elif ($w.standing == true | not) and ($onco | not) then empty
     else
       (($w.lane // $id) | tostring) as $lane
@@ -77,7 +80,8 @@ jq -c --argjson cfg "$LANES_CFG" --argjson def "$DEF_LOOP" --argjson co "$CO" "$
              elif ($cl | type) == "number" and $cl > 0 then $cl else $def end) as $loop
           | ([ $qi[] | select(. == ($lane | lc)) ] | length) as $nq
           | ($ll[$lane].queue // [] | if type == "array" then length else 0 end) as $nl
-          | {id: $id, host: $host, path: $path, lane: $lane, loop: $loop, queued: ($nq + $nl), std: ($w.standing == true), co: $onco}
+          | {id: $id, host: $host, path: $path, lane: $lane, loop: $loop, queued: ($nq + $nl), std: ($w.standing == true), co: $onco,
+             term: (if ($w.terminal | type) == "string" and $w.terminal != "" then $w.terminal else null end)}
         end
     end' "$LEDGER" > "$TMP/lanes.ndjson" 2>/dev/null \
   || { cm_warn "lane-wake-check.sh: cannot read the ledger workers"; exit 2; }
@@ -90,8 +94,8 @@ while IFS= read -r host; do
   cm_cli_host_into sel "$host"
   # a listing counts only when the CLI says ok and did not cut it short: a partial list read as complete hides a dead lane
   if ! cm_timeout "${CM_HOST_TIMEOUT:-30}" "$PLUGLY" terminal list ${sel[@]+"${sel[@]}"} --json </dev/null >"$TMP/t.json" 2>"$TMP/t.err" \
-     || ! jq -e '.ok == true and (.result.truncated // false) != true and (.result.terminals | type == "array")' "$TMP/t.json" >/dev/null 2>&1; then
-    echo "UNREAD $host: $( { head -c 120 "$TMP/t.err"; jq -r 'if .ok != true then " ok is not true" elif .result.truncated == true then " list truncated" else empty end' "$TMP/t.json" 2>/dev/null; } | tr '\n' ' ')"
+     || ! jq -e -s 'length == 1 and (.[0] | .ok == true and (.result.truncated == null or .result.truncated == false) and (.result.terminals | type == "array"))' "$TMP/t.json" >/dev/null 2>&1; then
+    echo "UNREAD $host: $( { head -c 120 "$TMP/t.err"; jq -r -s 'if length != 1 then " \(length) JSON documents, not one" elif .[0].ok != true then " ok is not true" elif (.[0].result.truncated == null or .[0].result.truncated == false) | not then " list truncated" else empty end' "$TMP/t.json" 2>/dev/null; } | tr '\n' ' ')"
     unread=1; continue
   fi
   # judged: a standing lane with work queued (quiet test), and on a cli_only host every live worker (presence test only:
@@ -101,8 +105,11 @@ while IFS= read -r host; do
     select(.bad == null and .host == $host and ((.std and .queued > 0) or .co))
     | . as $l
     | [ $t[0].result.terminals[] | select(((.worktreePath // "") | tostring | sub("/+$"; "")) == $l.path
-                                           and ((.agentIdentity // "") | tostring) != "") ] as $ts
-    | if ($ts | length) == 0 then "NO-AGENT \($l.id) \($host) queued=\($l.queued)"
+                                           and ((.agentIdentity // "") | tostring) != "") ] as $all
+    # the ledger terminal handle, when present, names the lane agent: a busy sibling in the worktree never stands in for it
+    | (if $l.term == null then $all else [ $all[] | select(.handle == $l.term) ] end) as $ts
+    | if ($ts | length) == 0 and $l.term != null and ($all | length) > 0 then "NO-AGENT \($l.id) \($host) queued=\($l.queued) ledger-terminal-\($l.term)-not-found"
+      elif ($ts | length) == 0 then "NO-AGENT \($l.id) \($host) queued=\($l.queued)"
       elif ($l.std and $l.queued > 0 | not) then empty
       else ([ $ts[] | .lastOutputAt | select(type == "number") ] | max) as $last
         | if $last == null then "QUIET-UNKNOWN \($l.id) \($host) queued=\($l.queued)"

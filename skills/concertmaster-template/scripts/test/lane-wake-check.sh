@@ -146,5 +146,38 @@ jq '.lanes = []' "$L2" > "$L2.n" && mv "$L2.n" "$L2"
 OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
 has 'IDLE-WITH-WORK pr-sweeper local agent=claude quiet=500m limit=60m queued=1' && pass "a ledger lanes array does not abort the check" || fail "lanes array" "rc=$RC $OUT"
 
+# round 2 of the review (#255, ruling cm-i221): each case below failed before its fix
+# 1. a busy sibling terminal must not hide a quiet lead (the reviewer's fixture: lead quiet 500 min, child quiet 1 min)
+led '{"w-pr": {"standing": true, "state": "running", "lane": "pr-sweeper", "host": "local", "path": "/w/acme/pr-sweeper", "terminal": "term_lead"}}'
+printf '{"ok": true, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "handle": "term_lead", "lastOutputAt": %s},
+  {"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "handle": "term_child", "lastOutputAt": %s}]}}' "$(min 500)" "$(min 1)" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'IDLE-WITH-WORK w-pr local agent=claude quiet=500m limit=60m queued=1' && [ "$RC" = 1 ] && pass "a quiet lead is flagged though a sibling in its worktree is busy (the ledger handle names the lead)" || fail "sibling" "rc=$RC $OUT"
+led '{"w-pr": {"standing": true, "state": "running", "lane": "pr-sweeper", "host": "local", "path": "/w/acme/pr-sweeper", "terminal": "term_gone"}}'
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'NO-AGENT w-pr local queued=1 ledger-terminal-term_gone-not-found' && [ "$RC" = 1 ] && pass "a ledger handle not on the host is NO-AGENT with the reason, never a sibling standing in" || fail "handle gone" "rc=$RC $OUT"
+# 2. an empty host or an empty lane is UNREAD, never skipped
+led '{"w-pr": {"standing": true, "state": "running", "lane": "pr-sweeper", "host": "", "path": "/w/acme/pr-sweeper"}}'
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'UNREAD w-pr: empty host' && [ "$RC" = 3 ] && pass "an empty host is UNREAD (exit 3)" || fail "empty host" "rc=$RC $OUT"
+led '{"w-pr": {"standing": true, "state": "running", "lane": "", "host": "local", "path": "/w/acme/pr-sweeper"}}'
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'UNREAD w-pr: empty lane' && [ "$RC" = 3 ] && pass "an empty lane is UNREAD (exit 3)" || fail "empty lane" "rc=$RC $OUT"
+# 3. any truncated other than null or false is truncated; one envelope, the one classified
+led '{"w-pr": {"standing": true, "state": "running", "lane": "pr-sweeper", "host": "local", "path": "/w/acme/pr-sweeper"}}'
+printf '{"ok": true, "result": {"truncated": "true", "terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "lastOutputAt": %s}]}}' "$(min 1)" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+grep -q '^UNREAD local:.*list truncated' <<<"$OUT" && [ "$RC" = 3 ] && pass "truncated as the string \"true\" is truncated" || fail "truncated string" "rc=$RC $OUT"
+printf '{"ok": true, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "lastOutputAt": %s}]}}\n{"ok": true, "result": {"terminals": []}}\n' "$(min 1)" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+grep -q '^UNREAD local:.*2 JSON documents, not one' <<<"$OUT" && [ "$RC" = 3 ] && pass "two envelopes are UNREAD: the one validated is the one classified" || fail "two envelopes" "rc=$RC $OUT"
+# 4. lastOutputAt 30 s in the future is inside the one-minute grace (fresh output); 90 s is QUIET-UNKNOWN
+printf '{"ok": true, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "lastOutputAt": %s}]}}' "$((NOW + 30000))" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+[ -z "$OUT" ] && [ "$RC" = 0 ] && pass "lastOutputAt 30 s ahead is inside the grace: read as fresh output, not flagged" || fail "future 30s" "rc=$RC $OUT"
+printf '{"ok": true, "result": {"terminals": [{"worktreePath": "/w/acme/pr-sweeper", "agentIdentity": "claude", "lastOutputAt": %s}]}}' "$((NOW + 90000))" > "$FX/term-local.json"
+OUT="$("$W" --ledger "$L2" 2>&1)"; RC=$?
+has 'QUIET-UNKNOWN w-pr local queued=1 lastOutputAt-in-the-future' && pass "lastOutputAt 90 s ahead is past the grace: QUIET-UNKNOWN" || fail "future 90s" "rc=$RC $OUT"
+
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
