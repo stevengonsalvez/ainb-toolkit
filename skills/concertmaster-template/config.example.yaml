@@ -304,10 +304,11 @@ queue:                             # scripts/queue.sh (references/queue.md)
 merge:
   # GitHub logins whose `in-session review:` comment satisfies the review gate (the fleet's own account).
   in_session_review_authors: [acme-fleet-bot]
-  # The pr-sweeper is the only merger. {pr} {org} {repo} are filled at run time.
-  # {head} is the one head sha read before the gates; config-check requires it here and in
-  # gates.evidence and gates.review_verdict, so a push between the gates and the merge fails the merge.
-  command: "gh pr merge {pr} -R {org}/{repo} --merge --match-head-commit {head}"
+  # The pr-sweeper is the only merger. {pr} {org} {repo} are filled at run time. scripts/merge.sh appends
+  # --match-head-commit <head> (the one head sha read before the gates; config-check requires {head} in
+  # gates.evidence and gates.review_verdict), so a push between the gates and the merge fails the merge. Do not put
+  # the flag here: merge.sh refuses it, and quotes, ( ) < > ; | & # a backslash or a backtick.
+  command: "gh pr merge {pr} -R {org}/{repo} --merge"
   env_prefix: ""                   # e.g. a hook bypass variable, if your merge hook needs one
   strategy: merge                  # merge | squash | rebase
   # A PR that touches deploy.migrations_dir runs scripts/deploy-migration-check.sh at the merge gate (references/lanes.md,
@@ -318,8 +319,8 @@ merge:
     evidence: "node scripts/ci/evidence.mjs --pr {pr} --head {head} --json"   # must report ready_value
     ready_value: MERGE_READY
     review_verdict: ".agents/skills/pr-sweep/scripts/verdict-at-head.sh {pr} {head}"
-    ci_gate: "gh pr checks {pr} --required"
-    verify_merged: ".agents/skills/pr-sweep/scripts/verify-merge.sh {pr}"
+    ci_gate: "gh pr checks {pr} --required"   # required: a command, or none to skip it (merge.sh says so)
+    verify_merged: ".agents/skills/pr-sweep/scripts/verify-merge.sh {pr} -R {org}/{repo}"   # the repo like the merge command; {org} {repo} are filled
   approved_only_classes: [auth, payments]
 
 # Evidence for owner-facing proof (screenshots, recordings, logs). The engine never hosts files itself.

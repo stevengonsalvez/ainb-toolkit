@@ -37,7 +37,7 @@ ci_gate, review_verdict) `{repo}` and `{head}` are never filled at spawn time, a
 | `{{owner_id}}` | `project.owner.id` |
 | `{{project}}` | `project.name` |
 | `{{terminology_lines}}` | `terminology.rules`, one line each: `User-facing copy says "<use>", never "<never>".` (empty list: drop the line) |
-| `{{merge_command}}` | `merge.env_prefix` + `merge.command` with `{org}` filled, `{pr}` left as `<n>`, `{repo}` as `<repo>`, `{head}` as `<full head sha>` |
+| `{{merge_command}}` | `merge.env_prefix` + `merge.command` with `{org}` filled, `{pr}` left as `<n>`, `{repo}` as `<repo>`, then ` --match-head-commit <full head sha>` (scripts/merge.sh appends the pin; the config never carries it) |
 | `{{evidence_cmd}}`, `{{ready_value}}` | `merge.gates.evidence` (`{pr}` as `<n>`, `{repo}` as `<repo>`, `{head}` as `<full head sha>`), `merge.gates.ready_value` |
 | `{{review_verdict_cmd}}` | `merge.gates.review_verdict` (`{pr}`, `{repo}`, `{head}` left as `<n>`, `<repo>`, `<full head sha>`; unused while no automated review pipeline runs; the gate is then the machine line of the review of record, § Review of record) |
 | `{{evidence_publish_cmd}}` | `evidence.publish_cmd` (a command that takes the PR number and the image paths and prints markdown links; may be empty: § Evidence standard) |
@@ -319,7 +319,7 @@ under another project.
    its PR is merged.
 3. Keeps its own comment as the single source of truth: first line `cm:<state>`, then
    `WORKERS I OWN: ...`, `cm:child` lines, open `cm:followup` lines, and any
-   `cm:merge-ready #N <sha12>` after ` | ` on line 1 until merged.
+   `cm:merge-ready #N <sha12>` after ` | ` on line 1 until merged, or until a CHANGES REQUESTED or BLOCK lands on it.
 4. Owns migration hygiene for its PRs: the generic rule is the re-stamp rule in the single-task
    worker brief (a new migration file is re-stamped above origin/main AND every open PR's stamps
    right before every push); how a migration file is shaped (locks, timeouts, rollback file) is
@@ -623,9 +623,17 @@ Merge gate, ALL at the current head sha:
 - {{approved_only_classes}} class: APPROVED only. Any of {{rails_list}}: set
   cm:blocked, do not merge.
 <!-- project-local: merge-gate -->
-Merge one at a time, one unchained command:
-  {{merge_command}}
-then prove it landed ({{verify_merged_cmd}}). Strategy {{strategy}} only.
+Merge one at a time, with ONE call for the merge step, pinned to the head you read:
+  scripts/merge.sh <n> <full head sha>
+It runs {{evidence_cmd}} (its stdout must be exactly the ready value), {{ci_gate_cmd}} (`none`: skipped, and it says
+so; empty is refused), then {{merge_command}}, then {{verify_merged_cmd}} (after a merge command that failed, only when
+the PR reads MERGED at this head), stops at the first that fails, and journals the merge (exit 0 merged, 1 refused, 3 the
+merge failed and the PR is not merged at this head, or the outcome is unknown, 4 merged but not verified: look now). It
+does not run, so you do before calling it: when the evidence command is a custom one, `scripts/review-verdict.sh <n>
+<full head sha>` (the review of record and its journaled machine line; only the default `scripts/pr-evidence.sh` runs
+it), screenshots (2a), the migration check (3a), the rails and the approved-only classes above, and the freeze
+(`scripts/fleet-state.sh check`). Do not type the steps it runs by hand.
+Strategy {{strategy}} only.
 
 Other authors ({{collaborators}}): you may push fixes to their branches. Merge
 main in, never rebase or force-push their commits; if they pushed while you
@@ -661,7 +669,8 @@ Each item ends at a non-draft PR that ready-to-ship verified at the merge gate o
 on its own branch from origin/main (never reuse the branch of an open PR). The
 worktree comment is one slot, so keep every PR you have raised in it:
 "cm:running <what now> | cm:merge-ready #a <sha12> #b <sha12>" (the marker lists every PR whose
-gates line is PASS at its head; a PR still being driven joins it on its PASS). The pr-sweeper sweeps
+gates line is PASS at its head; a PR still being driven joins it on its PASS, and a PR leaves it when it merges,
+or when a CHANGES REQUESTED or BLOCK lands on it, and rejoins after the fixed head's PASS). The pr-sweeper sweeps
 every open non-draft PR itself, so no other handoff is needed. A bead stays open
 until its PR merges (the item's bead is `in_progress` with a "waiting on merge"
 note). You are the epic owner and own closing it: each time you wake, run
