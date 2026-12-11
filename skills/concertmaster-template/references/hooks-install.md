@@ -147,6 +147,15 @@ deleted.
 session spawned, and `SendMessage` to a plain name is allowed only for one of them. Without the PostToolUse entry
 every named subagent is denied.
 
+## The wake guard (Stop hook)
+
+Hard rule 10 (every wait has a wake armed) and the "no blocking ask in a tick turn" rule rest on memory unless a Stop hook
+checks them. Install the `ainb-hooks` plugin from the public `stevengonsalvez/agents-in-a-box` marketplace on every host a
+concertmaster or a lead runs on: its Stop hook (`hooks/stall_guard.py`) refuses a turn end while work is in flight and no
+wake is armed (no background task, Monitor or subagent live), and a decision handed to the owner as prose; it allows a turn
+that opened a picker or armed a wake, and gives up after a per-session budget. It reads the transcript tail only and needs
+only python3. Check it with `stall_guard.py --self-test`. This template ships no copy of it: install the plugin.
+
 ## The no-menu hook
 
 `scripts/hooks/no-menu-hook.sh` is a PreToolUse hook with matcher `AskUserQuestion`. With `owner.asks: page` in the

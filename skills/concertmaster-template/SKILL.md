@@ -91,7 +91,8 @@ that refuses (`references/hooks-install.md`), not a longer paragraph.
 9. Terminology rules in `cfg.terminology.rules` apply to every brief and every
    piece of user-facing copy. No em-dashes in anything written
    (`cfg.terminology.no_em_dashes`).
-10. Every wait is bounded, watches failure states too, and has a wake armed.
+10. Every wait is bounded, watches failure states too, and has a wake armed (a Stop hook checks it:
+    `references/hooks-install.md` § The wake guard).
 11. **Standing lanes are never torn down.** Sweepers and lane leads (every
     `cfg.lanes` entry with `standing: true`: pr-sweeper, ops-sweeper,
     dev-sweeper, feature sweepers, research-sweeper, release-tester, epic leads) are long-lived:
@@ -1763,6 +1764,9 @@ shellcheck clean.
 | `scripts/test/tick-runner.sh` | stub `gh` and `crontab`, test config: tick exit 0 on a good newest sync row, 1 on a failed, unreadable, torn or `good pending` one, `on_fail` stop, timeouts and bad timeouts, `needs` skips, stale output cleared, lock held (4) and not inherited by a background child, comment-fold, install `--dry-run` and a real write; temp dir only |
 | `scripts/pr-evidence.sh <pr> <head sha> [--json]` | merge-gate evidence for one PR pinned to one head sha: checks, local gates, migration and rail rules, per-repo policy `cfg.merge.per_repo.<repo>`; runs `review-verdict.sh` itself and prints `READY` or `NOT_READY` with the reasons; exit 2 on a missing or malformed argument (§ Merge gate) |
 | `scripts/review-verdict.sh <pr> <head sha>` | the two-review gate for the PR's current head and the single source of the verdict grammar: an Opus `Review verdict @<sha>: <severity>` comment and a `in-session review: <tool> <verdict> at <sha>` comment, both from `cfg.merge.in_session_review_authors` |
+| `scripts/review-prompt.sh <pr> <head> [--since <reviewed head>]` | the merging lane's input for one review round: reviewer brief, PR and round, PR body (threat model and acceptance list), the previous verdict from a trusted login, every changed file and the diff (whole PR, or the delta since `--since`); a moved head prints nothing (exit 1) |
+| `scripts/test/wake-guard-doc.sh` | text lint: the wake guard section of `references/hooks-install.md` names the plugin, its hook and its self-test, and hard rule 10 points at it |
+| `scripts/test/review-prompt.sh` | stub gh: each part of the prompt, a stranger's verdict ignored, the delta only with `--since`, a moved head, usage |
 | `scripts/verify-merged.sh <pr>` | proves the PR landed on origin's default branch (merge commit reachable from it) |
 | `scripts/test/merge-gate.sh` | stub `gh`, test config: evidence, billing-fallback never-start waivers, review pair at the head, stale and mismatched heads, per-repo policy |
 | `scripts/test/resume-close-dead.sh` | stub plugly: `resume.sh` closes the worktree's dead saved tabs only after the resume terminal exists, and fails open on an old CLI, an error, garbage output or a hang |
