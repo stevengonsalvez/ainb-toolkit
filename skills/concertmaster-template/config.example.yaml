@@ -213,8 +213,9 @@ tick:
     - { name: waiting, cmd: 'scripts/waiting.sh', requires: [python3, cli] }
     - { name: runtime-check, cmd: 'scripts/runtime-check.sh', requires: [cli] }
     - { name: lane-health, cmd: 'scripts/lane-health.sh --all --act', requires: [cli] }
-    - { name: lane-wake-check, cmd: 'scripts/lane-wake-check.sh', requires: [cli] }
-    - { name: host-health, cmd: 'scripts/host-health.sh' }   # disk, load and memory per host   # a standing lane with queued work, quiet past 2 x its loop
+    # lane-wake-check and host-health are new in #247: a config copied before them has neither step, add both lines
+    - { name: lane-wake-check, cmd: 'scripts/lane-wake-check.sh', requires: [cli] }   # a standing lane with queued work, quiet past 2 x its loop
+    - { name: host-health, cmd: 'scripts/host-health.sh' }   # disk, load and memory per host
     - { name: followups-reconcile, needs: [discover], cmd: 'scripts/followups.sh reconcile < "$CM_HOME/last-discover.json"' }
     - { name: followups-escalate, cmd: 'scripts/followups.sh escalate', requires: [gh] }
     - { name: followups-report, cmd: 'scripts/followups.sh report' }
