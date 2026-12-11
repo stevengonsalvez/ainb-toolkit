@@ -23,6 +23,11 @@
 # with --match-head-commit. A different current head fails (head-moved). Order: pr-evidence.sh --json,
 # then this script with its head, then the merge command with that same head.
 # The codex job or thread id, when known, goes in the findings comment, never in the verdict line.
+# 3. Only journaled comments count (#247): the author lanes post from the same login, so a comment counts only when
+#    its id (the number after "#issuecomment-" in its url, the id the post printed) is in an entry of the merging
+#    lane's journal (review.journal_lane, default pr-sweeper) that starts "review #<pr> <head sha12> ", in a
+#    findings=<id>, line=<id> or unavailable=<id> field. No such entry: nothing counts, the verdict is
+#    "NONE codex=NONE" and a "hint: " line on stderr says so.
 # Exit 0 only for CLEAN or MINOR with codex APPROVED or DEGRADED; the repo must be in scope.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -34,11 +39,17 @@ PR="${1:-}"; WANT="${2:-}"
 if cm_repo_excluded "$CM_REPO"; then echo "NONE codex=NONE repo-out-of-scope=$CM_REPO"; exit 1; fi
 SLUG="$CM_ORG/$CM_REPO"
 AUTHORS="$(cm_cfg_json '.merge.in_session_review_authors | arrays' '[]')"
+JLANE="$(cm_cfg .review.journal_lane pr-sweeper)"
+# the journal is data: only the numbers of the id fields of this PR's entries at this head are taken
+IDS="$("$HERE/lane-journal.sh" tail "$JLANE" 500 2>/dev/null | grep -F -- " review #$PR ${WANT:0:12} " \
+  | grep -oE '(^| )(findings|line|unavailable)=[0-9]+' | sed 's/.*=//' | jq -R 'tonumber' | jq -sc 'unique')" || IDS='[]'
+[ -n "$IDS" ] || IDS='[]'
 VIEW="$(gh pr view "$PR" -R "$SLUG" --json headRefOid,comments)" || { echo "NONE codex=NONE gh-failed"; exit 1; }
-RAW="$(jq -r --argjson authors "$AUTHORS" '
+RAW="$(jq -r --argjson authors "$AUTHORS" --argjson ids "$IDS" '
   .headRefOid as $head | ($head[0:12]) as $h
   | ($authors | map(ascii_downcase)) as $who
-  | [.comments[] | select(((.author.login // "") | ascii_downcase) as $l | $who | index($l))] as $fleet
+  | [.comments[] | select(((.author.login // "") | ascii_downcase) as $l | $who | index($l))
+      | select(((.url // "") | capture("#issuecomment-(?<n>[0-9]+)$")? | .n | tonumber) as $n | $ids | index($n))] as $fleet
   | ([$fleet[] | .body | capture("^Review verdict @(?<s>[0-9a-fA-F]{7,40}): *(?<v>[A-Za-z]+)")?
       | select(.s as $s | $head | startswith($s | ascii_downcase))] | last) as $ov
   | (if $ov == null then "NONE"
@@ -67,6 +78,7 @@ case "$HINT" in "hint: "*) ;; *) HINT="" ;; esac
 echo "${OUT:-NONE codex=NONE parse-failed}"
 case "$OUT" in *" head=$WANT") ;; *) echo "head-moved: expected $WANT"; exit 1 ;; esac
 [ -z "$HINT" ] || echo "$HINT" >&2
+[ "$IDS" != '[]' ] || echo "hint: no review ids journaled for #$PR at ${WANT:0:12} in the $JLANE journal, so no comment counts (scripts/lane-journal.sh append $JLANE \"review #$PR ${WANT:0:12} findings=<id> line=<id>\")" >&2
 case "${OUT%% head=*}" in
   "CLEAN codex=APPROVED"|"MINOR codex=APPROVED"|"CLEAN codex=DEGRADED"|"MINOR codex=DEGRADED") exit 0 ;;
   *) exit 1 ;;

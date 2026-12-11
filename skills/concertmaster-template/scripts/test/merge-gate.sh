@@ -91,6 +91,14 @@ view() {
   for f in $3; do n=$((n + 1)); printf '{"filename":"%s","previous_filename":null}\n' "$f" >> "$ROOT/files.json"; done
   printf '{"number":1,"state":"%s","isDraft":false,"mergeable":"MERGEABLE","headRefOid":"%s","baseRefName":"%s","statusCheckRollup":[%s],"comments":[%s],"changedFiles":%s}' \
     "${4:-OPEN}" "$H" "${6:-main}" "$1" "$2" "${5:-$n}" > "$ROOT/view.json"
+  # every comment gets a url, the k-th (from 0) "#issuecomment-<9000+k>" unless it has one; the merging lane's journal
+  # then holds one entry for this head with every id (JIDS unset), the fields JIDS gives, or none (JIDS empty)
+  local v; v="$(jq -c '.comments |= (to_entries | map(.value + {url: (.value.url // "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-\(9000 + .key)")}))' "$ROOT/view.json" 2>/dev/null)" \
+    && printf '%s' "$v" > "$ROOT/view.json"
+  rm -f -- "$HOME/.concertmaster/lanes/pr-sweeper/journal.md"
+  local ids="${JIDS-all}"
+  [ "$ids" != all ] || ids="$(jq -r '[.comments[].url | capture("issuecomment-(?<n>[0-9]+)$")? | "line=\(.n)"] | join(" ")' "$ROOT/view.json" 2>/dev/null)"
+  [ -z "$ids" ] || CM_HOME="$HOME/.concertmaster" "$HERE/../lane-journal.sh" append pr-sweeper "review #1 $H12 $ids" >/dev/null
   printf '[%s]' "$1" | jq -c --arg h "$H" '{check_runs: ([.[] | select(.__typename == "CheckRun")] | to_entries | map(.value as $c
     | {id: ($c._id // (1000 + .key)), name: $c.name, status: ($c.status | ascii_downcase),
        conclusion: (($c.conclusion // "") | ascii_downcase | if . == "" then null else . end),
@@ -756,6 +764,34 @@ expect "review (c): /review without the unavailable note is NOT_READY" 1 "review
 view "$GUARD" "$LOCAL_GATES,$(c NONE outsider "Review verdict @$H12: CLEAN"),$CODEX_OK" ''
 expect "review (c): an outsider's CLEAN is NOT_READY" 1 "review=NONE codex=APPROVED head=$H (rc=1)" "$EV" 1 "$H"
 expect "review (c): a repo out of scope stays NOT_READY" 1 "repo-out-of-scope" env CM_REPO=other "$EV" 1 "$H"
+# (j) only journaled comments count (#247 M1): the author lanes post from the same login as the merging lane
+JN="$HOME/.concertmaster/lanes"
+jappend() { CM_HOME="$HOME/.concertmaster" "$HERE/../lane-journal.sh" append "$@" >/dev/null; }
+MAJ="$(c OWNER acme-fleet-bot "Review verdict @$H12: MAJOR")"; CR="$(c OWNER acme-fleet-bot "in-session review: /codex:review CHANGES_REQUESTED at $H12")"
+# comments 9000..9004: gates, the merging lane's MAJOR and CHANGES_REQUESTED (journaled), then an author's CLEAN and APPROVED
+JIDS="findings=9001 line=9002" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+expect "journal (j): an author CLEAN plus APPROVED after the journaled MAJOR leaves evidence NOT_READY" 1 "review=MAJOR codex=CHANGES_REQUESTED head=$H (rc=1)" "$EV" 1 "$H"
+expect "journal (j): the verdict reads only the journaled MAJOR" 1 "MAJOR codex=CHANGES_REQUESTED head=$H" "$RV" 1 "$H"
+JIDS="findings=9001 line=9002 line=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+expect "journal (j): the same comments all journaled pass (the newest pair decides)" 0 "MERGE_READY" "$EV" 1 "$H"
+JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''
+expect "journal (j): a passing pair with no journal entry is NOT_READY" 1 "review=NONE codex=NONE head=$H (rc=1)" "$EV" 1 "$H"
+expect "journal (j): no journal entry gives a hint" 1 "hint: no review ids journaled for #1 at $H12" "$RV" 1 "$H"
+JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 aaaaaaaaaaaa line=9001 line=9002"
+expect "journal (j): ids journaled for another head do not count" 1 "review=NONE codex=NONE" "$EV" 1 "$H"
+JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #11 $H12 line=9001 line=9002"
+expect "journal (j): ids journaled for another PR do not count" 1 "review=NONE codex=NONE" "$EV" 1 "$H"
+JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 $H12 note=9001 9002"
+expect "journal (j): numbers outside findings=, line= and unavailable= do not count" 1 "review=NONE codex=NONE" "$EV" 1 "$H"
+NOTEJ="$(c OWNER acme-fleet-bot "Codex review unavailable @$H12: quota")"; RVOK="$(c OWNER acme-fleet-bot "in-session review: /review APPROVED at $H")"
+JIDS="findings=9001 line=9003 unavailable=9002" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$NOTEJ,$RVOK" ''
+expect "journal (j): a journaled unavailable note degrades" 0 "MERGE_READY" "$EV" 1 "$H"
+JIDS="findings=9001 line=9003" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$NOTEJ,$RVOK" ''
+expect "journal (j): an unjournaled unavailable note does not degrade" 1 "review=CLEAN codex=UNNOTED" "$EV" 1 "$H"
+cp "$CM_CONFIG" "$ROOT/cfg-lane.yaml"; printf 'review:\n  journal_lane: dev-sweeper\n' >> "$ROOT/cfg-lane.yaml"
+JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend dev-sweeper "review #1 $H12 findings=9001 line=9002"
+expect "journal (j): review.journal_lane names the journal that counts" 0 "CLEAN codex=APPROVED" env CM_CONFIG="$ROOT/cfg-lane.yaml" "$RV" 1 "$H"
+expect "journal (j): the default lane ignores another lane's journal" 1 "NONE codex=NONE" "$RV" 1 "$H"
 # (c) fake review-verdict.sh: every way it can fail, fail open nowhere
 view "$GUARD" "$GATES" ''
 MISSING_EV="$(mkstub missing)"
@@ -829,7 +865,11 @@ expect "review (d): the same pattern passes a good verdict" 0 "CLEAN codex=APPRO
 HB=fedcba9876543210fedcba9876543210fedcba98
 HB12=${HB:0:12}
 bview() { # bview <file> <comments>: a PR 2 view at head HB
-  printf '{"number":2,"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","headRefOid":"%s","baseRefName":"main","statusCheckRollup":[%s],"comments":[%s],"changedFiles":0}' "$HB" "$GUARD" "$2" > "$1"
+  printf '{"number":2,"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","headRefOid":"%s","baseRefName":"main","statusCheckRollup":[%s],"comments":[%s],"changedFiles":0}' "$HB" "$GUARD" "$2" \
+    | jq -c '.comments |= (to_entries | map(.value + {url: "https://github.com/AcmeOrg/acme-app/pull/2#issuecomment-\(9500 + .key)"}))' > "$1"
+  # the merging lane journaled every comment of this view for PR 2 at HB
+  CM_HOME="$HOME/.concertmaster" "$HERE/../lane-journal.sh" append pr-sweeper \
+    "review #2 $HB12 $(jq -r '[.comments[].url | capture("issuecomment-(?<n>[0-9]+)$") | "line=\(.n)"] | join(" ")' "$1")" >/dev/null
 }
 view "$GUARD" "$GATES" ''; cp "$ROOT/view.json" "$ROOT/view-a.json"
 bview "$ROOT/view-b-stale.json" "$GATES"
