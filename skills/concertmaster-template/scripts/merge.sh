@@ -47,6 +47,12 @@ for part in "command:$MCMD" "env_prefix:$PREFIX"; do
 done
 case "$MCMD" in *' --match-head-commit {head}'|*' --match-head-commit {head} '*) ;;
   *) echo "merge: FAIL merge.command has no --match-head-commit {head}"; echo "REFUSED #$PR: merge"; exit 1 ;; esac
+# One merge.sh per PR at a time: a lock folder $CM_HOME/merge-<pr>.lock (mkdir is atomic), removed on every exit. A run that
+# does not get it touches nothing and leaves the other run's lock alone. A kill -9 leaves the folder: remove it by hand.
+LOCK="$CM_HOME/merge-$PR.lock"
+mkdir -p "$CM_HOME" 2>/dev/null
+if mkdir "$LOCK" 2>/dev/null; then trap 'rmdir "$LOCK" 2>/dev/null' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM HUP
+else echo "REFUSED #$PR: another merge.sh for this PR holds $LOCK (if none is running, remove that folder by hand)"; exit 1; fi
 EVID="$(cm_cfg .merge.gates.evidence "")"; [ -n "$EVID" ] || EVID="'$HERE/pr-evidence.sh' {pr} {head} --json"
 READY="$(cm_cfg .merge.gates.ready_value MERGE_READY)"
 [ -n "$READY" ] || { echo "evidence: FAIL merge.gates.ready_value is empty"; echo "REFUSED #$PR: evidence"; exit 1; }

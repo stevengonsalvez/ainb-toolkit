@@ -222,5 +222,30 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 LINE="$(grep '^evidence: FAIL' <<<"$OUT")"
 [ "$RC" = 1 ] && ! grep -q 'ghp' <<<"$OUT" && [ "${#LINE}" -le 215 ] && pass "a token across the 200-character cut is masked before the cut" || fail "cut order" "rc=$RC $OUT"
 
+# one merge.sh per PR: a lock folder, removed on every exit, refused while held (and then left alone)
+LOCKD="$CM_HOME/merge-12.lock"
+mkdir -p "$LOCKD"; cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q '^REFUSED #12: another merge.sh for this PR holds' <<<"$OUT" && [ ! -s "$L" ] && [ -d "$LOCKD" ] && pass "a held lock refuses the run, runs nothing and stays" || fail "lock held" "rc=$RC calls=$(cat "$L") $OUT"
+OUT="$("$M" 13 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && pass "a lock on one PR does not hold another PR" || fail "lock other pr" "rc=$RC $OUT"
+rmdir "$LOCKD"
+for how in "good|$GOOD_E|$GOOD_C|$GOOD_M|$GOOD_V|0" "evidence|echo NOT_READY|$GOOD_C|$GOOD_M|$GOOD_V|1" "ci|$GOOD_E|false|$GOOD_M|$GOOD_V|1" \
+           "merge|$GOOD_E|$GOOD_C|false --match-head-commit {head}|false|3" "verify|$GOOD_E|$GOOD_C|$GOOD_M|false|4"; do
+  IFS='|' read -r name e c m v want <<<"$how"
+  cfg "$e" "$c" "$m" "$v"; "$M" 12 "$H" >/dev/null 2>&1; rc=$?
+  [ "$rc" = "$want" ] && [ ! -e "$LOCKD" ] && pass "the lock is gone after a run that ends at $name (exit $want)" || fail "lock left ($name)" "rc=$rc want=$want"
+done
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; "$M" 12 "$H" --dry-run >/dev/null 2>&1
+[ ! -e "$LOCKD" ] && pass "the lock is gone after --dry-run" || fail "lock left (dry)" ""
+# two runs for one PR overlap in time: the second is refused while the first holds the lock, then the first finishes
+cfg "sleep 3; echo MERGE_READY" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+"$M" 12 "$H" > "$ROOT/first.out" 2>&1 & FIRST=$!
+for _ in $(seq 1 50); do [ -d "$LOCKD" ] && break; sleep 0.1; done
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+wait "$FIRST"; RC1=$?
+[ "$RC" = 1 ] && grep -q 'another merge.sh for this PR holds' <<<"$OUT" && [ "$RC1" = 0 ] && grep -qx "merged #12 at ${H:0:12}" "$ROOT/first.out" && [ "$(grep -c '^merge ' "$L")" = 1 ] && [ ! -e "$LOCKD" ] \
+  && pass "two runs for one PR never overlap: one merges once, the other is refused" || fail "overlap" "second rc=$RC first rc=$RC1 calls=$(cat "$L") $OUT"
+
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
