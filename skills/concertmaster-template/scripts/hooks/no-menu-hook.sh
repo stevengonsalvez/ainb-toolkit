@@ -14,8 +14,13 @@
 #
 # (Round 3: the menu tool is read from the top-level .tool_name with jq, and from every tool_name value without it.)
 #
-# Decided (no denial): owner.asks unset or `menu`, and a session outside this project's checkouts (same scope test as the
-# other hooks, cm_in_project_scope), and any event other than PreToolUse.
+# Lanes never ask by menu (#247 P-T7): a session in this project's checkouts that is NOT the concertmaster's own worktree
+# (worktrees.self_name, matched as a path component of the git top level of its cwd) is denied the menu whatever owner.asks
+# says, with a reason that points at `cm:blocked` / `cm:ask` in its worktree comment (references/lanes.md common footer).
+# hooks.lane_menus: allow turns this off (default deny). A payload with no cwd cannot be placed and keeps the old rule.
+#
+# Decided (no denial): owner.asks unset or `menu` in the concertmaster's own session, a session outside this project's
+# checkouts (same scope test as the other hooks, cm_in_project_scope), and any event other than PreToolUse.
 # Deny: owner.asks `page`, in this project's checkouts: exit 0 with the permissionDecision JSON, and exit 2 with the same
 # reason on stderr when the JSON cannot be built.
 #
@@ -58,8 +63,24 @@ for c in "$here/lib.sh" "$here/../lib.sh" "$HOME/.concertmaster/bin/lib.sh"; do 
 type cm_cfg >/dev/null 2>&1 && type cm_in_project_scope >/dev/null 2>&1 || cannot "lib.sh is not the expected one"
 [ "${CM_CFG_BROKEN:-0}" = 0 ] || cannot "the config could not be read"
 mode="${CM_OWNER_ASKS-$(cm_cfg .owner.asks)}"
+REASON_LANE="A question menu is not allowed in a lane session (owner rule: lanes never ask by menu; nobody watches a lane's pane). Instead set your worktree comment to cm:blocked <question, recommended option first> (or cm:ask), print the question with its options, and end your turn: the concertmaster reads it every tick."
+# is_self <cwd>: the session runs in the concertmaster's own worktree
+is_self() {
+  local top self
+  self="$(cm_cfg .worktrees.self_name concertmaster | tr '[:upper:]' '[:lower:]')"
+  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$1")"
+  case "/$(printf '%s' "$top" | tr '[:upper:]' '[:lower:]')/" in */"$self"/*) return 0 ;; esac
+  return 1
+}
 case "$mode" in
-  ""|menu) exit 0 ;;
+  ""|menu)
+    lcwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
+    lm="${CM_LANE_MENUS-$(cm_cfg .hooks.lane_menus deny)}"
+    if [ "$lm" != allow ] && [ -n "$lcwd" ] && cm_in_project_scope "$lcwd" && ! is_self "$lcwd"; then
+      jq -n --arg r "$REASON_LANE" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}' \
+        || { printf '%s\n' "$REASON_LANE" >&2; exit 2; }
+    fi
+    exit 0 ;;
   page) ;;
   *) cannot "owner.asks is '$mode' (menu or page)" ;;
 esac

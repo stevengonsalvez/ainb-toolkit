@@ -387,6 +387,9 @@ digest:
 # How the concertmaster asks the owner (scripts/owner-ask.sh, references/lanes.md). With a pager, a question goes out as
 # ONE page carrying a safe default and a deadline, and work carries on; when the deadline passes unanswered AND the owner
 # was paged, the tick prints "apply default". An ask the owner did not receive prints NOT PAGED and is never defaulted. [script]
+# Hook settings. [script]
+hooks:
+  lane_menus: deny                 # [script] deny | allow: the question menu in a lane session (any worktree but the concertmaster's own); env CM_LANE_MENUS wins
 owner:
   # menu | page. Ships as `menu`: a copy of this file must never deny every menu while no pager exists, or the owner cannot
   # be reached at all. `page` is valid ONLY with a page_command below (scripts/config-check.sh refuses `page` without one);
