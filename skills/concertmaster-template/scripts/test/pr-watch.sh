@@ -60,6 +60,17 @@ pr OPEN "$H" "$DONE" "Review verdict @${H:0:12}: MAJOR\\nfinding 1" "in-session 
 OUT="$(run)"; RC=$?; [ "$RC/$OUT" = "0/ready checks=1/2 review=MAJOR codex=CHANGES_REQUESTED head=$H" ] && pass "checks done and the review of record at the head: ready, with a failed check and a CHANGES_REQUESTED reported as they are" || fail "ready" "$RC/$OUT"
 OUT="$(CM_REPO=other "$W" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^error NONE codex=NONE repo-out-of-scope=other' <<<"$OUT" && pass "a repo out of scope can never turn ready: error, exit 1, never a wait" || fail "scope" "$RC/$OUT"
+# readiness reads the machine line itself: an author lane's host has no merging-lane journal, so the gate reads NONE there
+FAKE="$ROOT/fake"; mkdir -p "$FAKE"; cp "$S/pr-watch.sh" "$S/lib.sh" "$FAKE/"
+printf '#!/usr/bin/env bash\necho "NONE codex=NONE head=%s"\nexit 1\n' "$H" > "$FAKE/review-verdict.sh"; chmod +x "$FAKE/review-verdict.sh"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC/$OUT" = "0/ready checks=1/2 review=NONE codex=NONE head=$H" ] && pass "the machine line at the head wakes the watch even where the gate reads NONE (no journal on this host)" || fail "unjournaled host" "$RC/$OUT"
+jq '.comments |= map(.author.login = "outsider")' "$ROOT/pr.json" > "$ROOT/pr.n" && mv "$ROOT/pr.n" "$ROOT/pr.json"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC" = 3 ] && grep -q "^timeout review of record at $H" <<<"$OUT" && pass "a machine line from a login outside in_session_review_authors does not end the wait" || fail "outsider line" "$RC/$OUT"
+pr OPEN "$H" "$DONE" "in-session review: /codex:review APPROVED at ${H:0:12}"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC" = 3 ] && pass "an APPROVED line with a short sha is not the machine line (full head required)" || fail "short approved" "$RC/$OUT"
 mv "$ROOT/pr.json" "$ROOT/pr.off"
 OUT="$(run)"; RC=$?; [ "$RC" = 3 ] && grep -q 'gh pr view failed' <<<"$OUT" && pass "a failed gh read is not a state: it waits, and a timeout says why" || fail "gh fail" "$RC/$OUT"
 [ -s "$CM_HOME/watch/pr-7.alive" ] && pass "every pass writes the liveness stamp watch-check reads" || fail "alive" "no stamp"

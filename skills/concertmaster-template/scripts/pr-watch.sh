@@ -9,8 +9,11 @@
 #   head-moved <new sha>                    a push replaced the head: the verdict and the gates of the old head are void
 #   ready checks=<pass>/<total> review=<the first line of scripts/review-verdict.sh>
 #                                           every check run at the head is finished (success, failure, cancelled,
-#                                           timed out, skipped, neutral, action required) AND the review of record has a
-#                                           line at this head; a failed check or a CHANGES_REQUESTED is still "ready":
+#                                           timed out, skipped, neutral, action required) AND the review of record's
+#                                           machine line is posted at this head by a login in merge.in_session_review_authors
+#                                           (read from the comments, so an author lane on a host without the merging lane's
+#                                           journal still wakes; the review= field is the gate's own reading, which counts
+#                                           only journaled ids and may say NONE there); a failed check or a CHANGES_REQUESTED is still "ready":
 #                                           the watch ends, the reader judges
 #   timeout <what is still pending>         --max passed first (exit 3): re-arm or look
 # Each pass is one `gh pr view` (hard rule 19: --interval defaults to 180 s and may not be under 60), plus one
@@ -35,11 +38,12 @@ while [ $# -gt 0 ]; do
 done
 [ "$INTERVAL" -ge "${CM_PR_WATCH_MIN_INTERVAL:-60}" ] || { cm_warn "pr-watch.sh: --interval under 60 s spends the shared GitHub budget (hard rule 19)"; exit 2; }
 SLUG="$CM_ORG/$CM_REPO"
+AUTHORS="$(cm_cfg_json '.merge.in_session_review_authors | arrays' '[]')"
 DIR="$CM_HOME/watch"; mkdir -p "$DIR" || exit 1
 start="$(date +%s)"; pending="no read yet"
 while :; do
   printf '%s %s %s\n' "$(date +%s)" "$INTERVAL" "$$" > "$DIR/pr-$PR.alive"
-  if v="$(cm_timeout "${CM_GH_TIMEOUT:-60}" gh pr view "$PR" -R "$SLUG" --json state,headRefOid,statusCheckRollup 2>/dev/null)" \
+  if v="$(cm_timeout "${CM_GH_TIMEOUT:-60}" gh pr view "$PR" -R "$SLUG" --json state,headRefOid,statusCheckRollup,comments 2>/dev/null)" \
      && jq -e '.state | type == "string"' >/dev/null 2>&1 <<<"$v"; then
     state="$(jq -r '.state' <<<"$v")"; cur="$(jq -r '.headRefOid' <<<"$v")"
     case "$state" in MERGED) echo merged; exit 0 ;; CLOSED) echo closed; exit 0 ;; esac
@@ -51,13 +55,18 @@ while :; do
       | "\(length) \(map(select(.fin)) | length) \(map(select(.ok)) | length)"' <<<"$v")
     if [ "$done" = "$total" ]; then
       rv="$("$HERE/review-verdict.sh" "$PR" "$HEAD" 2>/dev/null | head -n 1)"
+      # the machine line comes last (references/lanes.md § Review of record): until it is posted at this head the review is
+      # not done (the grammar of scripts/review-verdict.sh: APPROVED needs the full head, CHANGES_REQUESTED 7 to 40 hex)
+      posted="$(jq -r --argjson who "$AUTHORS" --arg h "$HEAD" '[.comments[]?
+          | select(((.author.login // "") | ascii_downcase) as $l | $who | map(ascii_downcase) | index($l))
+          | .body | capture("\\Ain-session review: (/codex:review|/review) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?
+          | select(.s as $s | if .v == "APPROVED" then $s == $h else ($h | startswith($s)) end)] | length' <<<"$v" 2>/dev/null)"
       case "$rv" in
-        # the machine line comes last (references/lanes.md § Review of record): until it is there the review is not done
         # a verdict that can never change (config unreadable, repo out of scope) ends the watch as an error
         *config-unreadable*|*repo-out-of-scope*) echo "error $rv"; exit 1 ;;
-        *" codex=NONE "*|"") pending="review of record at $HEAD" ;;
-        *) echo "ready checks=$ok/$total review=$rv"; exit 0 ;;
       esac
+      if [ "${posted:-0}" -gt 0 ] 2>/dev/null; then echo "ready checks=$ok/$total review=${rv:-unread}"; exit 0; fi
+      pending="review of record at $HEAD"
     else
       pending="checks $done/$total finished"
     fi
