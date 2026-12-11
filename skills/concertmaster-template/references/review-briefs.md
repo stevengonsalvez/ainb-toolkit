@@ -28,6 +28,10 @@ concertmaster does one of two things and says which on the PR:
 1. Writes the residual risk (what is still open, why it is acceptable now, who owns the follow-up) and proceeds.
 2. Stops: the PR stays unmerged and an owner ask goes out (`scripts/owner-ask.sh`, with a default of "stay unmerged").
 
+Build each round's input with `scripts/review-prompt.sh <pr> <full head> [--since <last reviewed head>]`: the reviewer brief
+below, the PR and its round, the PR body (threat model and acceptance list), the previous verdict, every changed file and
+the diff (round 1 the whole PR; rounds 2 and 3 the delta only). Never assemble it by hand: a file left out costs a round.
+
 ## Reviewer brief (paste into the reviewer's brief)
 
 ```text
