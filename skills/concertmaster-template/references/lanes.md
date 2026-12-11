@@ -813,9 +813,9 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
 5. Count only your own lines: the author lanes post from the same fleet account as `merge.in_session_review_authors`,
    so the merging lane never accepts a verdict or machine line it did not
    post itself for this round, and `scripts/review-verdict.sh` counts only the comments whose ids it journaled. Record the ids of the findings comment and the machine line you posted in your lane journal
-   (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`; the
-   lane `review.journal_lane` names, default pr-sweeper; nothing else in the entry, each field once) and merge
-   only on those. Your group worker that reviews a collaborator's PR posts under the fleet account and you journal its ids.
+   (`scripts/lane-journal.sh append pr-sweeper "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`) and merge
+   only on those: the journal is the one `review.journal_lane` names (default pr-sweeper), one entry per head, nothing else
+   in it and each field once. Your group worker that reviews a collaborator's PR posts under the fleet account and you journal its ids.
    Never edit a comment you journaled: an edited comment never counts; post a new one and journal a new entry. Trust
    limit: any process running as the same OS user can append to that journal, so the rule holds against lanes that follow
    their briefs, not against a hostile process on the host.
