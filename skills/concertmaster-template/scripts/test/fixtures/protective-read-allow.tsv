@@ -33,6 +33,9 @@ intake.jq	(($l.state // "") | IN("running", "idle", "draining", "spawning"))	lan
 intake.jq	.state // "") | IN("running", "idle", "spawning")	lane_live: the lead worker is live only in an exact live state; any other state is not live, so work is never routed to it (the safe direction)
 lane-handles.sh	select((.value.state // "running") | cm_state_dead | not)	a null, false or garbled state reads as running through the default, and cm_state_dead then says not dead: the row is kept (the protective direction); this read only decides dead or not dead
 lane-handles.sh	((.state // "running") | cm_state_dead | not)	a null, false or garbled state reads as running through the default, and cm_state_dead then says not dead: the row is kept (the protective direction); this read only decides dead or not dead
+lane-handover.sh	($ln.state // "unknown") | s	display: the lane state printed as text in the handover block
+lane-handover.sh	((.state // "") | ascii_upcase) == "OPEN"	a PR state, not a worker state: only an OPEN PR is listed in the block
+lane-handover.sh	(.value.state // "unknown") | s	display: a child worker state printed as text in the handover block
 lane-health.sh	select(.standing or (.state | IN("retired"	reads the ROWS_JQ row, where standing is the boolean cm_standing_any and state is "unknown" for a bad one
 lane-health.sh	def claimsunread($r): $mode == "all" and ($r.standing | not)	reads the ROWS_JQ row: standing is already boolean
 lane-health.sh	($r.standing or leadlike($rname)	reads the ROWS_JQ row: standing is already boolean

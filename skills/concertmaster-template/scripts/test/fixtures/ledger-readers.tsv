@@ -31,6 +31,7 @@ input-view.jq	scan		the typed view itself: every field is read once, here, with 
 intake.jq	scan	state	lane_live: a lane or its lead worker is live only in an exact running, idle, spawning (draining for a lane) state; any other state, a near miss included, is not live, so work is never routed to it (the safe direction)
 intake.sh	none		passes the ledger to intake.jq (--slurpfile ledger) and reads no ledger field itself: the lane and worker state reads are in intake.jq, scanned on its own row
 lane-handles.sh	scan	state	state of a worker that decides whether a handle is written: cm_state_dead
+lane-handover.sh	scan	state	builds a text block for the lane issue: lane, worker and PR states are printed as text only; it decides and acts on nothing
 lane-health.sh	scan	standing,state	standing via cm_standing_any, state via cm_state_unknown (an unknown row is reported unknown, never resumed)
 lane-record.sh	scan	issue	the lane issue is read from the config and typed in the same pipe (a whole number of 1 or more); the ledger read is lanes.<lane>.recordedState, a text compared with the posted line
 ledger-guard.sh	none		the guard itself: cm_ledger_guard in lib.sh compares project as text
