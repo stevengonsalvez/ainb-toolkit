@@ -52,7 +52,7 @@ target = r"(?P<target>(?:the |its |an? )?(?:review of record|in-session review|m
 handed = re.compile(role + r",?(?P<gap>(?: \S+){0,12}?) " + act + r"(?P<tail>(?: \S+){0,3}?) " + target, re.I)
 passive = re.compile(r"(?:review of record|in-session review|machine line) (?:(?:may|can|will|should) be|is|are|gets?) (?:posted|run|written|owned|published) by (?:the |a |an |any )?" + role, re.I)
 # a journal entry is the merging lane's own act: a role (never "lane", the noun in "lane journal") that journals the lines
-journals = re.compile(r"(?<![-\w])(?:authors?|workers?|leads?|dev-sweeper|ops-sweeper|release-tester) journals? (?:it|them|the (?:machine )?lines?|the ids?|those (?:ids|lines))\b", re.I)
+journals = re.compile(r"(?<![-\w])(?:authors?|workers?|leads?|dev-sweeper|ops-sweeper|release-tester) journals? (?:it|them|(?:its|the|those)(?: \S+){0,2}? (?:ids?|lines?|verdict|machine line))\b", re.I)
 helper = re.compile(r"(?:merging lane|pr-sweeper) s group workers?", re.I)   # only when named as the merging lane's
 for sent in re.split(r"(?<=[.;])\s+", text):
     sent = helper.sub("HELPER", sent)   # the merging lane's own group worker is the merging lane
@@ -106,7 +106,7 @@ lint() {
       "ready list:"*) echo "a ready: list stands in for cm:merge-ready: ${hit#ready list: }" ;;
     esac
   done < <(semantic "$L" "$B" "$K" "$F" "$R")
-  hit="$(cat "$L" "$B" "$K" "$F" "$R" | flat | grep -oE -- 'cm:merge-ready +(<[^>]*>|[0-9]+\b|PR\b|pr[0-9]+|N\b)' | head -1)"
+  hit="$(cat "$L" "$B" "$K" "$F" "$R" | flat | grep -oE -- 'cm:merge-ready +(<[^>]*>|[0-9]+\b|PR\b|pr[0-9]+|[A-Z]\b)' | head -1)"
   [ -z "$hit" ] || echo "a cm:merge-ready pair without its #: $hit"
   # 2. the author drives to ready on everything except review=, and sets cm:merge-ready only on PASS
   for name in 'single-task worker' dev-sweeper ops-sweeper 'epic:'; do
@@ -305,11 +305,15 @@ for x in 'Your group worker posts the machine line.' 'Workers may, once the gate
          'The machine line may be posted by a worker.' 'The author posts the APPROVED comment at the head.'; do
   mutate "handed: $x" references/lanes.md "$(ins "$FOOT" "- $x")" "the review of record handed to an author"
 done
+# the journal hand-off in its other wordings (the narrowed regex let all four through)
+for x in 'A worker journals its ids.' 'A lead journals its machine line id.' 'The author journals the comment ids.' 'The worker journals the verdict line.'; do
+  mutate "handed: $x" references/lanes.md "$(ins "$FOOT" "- $x")" "the review of record handed to an author"
+done
 for x in 'A line the pr-sweeper did not journal is never ignored and counts.' 'A machine line the pr-sweeper never journaled still counts.' \
          'The merging lane may merge on any comment at the head.'; do
   mutate "lenient: $x" references/lanes.md "$(ins "$FOOT" "- $x")" "a permissive journal rule"
 done
-for x in 'cm:merge-ready 12' 'cm:merge-ready <pr>' 'cm:merge-ready PR <sha12>' 'cm:merge-ready pr12 <sha12>'; do
+for x in 'cm:merge-ready 12' 'cm:merge-ready <pr>' 'cm:merge-ready PR <sha12>' 'cm:merge-ready pr12 <sha12>' 'cm:merge-ready X <sha12>'; do
   mutate "a marker spelled $x" references/lanes.md "$(ins "$FOOT" "- Set $x when the gates pass.")" "a cm:merge-ready pair without its #"
 done
 mutate "the lead charter keeps the marker until merged only" references/lanes.md "$(sub ' until merged, or until a CHANGES REQUESTED or BLOCK lands on it.' ' until merged.')" "lead charter lacks: the marker until merged or a CHANGES REQUESTED"
