@@ -18,7 +18,7 @@ command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm"
 mkdir -p "$HOME" "$CM_HOME" "$ROOT/bin"
-GHLOG="$ROOT/gh.log"; CLILOG="$ROOT/cli.log"; BODYLOG="$ROOT/body.log"; HEAD1="$(printf '1%.0s' $(seq 1 40))"; HEAD2="$(printf '2%.0s' $(seq 1 40))"
+GHLOG="$ROOT/gh.log"; CLILOG="$ROOT/cli.log"; READLOG="$ROOT/read.log"; BODYLOG="$ROOT/body.log"; HEAD1="$(printf '1%.0s' $(seq 1 40))"; HEAD2="$(printf '2%.0s' $(seq 1 40))"
 cat > "$ROOT/bin/gh" <<STUB
 #!/usr/bin/env bash
 case "\$*" in "api repos/AcmeOrg/acme-app/pulls/"*" --jq .head.sha") echo "\${STUB_HEAD:-$HEAD1}"; exit 0 ;; esac
@@ -29,6 +29,14 @@ printf '{"id":4242,"html_url":"https://example.test/c/4242"}\n'
 STUB
 cat > "$ROOT/bin/plugly-stub" <<STUB
 #!/usr/bin/env bash
+case "\$1 \$2" in
+  "terminal read")   # the menu-safe check: its argv goes to its own log, the pane is STUB_PANE (a file) or a plain prompt
+    printf '%s\n' "\$*" >> "$READLOG"
+    [ -z "\${STUB_READ_FAIL:-}" ] || exit 1
+    if [ -n "\${STUB_PANE:-}" ]; then jq -n --rawfile t "\$STUB_PANE" '{ok: true, result: {terminal: {tail: (\$t | split("\\n"))}}}'
+    else echo '{"ok":true,"result":{"terminal":{"tail":["", "  esc to interrupt", "> "]}}}'; fi
+    exit 0 ;;
+esac
 printf '%s\n' "\$*" >> "$CLILOG"
 [ -z "\${STUB_CLI_FAIL:-}" ] || exit 1
 echo '{"ok":true}'
@@ -74,6 +82,37 @@ check "the state line says sent=lane-handle" 'tail -n 1 "$LOG" | grep -q "acme-a
 : > "$CLILOG"
 "$P" comment acme-app 14 "remote note" --send lane-handle --host box2 >/dev/null 2>&1
 check "--host adds the environment selector" 'grep -q -- "--environment box2" "$CLILOG"'
+
+echo "--- the pointer is typed only into a pane that is not showing a question menu"
+mkpane() { printf '%s\n' "$@" > "$ROOT/pane.txt"; }
+: > "$CLILOG"; : > "$READLOG"; L0="$(calls "$LOG")"; G0="$(calls "$GHLOG")"
+mkpane "Which option?" "  1. yes" "  2. no" "Enter to select · Tab/Arrow keys to navigate · Esc to cancel"
+OUT="$(STUB_PANE="$ROOT/pane.txt" "$P" comment acme-app 70 "menu open" --send lane-handle 2>&1)"; RC=$?
+check "a pane showing 'Enter to select': exit 1, the comment is posted, NOTHING is sent" '[ "$RC" = 1 ] && [ "$(calls "$GHLOG")" = $((G0 + 1))  ] && [ "$(calls "$CLILOG")" = 0 ]'
+check "the audit line says sent=refused and the warning names the menu" 'tail -n 1 "$LOG" | grep -q "acme-app#70 id=4242 sent=refused$" && printf "%s" "$OUT" | grep -qi "menu"'
+check "the pane was read with --screen --json for that terminal" 'grep -q "^terminal read --terminal lane-handle --screen --json" "$READLOG"'
+mkpane "ENTER TO CONFIRM" "> "
+STUB_PANE="$ROOT/pane.txt" "$P" comment acme-app 71 "upper case" --send lane-handle >/dev/null 2>&1; RC=$?
+check "the match ignores case" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && tail -n 1 "$LOG" | grep -q "acme-app#71 id=4242 sent=refused$"'
+mkpane "enter to select" "l2" "l3" "l4" "l5" "l6" "l7" "l8" "l9" "l10" "l11" "l12" "l13"
+STUB_PANE="$ROOT/pane.txt" "$P" comment acme-app 72 "old menu text scrolled away" --send lane-handle >/dev/null 2>&1; RC=$?
+check "a menu line older than the bottom 12 non-empty lines does not refuse the send" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && tail -n 1 "$LOG" | grep -q "acme-app#72 id=4242 sent=lane-handle$"'
+: > "$CLILOG"
+OUT="$(STUB_READ_FAIL=1 "$P" comment acme-app 73 "pane unreadable" --send lane-handle 2>&1)"; RC=$?
+check "a failed pane read refuses the send: exit 1, nothing sent, sent=refused, the warning names the unreadable pane" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && tail -n 1 "$LOG" | grep -q "acme-app#73 id=4242 sent=refused$" && printf "%s" "$OUT" | grep -qi "unreadable"'
+: > "$ROOT/pane.txt"
+STUB_PANE="$ROOT/pane.txt" "$P" comment acme-app 74 "empty pane" --send lane-handle >/dev/null 2>&1; RC=$?
+check "an empty screen is unreadable: refused" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && tail -n 1 "$LOG" | grep -q "acme-app#74 id=4242 sent=refused$"'
+mkpane "some output" "" "> "
+STUB_PANE="$ROOT/pane.txt" "$P" comment acme-app 75 "normal prompt" --send lane-handle >/dev/null 2>&1; RC=$?
+check "a normal prompt sends the pointer: exit 0, one send, sent=lane-handle" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && tail -n 1 "$LOG" | grep -q "acme-app#75 id=4242 sent=lane-handle$"'
+: > "$READLOG"
+"$P" comment acme-app 76 "remote pane" --send lane-handle --host box2 >/dev/null 2>&1
+check "the pane is read on the same host as the send" 'grep -q -- "--environment box2" "$READLOG"'
+: > "$READLOG"
+"$P" comment acme-app 77 "no send, no read" >/dev/null 2>&1
+check "without --send the pane is not read" '[ "$(calls "$READLOG")" = 0 ]'
+: > "$CLILOG"
 
 echo "--- failures"
 L0="$(calls "$LOG")"; : > "$CLILOG"

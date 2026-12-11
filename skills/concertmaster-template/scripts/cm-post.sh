@@ -32,10 +32,14 @@
 #      comment id nothing is sent at all and the exit is 1 with or without --send (`id=unknown` in the audit line, `sent=refused` with --send):
 #      the post stays, the pointer would have nothing to point at A terminal that sits at a shell prompt therefore has
 #      nothing to execute. The lane reads the comment itself. A failed send keeps the post and exits 1
+#   7b. menu-safe: right before the send the pane is read (`terminal read --screen --json`, on the same host as the send). The send is
+#      REFUSED, and nothing is typed, when the bottom 12 non-empty lines match CM_MENU_RE (lib.sh, case ignored: a question menu
+#      is open and a typed pointer would answer it) or the pane cannot be read (the read failed or the screen is empty): the
+#      comment stays posted, the audit line says sent=refused, a warning names the reason, the exit is 1 (hard rule 3)
 #
 # Config: post.own_prefix (default "[cm] "), post.banned_chars (a list of text; [] turns the check off; env CM_POST_BANNED,
 # one character per line, wins). Env CM_GH_TIMEOUT (a positive whole number of seconds, default 60, per gh call).
-# Exit: 0 posted; 1 gh, the send or the audit line failed, or the audit file is a symlink; 2 usage, a refused repo, a
+# Exit: 0 posted; 1 gh, the send (also a send refused for a menu or an unreadable pane) or the audit line failed, or the audit file is a symlink; 2 usage, a refused repo, a
 # banned character or a malformed ban list; 3 credential-shaped text.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -43,7 +47,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 
 die() { printf 'cm-post: %s\n' "$1" >&2; exit "${2:-1}"; }
-case "${1:-}" in -h|--help) sed -n '2,40p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,43p' "$0"; exit 0 ;; esac
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
 kind="${1:-}"
 case "$kind" in comment|ready) ;; *) die "usage: cm-post.sh comment|ready <repo> <number> [--step <step>] [--no-prefix] [--send <handle> [--host <name>]] <text | ->" 2 ;; esac
@@ -133,13 +137,22 @@ if [ "$cid" = unknown ]; then
 elif [ -n "$handle" ]; then
   sent=failed; rc=1
   PLUGLY="$(cm_cli)" || PLUGLY=""
+  refused=""
   if [ -n "$PLUGLY" ] && cm_cli_host_into hostargs "$host"; then
-    pointer="post $repo#$num comment $cid"   # no prefix: it is configurable text, and a prefix such as [cm] is a shell glob at a prompt
-    if cm_timeout 60 "$PLUGLY" terminal send --terminal "$handle" --text "$pointer" --enter ${hostargs[@]+"${hostargs[@]}"} --json </dev/null >/dev/null 2>&1; then
-      sent="$handle"; rc=0
+    # 7b: never type into a question menu (hard rule 3): read the pane first; a menu or an unreadable pane refuses the send
+    screen="$(cm_timeout 30 "$PLUGLY" terminal read --terminal "$handle" --screen --json ${hostargs[@]+"${hostargs[@]}"} </dev/null 2>/dev/null | jq -r 'if .ok == true then (((.result.terminal.tail // empty) | if type == "array" then join("\n") else tostring end | select(length > 0)) // .result.screen // .result.text // .result.output // "") | tostring else "" end' 2>/dev/null)"
+    bottom="$(printf '%s\n' "$screen" | grep -v '^[[:space:]]*$' | tail -n 12)"
+    if [ -z "$bottom" ]; then refused="the pane of $handle is unreadable (the read failed or the screen is empty)"
+    elif grep -qiE "$CM_MENU_RE" <<<"$bottom"; then refused="a question menu is showing in $handle"
+    else
+      pointer="post $repo#$num comment $cid"   # no prefix: it is configurable text, and a prefix such as [cm] is a shell glob at a prompt
+      if cm_timeout 60 "$PLUGLY" terminal send --terminal "$handle" --text "$pointer" --enter ${hostargs[@]+"${hostargs[@]}"} --json </dev/null >/dev/null 2>&1; then
+        sent="$handle"; rc=0
+      fi
     fi
   fi
-  [ "$rc" = 0 ] || cm_warn "cm-post: posted, but the pointer was not sent to $handle"
+  if [ -n "$refused" ]; then sent=refused; cm_warn "cm-post: posted, but no pointer was sent: $refused"
+  elif [ "$rc" != 0 ]; then cm_warn "cm-post: posted, but the pointer was not sent to $handle"; fi
 fi
 
 # 6. the audit line, for every successful post
