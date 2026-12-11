@@ -187,7 +187,7 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - Report through your Plugly worktree comment at every checkpoint:
     plugly worktree set --worktree active --comment "cm:<state> <detail>" --json
   (resolve the CLI the same way the skill does: `$PLUGLY_CLI_COMMAND`, else `plugly`)
-  states: running, blocked, merge-ready, merged, idle, done, failed.
+  states: running, blocked, merged, idle, done, failed (a PR ready for review goes in the marker after ` | `, never as the state).
 - All hosts, every tick: run `plugly host list --json`, then per host
   `timeout 30 plugly worktree list --json --repo name:{{plugly_repo}} --limit 500 --environment <host>`
   (no `--environment` for the host whose `kind` is `local`; `gtimeout` on
@@ -212,7 +212,7 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - Never use AskUserQuestion. To ask, set "cm:blocked <question>", print the
   question with options (recommended first), and end your turn.
 - Stop at your boundary: {{boundary}}. Single-task worker: when you reach it,
-  set cm:done or cm:merge-ready and end your turn. Standing lead: follow the
+  set cm:done, or put the PR in the marker after ` | ` (`cm:idle <what> | cm:merge-ready #<pr> <sha12>`), and end your turn. Standing lead: follow the
   Standing lane rules below instead; never cm:done. Do not start adjacent work.
 - Gates and evidence before every `cm:merge-ready`, never a review of your own (owner rule, #247 T3): the
   merging lane runs the ONE review of record per head (§ Review of record). Run the local gates at the final
@@ -612,7 +612,7 @@ Merge gate, ALL at the current head sha:
   (references/review-briefs.md § The cap): it may take one independent Opus
   code-reviewer verdict on the whole diff to reclassify a finding as out of
   scope (pre-existing on main or outside the PR's goal), recorded on the PR and
-  filed as an issue. Neither the concertmaster nor that verdict waives a
+  filed as an issue. Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff. Neither the concertmaster nor that verdict waives a
   pertinent Critical or Major: still blocked, set cm:blocked.
 - Every review subagent brief you write (the Opus adversarial review, a verdict subagent) says:
   "never run rm; mktemp -d under the scratchpad and leave it". Why: a test harness `rm` raised a
@@ -772,7 +772,7 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    commands run and their counts. A failing suite is not called "baseline" unless the same failure is shown on the
    default branch at the same base sha.
 2. Only on a PASS gates line, set `cm:merge-ready #<PR> <sha12>` (the same 12 characters) on line 1 after ` | `, and keep it there until
-   the PR is merged. Several PRs: one marker, `cm:running <what now> | cm:merge-ready #12 ea0f8b55a992 #13 2ae2328fad26`.
+   the PR is merged or a CHANGES REQUESTED or BLOCK lands on it (then take it out until the fix is pushed and gated). Several PRs: one marker, `cm:running <what now> | cm:merge-ready #12 ea0f8b55a992 #13 2ae2328fad26`.
 3. When the review of record lists findings, fix EVERY one in ONE push (`references/review-briefs.md`, author brief),
    run the gates again on the new head, post the new gates line and set `cm:merge-ready` again. Every push voids the
    verdict, so never push twice for one round.
