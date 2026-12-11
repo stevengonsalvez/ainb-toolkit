@@ -26,12 +26,14 @@
 # The codex job or thread id, when known, goes in the findings comment, never in the verdict line.
 # 3. Only journaled comments count (#247): the author lanes post from the same login, so a comment counts only when
 #    the merging lane's journal (review.journal_lane, default pr-sweeper; the last 500 entries, the journal's own
-#    keep_lines default) names it. The entry is the NEWEST row that starts "review #<pr> <head sha12>" right after
-#    the journal timestamp, and it must read exactly
+#    keep_lines default) names it. The entry is the NEWEST row for this PR at this head, found in any form right after
+#    the journal timestamp ("review" in any case, any blanks, the number with leading zeros, a hex run whose first 7
+#    are the head's, in any case), and it must read exactly
 #      review #<pr> <head sha12> findings=<id> line=<id> [unavailable=<id>]
-#    with a space after the sha12 (a field glued to it, or a tab, is malformed), each field at most once, each
-#    id a plain decimal number with no leading zero, and nothing else in the entry. A malformed newest row voids the
-#    decision: nothing counts, an older row included (a mention of those words anywhere else in a line is not an entry). Each id counts only
+#    with exactly one space before each field (a tab, a CR, a double space anywhere or a field glued to the sha12 is
+#    malformed), each field at most once, each id a plain decimal number with no leading zero, and nothing else in the
+#    entry. A malformed newest row voids the decision: nothing counts, an older row included (a mention of those
+#    words anywhere else in a line is not an entry). Each id counts only
 #    for its own role: findings= only as the "Review verdict" line, line= only as the machine line, unavailable= only
 #    as the "Codex review unavailable" note. The id is the number after "#issuecomment-" in the comment's url (the id
 #    cm-post.sh prints). A comment edited after it was posted never counts (the author lanes share the login and could
@@ -57,14 +59,25 @@ JHINT=""; F='[]'; LI='[]'; U='[]'
 if ! JRAW="$("$HERE/lane-journal.sh" tail "$JLANE" 500 2>/dev/null)"; then
   JHINT="the $JLANE journal could not be read"
 else
-  # the prefix only: what follows the sha12 is read field by field below, so a malformed newer row voids the decision
-  ENTRY="$(grep -E "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z review #$PRN $H12" <<<"$JRAW" | tail -n 1 || true)"
+  # the newest row for this PR at this head decides, found loosely (any case, any blank run, a hex run of 7 or more that
+  # starts like the head, leading zeros on the number), so a newer row in another form can never let an older row decide: it must then be
+  # canonical, "<ts> review #<pr> <sha12>" and single-space-separated fields, or it is malformed and nothing counts
+  TS='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
+  ENTRY=""
+  while IFS= read -r row; do
+    hx="$(sed -E 's/^[^#]*#[0-9]+[[:space:]]+([0-9A-Fa-f]+).*$/\1/' <<<"$row" | tr 'A-F' 'a-f')"
+    # this head's row when its hex starts with the head's first 7 (a field glued on, like "<sha12>findings=", only
+    # lengthens the hex run); another head sharing those 7 would read as malformed here: NOT_READY, never ready
+    [ "${#hx}" -ge 7 ] && [ "${hx:0:7}" = "${WANT:0:7}" ] && ENTRY="$row"
+  done < <(grep -iE "^$TS[[:space:]]+review[[:space:]]+#0*$PRN[[:space:]]+[0-9a-f]{7,}" <<<"$JRAW" || true)
   if [ -z "$ENTRY" ]; then
     JHINT="no review entry for #$PRN at $H12 in the $JLANE journal"
   else
-    f=""; l=""; u=""; ok=1; set -f; rest="${ENTRY#*Z review #$PRN $H12}"
-    # the sha12 ends at a space or the end of the row: a field glued to it, or a tab, is a malformed row
-    case "$rest" in "" | " "*) ;; *) ok=0 ;; esac
+    f=""; l=""; u=""; ok=1; set -f; rest=""
+    canon="^$TS review #$PRN $H12(.*)$"; fields='^( (findings|line|unavailable)=[1-9][0-9]*)+$'
+    if [[ "$ENTRY" =~ $canon ]]; then rest="${BASH_REMATCH[1]}"; else ok=0; fi
+    # exactly one space before each field and nothing else: a tab, a CR, a double space or a glued field is malformed
+    [[ "$rest" =~ $fields ]] || ok=0
     for t in $rest; do
       case "$t" in
         findings=*) v="${t#*=}"; if [[ "$v" =~ ^[1-9][0-9]*$ ]] && [ -z "$f" ]; then f="$v"; else ok=0; fi ;;
@@ -76,7 +89,7 @@ else
     [ -n "$f" ] && [ -n "$l" ] || ok=0   # an entry names both the verdict and the machine line
     # ids compared as strings: no precision is lost on a build whose numbers are doubles
     if [ "$ok" = 1 ]; then F="[\"${f}\"]"; LI="[\"${l}\"]"; U="[${u:+\"$u\"}]"
-    else JHINT="the journal entry for #$PRN at $H12 is malformed (only findings=<id> line=<id> [unavailable=<id>], each once)"; fi
+    else JHINT="the journal entry for #$PRN at $H12 is malformed (only \"review #$PRN $H12 findings=<id> line=<id> [unavailable=<id>]\", single spaces, each field once)"; fi
   fi
 fi
 VIEW="$(gh pr view "$PR" -R "$SLUG" --json headRefOid,comments)" || { echo "NONE codex=NONE gh-failed"; exit 1; }

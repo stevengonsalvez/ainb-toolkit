@@ -837,7 +837,30 @@ expect "journal (j): a newer row whose field is glued to the sha is malformed (i
 JIDS="findings=9001 line=9002" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
 printf '2026-12-11T00:00:01Z review #1 %s\tfindings=9003 line=9004\n' "$H12" >> "$JN/pr-sweeper/journal.md"
 expect "journal (j): a newer row with a raw tab after the sha is malformed (it never decides)" 1 "malformed" "$EV" 1 "$H"
-jcase "an upper-case sha in the entry is not this head's entry" "review #1 $(tr '[:lower:]' '[:upper:]' <<<"$H12") findings=9001 line=9002" 1 "no review entry"
+# a newer row for this PR and head in any other form makes the reader NOT_READY: an older passing row never decides after it
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+expect "journal (j): the older passing row alone is MERGE_READY (the control for the cases below)" 0 "MERGE_READY" "$EV" 1 "$H"
+rawrow() { # rawrow <label> <row text after the timestamp, printf format, %s is the sha12>: a newer row written straight into the journal
+  JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+  # shellcheck disable=SC2059  # the format is the test's own row
+  printf "2026-12-11T00:00:02Z $2\n" "$H12" >> "$JN/pr-sweeper/journal.md"
+  expect "journal (j): $1 after an older passing row is NOT_READY (malformed)" 1 "malformed" "$EV" 1 "$H"
+}
+rawrow "a newer row with a field glued to the sha" 'review #1 %sfindings=9001 line=9002'
+rawrow "a newer row with a CR right after the sha" 'review #1 %s\rfindings=9001 line=9002'
+rawrow "a newer row with an upper-case sha" "review #1 $(tr '[:lower:]' '[:upper:]' <<<"$H12") findings=9001 line=9002"
+rawrow "a newer row with a 7-hex sha" "review #1 ${H12:0:7} findings=9001 line=9002"
+rawrow "a newer row with a tab between the number and the sha" 'review #1\t%s findings=9001 line=9002'
+rawrow "a newer row with a tab between review and the number" 'review\t#1 %s findings=9001 line=9002'
+rawrow "a newer row with two spaces after the timestamp" ' review #1 %s findings=9001 line=9002'
+rawrow "a newer row with a tab between fields" 'review #1 %s findings=9001\tline=9002'
+rawrow "a newer row with a double space between fields" 'review #1 %s findings=9001  line=9002'
+rawrow "a newer row with a leading zero on the number" 'review #01 %s findings=9001 line=9002'
+rawrow "a newer row spelled Review" 'Review #1 %s findings=9001 line=9002'
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+printf '2026-12-11T00:00:02Z review #12 %s findings=9001 line=9002\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+printf '2026-12-11T00:00:03Z review #1 aaaaaaaaaaaa findings=9001 line=9002\n' >> "$JN/pr-sweeper/journal.md"
+expect "journal (j): newer rows for another PR (#12) or another head leave the older passing row deciding" 0 "MERGE_READY" "$EV" 1 "$H"
 QURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1?x=1#issuecomment-9001"')"
 jcase "a url with a query string never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=NONE" "$LOCAL_GATES,$QURL,$CODEX_OK"
 TURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9001\nx"')"
@@ -943,6 +966,9 @@ expect "review (e): head A's whole pass (gates, Opus, Codex) does not satisfy he
 GATES_B="$(c OWNER acme-fleet-bot "Local gates @$HB12: PASS"),$(c OWNER acme-fleet-bot "Review verdict @$HB12: CLEAN"),$(c OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $HB")"
 bview "$ROOT/view-b-pass.json" "$GATES_B"
 expect "review (e): head B with its own pass is MERGE_READY" 0 "MERGE_READY" env GH_FIXTURE="$ROOT/view-b-pass.json" GH_HEAD="$HB" "$EV" 2 "$HB"
+# head B starts with letters, so case matters: a newer row with its sha in upper case is this head's row, and malformed
+printf '2026-12-11T00:00:09Z review #2 %s findings=9501 line=9502\n' "$(tr '[:lower:]' '[:upper:]' <<<"$HB12")" >> "$JN/pr-sweeper/journal.md"
+expect "review (e): a newer upper-case row for head B after its passing row is NOT_READY (malformed)" 1 "malformed" env GH_FIXTURE="$ROOT/view-b-pass.json" GH_HEAD="$HB" "$EV" 2 "$HB"
 bview "$ROOT/view-b-bad.json" "$(c OWNER acme-fleet-bot "Local gates @$HB12: PASS"),$(c OWNER acme-fleet-bot "Review verdict @$HB12: APPROVE"),$(c OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $HB")"
 # two PRs at once (A passes, B has an APPROVE line), both ways round, three times: no result leaks
 PAR_OK=1
