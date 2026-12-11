@@ -5,11 +5,12 @@
 #    "Review verdict @<sha>: <severity>" for this head (posted after /code-review; findings may
 #    follow). Any 7+ hex prefix of the head and any case count, so a newer blocker is never missed;
 #    only CLEAN or MINOR with at least 12 hex passes.
-# 2. Codex review: comments from a login in cfg.merge.in_session_review_authors whose whole body is
+# 2. Codex review: the ONE comment the journal entry's line= names (rule 3), whose whole body is
 #    "in-session review: <tool> <APPROVED|CHANGES_REQUESTED> at <sha>" for this head (APPROVED needs
-#    the full 40-character sha). When any /codex:review line exists for the head, the newest one
-#    decides. With none, /review APPROVED counts only beside a comment from the same authors that
-#    starts "Codex review unavailable @<sha12>:" (codex out of quota: the single Opus review stands in).
+#    the full 40-character sha). A /codex:review line decides; a /review APPROVED line counts only beside the
+#    note the entry's unavailable= names, a comment starting "Codex review unavailable @<sha12>:" (codex out
+#    of quota: the single Opus review stands in). A machine line the entry does not name never counts, a
+#    CHANGES_REQUESTED included: the merging lane journals the line it decided on.
 # Prints "<opus severity> codex=<APPROVED|DEGRADED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
 # That first line is the verdict and the contract: callers parse it and the exit code, nothing else
 # (a moved head adds a "head-moved: ..." line after it). Canonical Opus words: CLEAN or MINOR, no
@@ -42,7 +43,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
 PR="${1:-}"; WANT="${2:-}"
-[[ "$PR" =~ ^[0-9]+$ && "$WANT" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: review-verdict.sh <pr> <40-hex head sha>" >&2; exit 2; }
+[[ "$PR" =~ ^[0-9]{1,10}$ && "$WANT" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: review-verdict.sh <pr> <40-hex head sha>" >&2; exit 2; }
 [ "$CM_CFG_BROKEN" -eq 0 ] || { echo "NONE codex=NONE config-unreadable"; exit 1; }
 if cm_repo_excluded "$CM_REPO"; then echo "NONE codex=NONE repo-out-of-scope=$CM_REPO"; exit 1; fi
 SLUG="$CM_ORG/$CM_REPO"
@@ -54,12 +55,13 @@ JHINT=""; F='[]'; LI='[]'; U='[]'
 if ! JRAW="$("$HERE/lane-journal.sh" tail "$JLANE" 500 2>/dev/null)"; then
   JHINT="the $JLANE journal could not be read"
 else
-  ENTRY="$(grep -E "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z review #$PRN $H12( |\$)" <<<"$JRAW" | tail -n 1 || true)"
+  # the prefix only: what follows the sha12 is read field by field below, so a malformed newer row voids the decision
+  ENTRY="$(grep -E "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z review #$PRN $H12" <<<"$JRAW" | tail -n 1 || true)"
   if [ -z "$ENTRY" ]; then
     JHINT="no review entry for #$PRN at $H12 in the $JLANE journal"
   else
     f=""; l=""; u=""; ok=1; set -f
-    for t in ${ENTRY#* review #$PRN $H12}; do
+    for t in ${ENTRY#*Z review #$PRN $H12}; do
       case "$t" in
         findings=*) v="${t#*=}"; if [[ "$v" =~ ^[1-9][0-9]*$ ]] && [ -z "$f" ]; then f="$v"; else ok=0; fi ;;
         line=*) v="${t#*=}"; if [[ "$v" =~ ^[1-9][0-9]*$ ]] && [ -z "$l" ]; then l="$v"; else ok=0; fi ;;
@@ -67,7 +69,9 @@ else
         *) ok=0 ;;
       esac
     done; set +f
-    if [ "$ok" = 1 ]; then F="[${f}]"; LI="[${l}]"; U="[${u}]"
+    [ -n "$f" ] && [ -n "$l" ] || ok=0   # an entry names both the verdict and the machine line
+    # ids compared as strings: no precision is lost on a build whose numbers are doubles
+    if [ "$ok" = 1 ]; then F="[\"${f}\"]"; LI="[\"${l}\"]"; U="[${u:+\"$u\"}]"
     else JHINT="the journal entry for #$PRN at $H12 is malformed (only findings=<id> line=<id> [unavailable=<id>], each once)"; fi
   fi
 fi
@@ -77,8 +81,10 @@ RAW="$(jq -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjson lids "$L
   | ($authors | map(ascii_downcase)) as $who
   # a fleet comment with its journal id; an edited one never counts
   | [.comments[] | select(((.author.login // "") | ascii_downcase) as $l | $who | index($l))
-      | select(.includesCreatedEdit != true)
-      | . + {cid: ((.url // "") | capture("^https://github\\.com/[^#]+#issuecomment-(?<n>[1-9][0-9]*)$")? | .n | tonumber)}
+      # never edited: the key must be there and false (a missing key, null or a string fails closed)
+      | select(.includesCreatedEdit == false)
+      # the whole url is an issue comment of a PR on any GitHub host; a query, a fragment or a newline after the id fails
+      | . + {cid: ((.url // "") | capture("\\Ahttps://[^/?#\\s]+/[^?#\\s]+#issuecomment-(?<n>[1-9][0-9]*)\\z")? | .n)}
       | select(.cid != null)] as $all
   | [$all[] | select(.cid as $n | $fids | index($n))] as $fv
   | [$all[] | select(.cid as $n | $lids | index($n))] as $lv

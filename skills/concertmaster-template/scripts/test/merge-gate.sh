@@ -69,7 +69,7 @@ H=0123456789abcdef0123456789abcdef01234567
 H12=${H:0:12}
 GUARD='{"__typename":"CheckRun","name":"detect changes and check repository guards","status":"COMPLETED","conclusion":"SUCCESS"}'
 # comment builders: c <association> <login> <body>
-c() { jq -cn --arg a "$1" --arg l "$2" --arg b "$3" '{authorAssociation: $a, author: {login: $l}, body: $b}'; }
+c() { jq -cn --arg a "$1" --arg l "$2" --arg b "$3" '{authorAssociation: $a, author: {login: $l}, body: $b, includesCreatedEdit: false}'; }
 OPUS_CLEAN="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN
 
 No findings.")"
@@ -99,8 +99,8 @@ view() {
   local ids="${JIDS-all}"
   # the default entry is what the merging lane journals: the newest comment of each role
   [ "$ids" != all ] || ids="$(jq -r '[.comments[] | select(.author.login == "acme-fleet-bot") | {u: (.url | capture("issuecomment-(?<n>[0-9]+)$")? | .n), b: .body} | select(.u != null)] as $c
-    | [ ([$c[] | select(.b | startswith("Review verdict @"))] | last | if . then "findings=\(.u)" else empty end),
-        ([$c[] | select(.b | startswith("in-session review:"))] | last | if . then "line=\(.u)" else empty end),
+    | [ ([$c[] | select(.b | startswith("Review verdict @"))] | last | if . then "findings=\(.u)" else "findings=1" end),
+        ([$c[] | select(.b | startswith("in-session review:"))] | last | if . then "line=\(.u)" else "line=1" end),
         ([$c[] | select(.b | startswith("Codex review unavailable @"))] | last | if . then "unavailable=\(.u)" else empty end) ] | join(" ")' "$ROOT/view.json" 2>/dev/null)"
   [ -z "$ids" ] || CM_HOME="$HOME/.concertmaster" "$HERE/../lane-journal.sh" append pr-sweeper "review #1 $H12 $ids" >/dev/null
   printf '[%s]' "$1" | jq -c --arg h "$H" '{check_runs: ([.[] | select(.__typename == "CheckRun")] | to_entries | map(.value as $c
@@ -804,7 +804,7 @@ jcase "a field given twice voids the entry" "review #1 $H12 findings=9001 line=9
 jcase "an id with trailing junk voids the entry" "review #1 $H12 findings=9001abc line=9002" 1 "malformed"
 jcase "an id with a leading zero voids the entry" "review #1 $H12 findings=09001 line=9002" 1 "malformed"
 jcase "free text after the fields voids the entry" "review #1 $H12 findings=9001 line=9002 thanks" 1 "malformed"
-jcase "an approval id under unavailable= is not a machine line" "review #1 $H12 findings=9001 unavailable=9002" 1 "review=CLEAN codex=NONE"
+jcase "an approval id under unavailable= is not a machine line" "review #1 $H12 findings=9001 line=1 unavailable=9002" 1 "review=CLEAN codex=NONE"
 jcase "the newest entry for the head is the one read" "review #1 $H12 findings=9001 line=9002" 0 "MERGE_READY"
 JIDS="" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 $H12 findings=9003 line=9004"; jappend pr-sweeper "review #1 $H12 findings=9001 line=9002"
 expect "journal (j): a newer entry naming the MAJOR wins over an older one naming a pass" 1 "review=MAJOR codex=CHANGES_REQUESTED" "$EV" 1 "$H"
@@ -823,6 +823,29 @@ jcase "no entry: the evidence reason carries the hint" - 1 "no review entry for 
 JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; mkdir -p "$JN/pr-sweeper"; rm -f -- "$JN/pr-sweeper/journal.md"; ln -s /dev/null "$JN/pr-sweeper/journal.md"
 expect "journal (j): an unreadable journal says so in the reason" 1 "could not be read" "$EV" 1 "$H"
 rm -f -- "$JN/pr-sweeper/journal.md"
+# round 2 of the review of #258: the edit flag fails closed, the entry needs both ids, the url is whole, the window is real
+NOKEY="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c 'del(.includesCreatedEdit)')"
+jcase "a comment with no edit flag never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=NONE codex=APPROVED" "$LOCAL_GATES,$NOKEY,$CODEX_OK"
+STRTRUE="$(c OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $H" | jq -c '.includesCreatedEdit = "true"')"
+jcase "an edit flag that is not false (the string true) never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=CLEAN codex=NONE" "$LOCAL_GATES,$OPUS_CLEAN,$STRTRUE"
+jcase "an entry with no fields is malformed" "review #1 $H12" 1 "malformed"
+jcase "an entry without line= is malformed" "review #1 $H12 findings=9001" 1 "malformed"
+JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 $H12 findings=9001 line=9002"; jappend pr-sweeper "review #1 $H12$(printf '\302\240')findings=9001 line=9002"
+expect "journal (j): a newer row with a non-breaking space after the sha voids the decision (the older row does not decide)" 1 "malformed" "$EV" 1 "$H"
+jcase "an upper-case sha in the entry is not this head's entry" "review #1 $(tr '[:lower:]' '[:upper:]' <<<"$H12") findings=9001 line=9002" 1 "no review entry"
+QURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1?x=1#issuecomment-9001"')"
+jcase "a url with a query string never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=NONE" "$LOCAL_GATES,$QURL,$CODEX_OK"
+TURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9001\nx"')"
+jcase "a url with text after the id never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=NONE" "$LOCAL_GATES,$TURL,$CODEX_OK"
+GHE="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://ghe.example.com/AcmeOrg/acme-app/pull/1#issuecomment-9001"')"
+jcase "an issue comment on another GitHub host counts" "review #1 $H12 findings=9001 line=9002" 0 "MERGE_READY" "$LOCAL_GATES,$GHE,$CODEX_OK"
+JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 $H12 findings=9001 line=9002"
+J="$JN/pr-sweeper/journal.md"; for k in $(seq 1 501); do printf '2026-01-01T00:00:00Z filler %s\n' "$k" >> "$J"; done
+expect "journal (j): an entry 501 lines back is outside the window and counts as missing" 1 "no review entry" "$EV" 1 "$H"
+expect "journal (j): a PR number over ten digits is a usage error" 2 "usage" "$RV" 12345678901 "$H"
+# the journaled line decides: a CHANGES_REQUESTED the merging lane did not journal does not override its degraded pass
+JIDS="findings=9000 line=9003 unavailable=9002" view "$GUARD" "$OPUS_CLEAN,$(c OWNER acme-fleet-bot "in-session review: /codex:review CHANGES_REQUESTED at $H12"),$NOTE,$(c OWNER acme-fleet-bot "in-session review: /review APPROVED at $H")" ''
+expect "journal (j): only the journaled machine line decides (an unjournaled CHANGES_REQUESTED does not)" 0 "CLEAN codex=DEGRADED" "$RV" 1 "$H"
 cp "$CM_CONFIG" "$ROOT/cfg-lane.yaml"; printf 'review:\n  journal_lane: dev-sweeper\n' >> "$ROOT/cfg-lane.yaml"
 JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend dev-sweeper "review #1 $H12 findings=9001 line=9002"
 expect "journal (j): review.journal_lane names the journal that counts" 0 "CLEAN codex=APPROVED" env CM_CONFIG="$ROOT/cfg-lane.yaml" "$RV" 1 "$H"
@@ -905,8 +928,8 @@ bview() { # bview <file> <comments>: a PR 2 view at head HB
   # the merging lane journaled every comment of this view for PR 2 at HB
   CM_HOME="$HOME/.concertmaster" "$HERE/../lane-journal.sh" append pr-sweeper \
     "review #2 $HB12 $(jq -r '[.comments[] | select(.author.login == "acme-fleet-bot") | {u: (.url | capture("issuecomment-(?<n>[0-9]+)$")? | .n), b: .body} | select(.u != null)] as $c
-    | [ ([$c[] | select(.b | startswith("Review verdict @"))] | last | if . then "findings=\(.u)" else empty end),
-        ([$c[] | select(.b | startswith("in-session review:"))] | last | if . then "line=\(.u)" else empty end),
+    | [ ([$c[] | select(.b | startswith("Review verdict @"))] | last | if . then "findings=\(.u)" else "findings=1" end),
+        ([$c[] | select(.b | startswith("in-session review:"))] | last | if . then "line=\(.u)" else "line=1" end),
         ([$c[] | select(.b | startswith("Codex review unavailable @"))] | last | if . then "unavailable=\(.u)" else empty end) ] | join(" ")' "$1")" >/dev/null
 }
 view "$GUARD" "$GATES" ''; cp "$ROOT/view.json" "$ROOT/view-a.json"
