@@ -31,12 +31,13 @@ Run it as one chain, so a failure stops before anything is removed:
 ```bash
 claude plugin marketplace add stevengonsalvez/plugly-toolkit \
   && claude plugin install godmode@plugly-toolkit \
-  && claude plugin list --json | grep -q '"godmode@plugly-toolkit"' \
+  && claude plugin list --json | jq -es '.[0] | any(.[]; .id == "godmode@plugly-toolkit" and .enabled == true and .scope == "user")' >/dev/null \
   && claude plugin uninstall godmode@ainb-toolkit
 ```
 
 The old copy is only uninstalled after the new marketplace is registered, the new
-plugin is installed and the registry lists it. If any step fails, the old
+plugin is installed, and the parsed registry shows that exact id enabled in the
+user scope (empty or partial output from a failed call does not pass). Needs `jq`. If any step fails, the old
 `godmode@ainb-toolkit` is still installed and keeps working: nothing was removed,
 so fix the cause and rerun the chain, or keep using the old id with
 `claude plugin marketplace update ainb-toolkit && claude plugin update godmode@ainb-toolkit`.
