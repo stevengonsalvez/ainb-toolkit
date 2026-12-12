@@ -160,6 +160,33 @@ clone_with_origin() { # clone_with_origin <dir> <url>
   [[ "$output" == *"own marketplace: mk"* ]]
 }
 
+@test "own-plugin-sync.sh checks every push URL of the remote" {
+  clone_with_origin "$BATS_TEST_TMPDIR/c" https://github.com/stevengonsalvez/plugly-toolkit.git
+  git -C "$BATS_TEST_TMPDIR/c" remote set-url --add --push origin https://github.com/stevengonsalvez/plugly-toolkit.git
+  git -C "$BATS_TEST_TMPDIR/c" remote set-url --add --push origin git@github.com:stevengonsalvez/ainb-toolkit.git
+  own_sync "$BATS_TEST_TMPDIR/c"
+  [[ "$output" == *"own marketplace: mk"* ]]
+  git -C "$BATS_TEST_TMPDIR/c" remote set-url --add --push origin https://github.com/evil/elsewhere.git   # a third push target
+  own_sync "$BATS_TEST_TMPDIR/c"
+  [[ "$output" == *"no own marketplaces registered"* ]]
+}
+
+@test "own-plugin-sync.sh authorises a push only for a verified origin, via an explicit remote" {
+  clone_with_origin "$BATS_TEST_TMPDIR/c" https://github.com/stevengonsalvez/plugly-toolkit.git
+  own_sync "$BATS_TEST_TMPDIR/c"
+  [[ "$output" == *"push: git push origin"* ]]
+  mkdir -p "$BATS_TEST_TMPDIR/trusted"
+  own_sync "$BATS_TEST_TMPDIR/trusted" TOOLKIT_TRUSTED_PATHS="$BATS_TEST_TMPDIR/trusted"
+  [[ "$output" == *"own marketplace: mk"* ]]
+  [[ "$output" == *"push: not authorised"* ]]
+  [[ "$output" != *"push: git push origin"* ]]
+}
+
+@test "sync-learnings tells users to push to the explicit origin remote" {
+  grep -q 'git push origin' "$REPO_ROOT/skills/sync-learnings/SKILL.md"
+  ! grep -qE 'git commit && git push[^ ]' "$REPO_ROOT/skills/sync-learnings/SKILL.md"
+}
+
 @test "own-plugin-sync.sh rejects look-alike origins" {
   for url in https://github.com/evil/ainb-toolkit.git https://github.com/stevengonsalvez/ainb-toolkit-fork.git \
              https://github.com/stevengonsalvez/ainb-toolkit.git.evil/x https://evil.example/stevengonsalvez/ainb-toolkit.git \
@@ -167,5 +194,19 @@ clone_with_origin() { # clone_with_origin <dir> <url>
     rm -rf "$BATS_TEST_TMPDIR/c"; clone_with_origin "$BATS_TEST_TMPDIR/c" "$url"
     own_sync "$BATS_TEST_TMPDIR/c"
     [[ "$output" == *"no own marketplaces registered"* ]] || { echo "wrongly owned: $url"; return 1; }
+  done
+}
+
+@test "README migration check accepts only the exact id, enabled, in user scope" {
+  FILTER="$(grep -o "jq -es '[^']*'" "$REPO_ROOT/README.md" | head -1 | sed "s/^jq -es '//; s/'\$//")"
+  [ -n "$FILTER" ]
+  ok='[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"user"}]'
+  printf '%s' "$ok" | jq -es "$FILTER" >/dev/null
+  for bad in '[{"id":"godmode@plugly-toolkit","enabled":false,"scope":"user"}]' \
+             '[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"project"}]' \
+             '[{"id":"godmode@plugly-toolkit-fork","enabled":true,"scope":"user"}]' \
+             '[{"id":"other@plugly-toolkit","enabled":true,"scope":"user"}]' \
+             '' '[' '{"id":"godmode@plugly-toolkit"}'; do
+    ! printf '%s' "$bad" | jq -es "$FILTER" >/dev/null 2>&1 || { echo "wrongly accepted: $bad"; return 1; }
   done
 }

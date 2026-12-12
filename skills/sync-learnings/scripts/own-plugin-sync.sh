@@ -43,22 +43,26 @@ command -v jq >/dev/null || { echo "own-plugin-sync: jq required" >&2; exit 1; }
 FOUND=0
 while IFS=$'\t' read -r NAME LOC SRC; do
   [ -n "$LOC" ] && [ -d "$LOC" ] || continue
-  OWN=0
+  OWN=0; PUSH_OK=0
   # The marketplace path must BE the worktree root: git discovers parent
   # repositories, so a directory nested in an owned clone would inherit its origin.
   ROOT="$(git -C "$LOC" rev-parse --show-toplevel 2>/dev/null || true)"
   if [ -n "$ROOT" ] && [ "$(cd "$ROOT" && pwd -P)" = "$(cd "$LOC" && pwd -P)" ]; then
-    # fetch AND push destinations must both be owned: the skill recommends a plain `git push`
-    FSLUG="$(repo_slug "$(git -C "$LOC" remote get-url origin 2>/dev/null || true)")"
-    PSLUG="$(repo_slug "$(git -C "$LOC" remote get-url --push origin 2>/dev/null || true)")"
-    F_OK=0; P_OK=0
-    for MATCH in $MATCHES; do
-      [ "$FSLUG" = "$(lower "$MATCH")" ] && F_OK=1
-      [ "$PSLUG" = "$(lower "$MATCH")" ] && P_OK=1
-    done
-    [ "$F_OK" = 1 ] && [ "$P_OK" = 1 ] && OWN=1
+    # EVERY fetch and push URL of origin must be an owned repository: the skill recommends
+    # an explicit `git push origin`, which sends to all of the remote's push URLs.
+    OWNED_URLS=1; SEEN=0
+    while IFS= read -r URL; do
+      [ -n "$URL" ] || continue
+      SEEN=1; SLUG="$(repo_slug "$URL")"; HIT=0
+      for MATCH in $MATCHES; do
+        [ -n "$SLUG" ] && [ "$SLUG" = "$(lower "$MATCH")" ] && HIT=1
+      done
+      [ "$HIT" = 1 ] || OWNED_URLS=0
+    done < <({ git -C "$LOC" remote get-url --all origin; git -C "$LOC" remote get-url --push --all origin; } 2>/dev/null)
+    [ "$SEEN" = 1 ] && [ "$OWNED_URLS" = 1 ] && { OWN=1; PUSH_OK=1; }
   fi
-  # no verified origin: only an explicitly trusted path counts, never the directory name
+  # No verified origin: an explicitly trusted path is reported (read-only drift), never
+  # authorised to push; the directory name never counts.
   if [ "$OWN" = 0 ] && [ -n "$TRUSTED" ]; then
     REAL="$(cd "$LOC" && pwd -P)"
     IFS=: read -ra TP <<<"$TRUSTED"
@@ -69,6 +73,11 @@ while IFS=$'\t' read -r NAME LOC SRC; do
   [ "$OWN" = 1 ] || continue
   FOUND=1
   echo "== own marketplace: $NAME ($SRC) at $LOC"
+  if [ "$PUSH_OK" = 1 ]; then
+    echo "  push: git push origin (every fetch and push URL is an owned repository)"
+  else
+    echo "  push: not authorised (no verified origin); open a PR from a verified clone instead"
+  fi
 
   # 1. clone drift vs origin
   if [ -d "$LOC/.git" ]; then
@@ -76,7 +85,7 @@ while IFS=$'\t' read -r NAME LOC SRC; do
     DIRTY="$(git -C "$LOC" status --porcelain -- plugins/ 2>/dev/null || true)"
     [ -n "$DIRTY" ] && { echo "  CANDIDATE (uncommitted clone edits under plugins/):"; echo "$DIRTY" | sed 's/^/    /'; }
     AHEAD="$(git -C "$LOC" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"
-    [ "$AHEAD" != "0" ] && echo "  CANDIDATE: $AHEAD unpushed commit(s) in the clone — push or PR them"
+    [ "$AHEAD" != "0" ] && if [ "$PUSH_OK" = 1 ]; then echo "  CANDIDATE: $AHEAD unpushed commit(s) in the clone — push them with \`git push origin\` or open a PR"; else echo "  CANDIDATE: $AHEAD unpushed commit(s) in the clone — not pushable from here (unverified origin); open a PR from a verified clone"; fi
   fi
 
   # 2. cache drift vs clone HEAD, per installed plugin version
