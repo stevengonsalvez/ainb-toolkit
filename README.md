@@ -26,20 +26,24 @@ refreshed (`claude plugin marketplace update ainb-toolkit`) and updated in place
 and a failure exits non-zero so a rerun retries it. To move a machine to the new
 marketplace id yourself, keep the working copy until the new one is confirmed:
 
+Run it as one chain, so a failure stops before anything is removed:
+
 ```bash
-claude plugin marketplace add stevengonsalvez/plugly-toolkit
-claude plugin marketplace list | grep plugly-toolkit        # confirm it registered
-claude plugin install godmode@plugly-toolkit
-claude plugin list --json | grep -q 'godmode@plugly-toolkit' # confirm the install
-claude plugin uninstall godmode@ainb-toolkit                # only now remove the old copy
+claude plugin marketplace add stevengonsalvez/plugly-toolkit \
+  && claude plugin install godmode@plugly-toolkit \
+  && claude plugin list --json | grep -q '"godmode@plugly-toolkit"' \
+  && claude plugin uninstall godmode@ainb-toolkit
 ```
 
-If `marketplace add` or `install` fails, stop: the old `godmode@ainb-toolkit` is
-still installed and working, and nothing has been removed. A fresh
+The old copy is only uninstalled after the new marketplace is registered, the new
+plugin is installed and the registry lists it. If any step fails, the old
+`godmode@ainb-toolkit` is still installed and keeps working: nothing was removed,
+so fix the cause and rerun the chain, or keep using the old id with
+`claude plugin marketplace update ainb-toolkit && claude plugin update godmode@ainb-toolkit`.
+Never run the uninstall on its own first: a fresh
 `claude plugin marketplace add stevengonsalvez/ainb-toolkit` now registers the
 renamed manifest as `plugly-toolkit`, so the old id cannot be recreated once the
-old copy is uninstalled; the way back from a failed move is the new id
-(`claude plugin install godmode@plugly-toolkit` once `marketplace add` works).
+old copy is gone.
 
 The `ainb` CLI, its `AINB_*` variables and the `test-ainb` skill belong to
 [agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) and are
