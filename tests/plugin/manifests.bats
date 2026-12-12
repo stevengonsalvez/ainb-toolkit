@@ -97,37 +97,56 @@ load helpers
   jq -e '.hooks.userPromptSubmitted[0].timeoutSec' "$C"
 }
 
-@test "own-plugin-sync.sh finds directory-source own marketplaces" {
+# own-plugin-sync helpers: one known_marketplaces.json entry pointing at $1
+own_sync() { # own_sync <installLocation> [extra env...]
+  local loc="$1"; shift
+  jq --arg p "$loc" '{"mk": (.["plugly-toolkit"] | .installLocation = $p)}' \
+    "$FX/known_marketplaces.json" > "$BATS_TEST_TMPDIR/km.json"
+  run env KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" PLUGIN_CACHE_DIR=/nonexistent "$@" \
+      bash "$REPO_ROOT/skills/sync-learnings/scripts/own-plugin-sync.sh"
+  [ "$status" -eq 0 ]
+}
+clone_with_origin() { # clone_with_origin <dir> <url>
+  mkdir -p "$1"; git -C "$1" init -q; git -C "$1" remote add origin "$2"
+}
+
+@test "own-plugin-sync.sh trusts a directory source only when its path is explicitly trusted" {
   T="$BATS_TEST_TMPDIR/plugly-toolkit"; mkdir -p "$T"
-  jq --arg p "$T" '.["plugly-toolkit"].installLocation = $p' \
-    "$FX/known_marketplaces.json" > "$BATS_TEST_TMPDIR/km.json"
-  run env KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" \
-      PLUGIN_CACHE_DIR=/nonexistent \
-      bash "$REPO_ROOT/skills/sync-learnings/scripts/own-plugin-sync.sh"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"own marketplace: plugly-toolkit (directory)"* ]]
+  own_sync "$T" TOOLKIT_TRUSTED_PATHS="$T"
+  [[ "$output" == *"own marketplace: mk"* ]]
 }
 
-@test "own-plugin-sync.sh still recognises a marketplace registered under the pre-rename directory name" {
-  T="$BATS_TEST_TMPDIR/ainb-toolkit"; mkdir -p "$T"
-  jq --arg p "$T" '{"ainb-toolkit": (.["plugly-toolkit"] | .installLocation = $p)}' \
-    "$FX/known_marketplaces.json" > "$BATS_TEST_TMPDIR/km.json"
-  run env KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" \
-      PLUGIN_CACHE_DIR=/nonexistent \
-      bash "$REPO_ROOT/skills/sync-learnings/scripts/own-plugin-sync.sh"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"own marketplace: ainb-toolkit (directory)"* ]]
+@test "own-plugin-sync.sh does not trust a directory just because its name says toolkit" {
+  for n in plugly-toolkit ainb-toolkit; do
+    T="$BATS_TEST_TMPDIR/$n"; mkdir -p "$T"
+    own_sync "$T"
+    [[ "$output" == *"no own marketplaces registered"* ]]
+  done
 }
 
-@test "own-plugin-sync.sh still recognises a clone whose origin is the pre-rename repository" {
-  T="$BATS_TEST_TMPDIR/some-clone"; mkdir -p "$T"
-  git -C "$T" init -q
-  git -C "$T" remote add origin https://github.com/stevengonsalvez/ainb-toolkit.git
-  jq --arg p "$T" '{"legacy": (.["plugly-toolkit"] | .installLocation = $p)}' \
-    "$FX/known_marketplaces.json" > "$BATS_TEST_TMPDIR/km.json"
-  run env KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" \
-      PLUGIN_CACHE_DIR=/nonexistent \
-      bash "$REPO_ROOT/skills/sync-learnings/scripts/own-plugin-sync.sh"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"own marketplace: legacy"* ]]
+@test "own-plugin-sync.sh recognises a clone whose origin is exactly the new or the pre-rename repository" {
+  for url in https://github.com/stevengonsalvez/plugly-toolkit.git https://github.com/stevengonsalvez/ainb-toolkit \
+             git@github.com:stevengonsalvez/ainb-toolkit.git ssh://git@github.com/Stevengonsalvez/Plugly-Toolkit.git; do
+    rm -rf "$BATS_TEST_TMPDIR/c"; clone_with_origin "$BATS_TEST_TMPDIR/c" "$url"
+    own_sync "$BATS_TEST_TMPDIR/c"
+    [[ "$output" == *"own marketplace: mk"* ]] || { echo "not recognised: $url"; return 1; }
+  done
+}
+
+@test "own-plugin-sync.sh recognises a worktree of an owned clone" {
+  clone_with_origin "$BATS_TEST_TMPDIR/main" https://github.com/stevengonsalvez/ainb-toolkit.git
+  git -C "$BATS_TEST_TMPDIR/main" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
+  git -C "$BATS_TEST_TMPDIR/main" worktree add -q "$BATS_TEST_TMPDIR/wt"
+  own_sync "$BATS_TEST_TMPDIR/wt"
+  [[ "$output" == *"own marketplace: mk"* ]]
+}
+
+@test "own-plugin-sync.sh rejects look-alike origins" {
+  for url in https://github.com/evil/ainb-toolkit.git https://github.com/stevengonsalvez/ainb-toolkit-fork.git \
+             https://github.com/stevengonsalvez/ainb-toolkit.git.evil/x https://evil.example/stevengonsalvez/ainb-toolkit.git \
+             https://github.com/evil/stevengonsalvez/ainb-toolkit.git https://github.com/xstevengonsalvez/plugly-toolkit.git; do
+    rm -rf "$BATS_TEST_TMPDIR/c"; clone_with_origin "$BATS_TEST_TMPDIR/c" "$url"
+    own_sync "$BATS_TEST_TMPDIR/c"
+    [[ "$output" == *"no own marketplaces registered"* ]] || { echo "wrongly owned: $url"; return 1; }
+  done
 }

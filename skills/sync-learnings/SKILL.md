@@ -53,7 +53,7 @@ Skills that migrated into `plugins/<name>/` (manifest flag `own-plugin: true`, e
 bash "$TOOLKIT_REPO/skills/sync-learnings/scripts/own-plugin-sync.sh"
 ```
 
-The script resolves own marketplaces from `~/.claude/plugins/known_marketplaces.json` `installLocation` (covers BOTH github-cloned marketplaces under `plugins/marketplaces/` AND directory-source local-path installs, which never get a clone dir), then diffs the installed CACHE copy (`~/.claude/plugins/cache/<mkt>/<name>/<ver>/`) against the marketplace clone HEAD — in-session hot-fixes land in the cache and are DESTROYED by the next `claude plugin update` unless surfaced here.
+The script resolves own marketplaces from `~/.claude/plugins/known_marketplaces.json` `installLocation` (covers BOTH github-cloned marketplaces under `plugins/marketplaces/` AND directory-source local-path installs, which never get a clone dir). A marketplace counts as own only when its origin is exactly `stevengonsalvez/plugly-toolkit` or the pre-rename `stevengonsalvez/ainb-toolkit` on github.com, or its path is listed in `TOOLKIT_TRUSTED_PATHS` (colon-separated; needed for directory sources with no origin), then diffs the installed CACHE copy (`~/.claude/plugins/cache/<mkt>/<name>/<ver>/`) against the marketplace clone HEAD — in-session hot-fixes land in the cache and are DESTROYED by the next `claude plugin update` unless surfaced here.
 
 For candidates it emits: edit in the marketplace clone (own code, own repo), then `git add plugins/<name>/ && git commit && git push` (or branch → PR per this skill's conventions), then `claude plugin update <name>@plugly-toolkit` on other machines. Bump the plugin version per the godmode version policy (all provider manifests move together).
 

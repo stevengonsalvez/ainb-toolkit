@@ -11,13 +11,31 @@
 #
 # env: KNOWN_MARKETPLACES_FILE (default ~/.claude/plugins/known_marketplaces.json)
 #      PLUGIN_CACHE_DIR        (default ~/.claude/plugins/cache)
-#      TOOLKIT_REMOTE_MATCH    space-separated origin substrings
-#                              (default: stevengonsalvez/plugly-toolkit and the pre-rename stevengonsalvez/ainb-toolkit)
+#      TOOLKIT_REMOTE_MATCH    space-separated owner/repo names an origin must equal exactly
+#                              (default: stevengonsalvez/plugly-toolkit stevengonsalvez/ainb-toolkit,
+#                              the pre-rename name); host must be github.com
+#      TOOLKIT_TRUSTED_PATHS   colon-separated local paths trusted as the toolkit when they have
+#                              no verified origin (directory-source installs); default none
 set -euo pipefail
 
 KM="${KNOWN_MARKETPLACES_FILE:-$HOME/.claude/plugins/known_marketplaces.json}"
 CACHE="${PLUGIN_CACHE_DIR:-$HOME/.claude/plugins/cache}"
 MATCHES="${TOOLKIT_REMOTE_MATCH:-stevengonsalvez/plugly-toolkit stevengonsalvez/ainb-toolkit}"
+TRUSTED="${TOOLKIT_TRUSTED_PATHS:-}"
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# owner/repo of a github.com remote, lower-cased; prints nothing for any other host or shape
+repo_slug() {
+  local u="${1%.git}"; u="${u%/}"
+  case "$u" in
+    https://github.com/*|http://github.com/*) u="${u#*://github.com/}" ;;
+    ssh://git@github.com/*) u="${u#ssh://git@github.com/}" ;;
+    git@github.com:*) u="${u#git@github.com:}" ;;
+    *) return 0 ;;
+  esac
+  case "$u" in */*/*|*/|/*|"") return 0 ;; */*) lower "$u" ;; esac
+}
 
 [ -f "$KM" ] || { echo "own-plugin-sync: no known_marketplaces.json at $KM"; exit 0; }
 command -v jq >/dev/null || { echo "own-plugin-sync: jq required" >&2; exit 1; }
@@ -26,14 +44,22 @@ FOUND=0
 while IFS=$'\t' read -r NAME LOC SRC; do
   [ -n "$LOC" ] && [ -d "$LOC" ] || continue
   OWN=0
-  if [ -d "$LOC/.git" ]; then
-    REMOTE="$(git -C "$LOC" remote get-url origin 2>/dev/null || true)"
-    for MATCH in $MATCHES; do
-      case "$REMOTE" in *"$MATCH"*) OWN=1 ;; esac
+  if git -C "$LOC" rev-parse --git-dir >/dev/null 2>&1; then   # clone or worktree
+    SLUG="$(repo_slug "$(git -C "$LOC" remote get-url origin 2>/dev/null || true)")"
+    if [ -n "$SLUG" ]; then
+      for MATCH in $MATCHES; do
+        [ "$SLUG" = "$(lower "$MATCH")" ] && OWN=1
+      done
+    fi
+  fi
+  # no verified origin: only an explicitly trusted path counts, never the directory name
+  if [ "$OWN" = 0 ] && [ -n "$TRUSTED" ]; then
+    REAL="$(cd "$LOC" && pwd -P)"
+    IFS=: read -ra TP <<<"$TRUSTED"
+    for T in "${TP[@]}"; do
+      [ -n "$T" ] && [ -d "$T" ] && [ "$REAL" = "$(cd "$T" && pwd -P)" ] && OWN=1
     done
   fi
-  # directory-source installs may be the repo itself (or a worktree of it)
-  case "$LOC" in *plugly-toolkit*|*ainb-toolkit*) OWN=1 ;; esac
   [ "$OWN" = 1 ] || continue
   FOUND=1
   echo "== own marketplace: $NAME ($SRC) at $LOC"
