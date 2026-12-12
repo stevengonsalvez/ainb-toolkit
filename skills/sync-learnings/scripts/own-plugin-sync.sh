@@ -11,12 +11,13 @@
 #
 # env: KNOWN_MARKETPLACES_FILE (default ~/.claude/plugins/known_marketplaces.json)
 #      PLUGIN_CACHE_DIR        (default ~/.claude/plugins/cache)
-#      TOOLKIT_REMOTE_MATCH    (default stevengonsalvez/ainb-toolkit)
+#      TOOLKIT_REMOTE_MATCH    space-separated origin substrings
+#                              (default: stevengonsalvez/plugly-toolkit and the pre-rename stevengonsalvez/ainb-toolkit)
 set -euo pipefail
 
 KM="${KNOWN_MARKETPLACES_FILE:-$HOME/.claude/plugins/known_marketplaces.json}"
 CACHE="${PLUGIN_CACHE_DIR:-$HOME/.claude/plugins/cache}"
-MATCH="${TOOLKIT_REMOTE_MATCH:-stevengonsalvez/ainb-toolkit}"
+MATCHES="${TOOLKIT_REMOTE_MATCH:-stevengonsalvez/plugly-toolkit stevengonsalvez/ainb-toolkit}"
 
 [ -f "$KM" ] || { echo "own-plugin-sync: no known_marketplaces.json at $KM"; exit 0; }
 command -v jq >/dev/null || { echo "own-plugin-sync: jq required" >&2; exit 1; }
@@ -27,10 +28,12 @@ while IFS=$'\t' read -r NAME LOC SRC; do
   OWN=0
   if [ -d "$LOC/.git" ]; then
     REMOTE="$(git -C "$LOC" remote get-url origin 2>/dev/null || true)"
-    case "$REMOTE" in *"$MATCH"*) OWN=1 ;; esac
+    for MATCH in $MATCHES; do
+      case "$REMOTE" in *"$MATCH"*) OWN=1 ;; esac
+    done
   fi
   # directory-source installs may be the repo itself (or a worktree of it)
-  case "$LOC" in *ainb-toolkit*) OWN=1 ;; esac
+  case "$LOC" in *plugly-toolkit*|*ainb-toolkit*) OWN=1 ;; esac
   [ "$OWN" = 1 ] || continue
   FOUND=1
   echo "== own marketplace: $NAME ($SRC) at $LOC"

@@ -107,3 +107,27 @@ load helpers
   [ "$status" -eq 0 ]
   [[ "$output" == *"own marketplace: plugly-toolkit (directory)"* ]]
 }
+
+@test "own-plugin-sync.sh still recognises a marketplace registered under the pre-rename directory name" {
+  T="$BATS_TEST_TMPDIR/ainb-toolkit"; mkdir -p "$T"
+  jq --arg p "$T" '{"ainb-toolkit": (.["plugly-toolkit"] | .installLocation = $p)}' \
+    "$FX/known_marketplaces.json" > "$BATS_TEST_TMPDIR/km.json"
+  run env KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" \
+      PLUGIN_CACHE_DIR=/nonexistent \
+      bash "$REPO_ROOT/skills/sync-learnings/scripts/own-plugin-sync.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"own marketplace: ainb-toolkit (directory)"* ]]
+}
+
+@test "own-plugin-sync.sh still recognises a clone whose origin is the pre-rename repository" {
+  T="$BATS_TEST_TMPDIR/some-clone"; mkdir -p "$T"
+  git -C "$T" init -q
+  git -C "$T" remote add origin https://github.com/stevengonsalvez/ainb-toolkit.git
+  jq --arg p "$T" '{"legacy": (.["plugly-toolkit"] | .installLocation = $p)}' \
+    "$FX/known_marketplaces.json" > "$BATS_TEST_TMPDIR/km.json"
+  run env KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" \
+      PLUGIN_CACHE_DIR=/nonexistent \
+      bash "$REPO_ROOT/skills/sync-learnings/scripts/own-plugin-sync.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"own marketplace: legacy"* ]]
+}
