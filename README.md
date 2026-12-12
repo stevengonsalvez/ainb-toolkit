@@ -32,7 +32,7 @@ Run it as one chain, so a failure stops before anything is removed:
 claude plugin marketplace add stevengonsalvez/plugly-toolkit \
   && claude plugin install godmode@plugly-toolkit \
   && LIST="$(claude plugin list --json)" \
-  && printf '%s' "$LIST" | jq -es '.[0] | any(.[]; .id == "godmode@plugly-toolkit" and .enabled == true and .scope == "user")' >/dev/null \
+  && printf '%s' "$LIST" | jq -es 'length == 1 and (.[0] | type == "array") and (.[0] | any(.[]; .id == "godmode@plugly-toolkit" and .enabled == true and .scope == "user"))' >/dev/null \
   && claude plugin uninstall godmode@ainb-toolkit
 ```
 
