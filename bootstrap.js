@@ -1695,11 +1695,15 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                             const newId = renamed[0].marketplace_id;
                             // Every other plugin this marketplace ships is updated in place when it is
                             // already registered, and never installed by this script.
-                            let shipped = [];
+                            let shipped;
+                            const manifestPath = path.join(__dirname, '.claude-plugin', 'marketplace.json');
                             try {
-                                shipped = JSON.parse(fs.readFileSync(path.join(__dirname, '.claude-plugin', 'marketplace.json'), 'utf8'))
+                                shipped = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
                                     .plugins.map(x => x.name).filter(n => !renamed.some(p => p.name === n));
-                            } catch (e) { /* manifest unreadable: only the listed plugins are handled */ }
+                            } catch (e) {
+                                // Dropping the update-only plugins silently would leave them stale forever.
+                                throw Object.assign(new Error(`Cannot generate setup-external.sh: ${manifestPath} is missing or unreadable (${e.message})`), { generationFailure: true });
+                            }
                             // The active registry (honours CLAUDE_CONFIG_DIR, lists every scope). An
                             // unreadable or unrecognised registry is a failure, never "not installed".
                             scriptLines.push('PLUGIN_FAILURES=0');
@@ -1707,14 +1711,21 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                             scriptLines.push('  echo "ERROR: cannot read the Claude plugin registry; renamed plugins left unchanged" >&2');
                             scriptLines.push('  PLUGIN_REGISTRY=""; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1))');
                             scriptLines.push('fi');
-                            scriptLines.push('# exit 0 = installed (any non-session scope), 1 = not installed, 2 = registry unreadable or not the expected shape');
+                            scriptLines.push('# exit 0 = installed (any non-session scope), 3 = explicitly absent; anything else (2 = registry unreadable or not the expected shape, or the probe itself failing) is an error');
                             scriptLines.push('plugin_registered() {');
                             scriptLines.push('  [ -n "$PLUGIN_REGISTRY" ] || return 2');
-                            scriptLines.push('  printf \'%s\' "$PLUGIN_REGISTRY" | node -e \'try{const l=JSON.parse(require("fs").readFileSync(0,"utf8"));if(!Array.isArray(l)||!l.every(p=>p&&typeof p.id==="string"&&typeof p.scope==="string"))process.exit(2);process.exit(l.some(p=>p.id===process.argv[1]&&p.scope!=="session")?0:1)}catch(e){process.exit(2)}\' "$1"');
+                            scriptLines.push('  printf \'%s\' "$PLUGIN_REGISTRY" | node -e \'try{const l=JSON.parse(require("fs").readFileSync(0,"utf8"));const ok=p=>p&&typeof p.id==="string"&&p.id!==""&&typeof p.scope==="string"&&p.scope!=="";if(!Array.isArray(l)||!l.every(ok))process.exit(2);process.exit(l.some(p=>p.id===process.argv[1]&&p.scope!=="session")?0:3)}catch(e){process.exit(2)}\' "$1"');
                             scriptLines.push('}');
-                            scriptLines.push('# refresh the marketplace the plugin is registered under, then update it in place');
+                            scriptLines.push('# refresh each marketplace once, then update the plugin registered under it in place');
+                            scriptLines.push('REFRESHED=" "');
                             scriptLines.push('refresh_update() {');
-                            scriptLines.push('  claude plugin marketplace update "$2" && claude plugin update "$1@$2" \\');
+                            scriptLines.push('  case "$REFRESHED" in');
+                            scriptLines.push('    *" $2 "*) ;;');
+                            scriptLines.push('    *) claude plugin marketplace update "$2" \\');
+                            scriptLines.push('         || { echo "ERROR: marketplace $2 did not refresh; $1 left unchanged. Rerun this script to retry (see README: Renamed from ainb-toolkit)" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); return 0; }');
+                            scriptLines.push('       REFRESHED="$REFRESHED$2 " ;;');
+                            scriptLines.push('  esac');
+                            scriptLines.push('  claude plugin update "$1@$2" \\');
                             scriptLines.push('    || { echo "ERROR: $1@$2 did not update; your existing copy is untouched. Rerun this script to retry (see README: Renamed from ainb-toolkit)" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); }');
                             scriptLines.push('}');
                             scriptLines.push('# update_registered <plugin> <install-if-absent 0|1>');
@@ -1722,9 +1733,11 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                             scriptLines.push(`  local old=0 new=0 handled=0`);
                             scriptLines.push(`  plugin_registered "$1@${legacyId}" || old=$?`);
                             scriptLines.push(`  plugin_registered "$1@${newId}" || new=$?`);
-                            scriptLines.push('  if [ "$old" = 2 ] || [ "$new" = 2 ]; then');
-                            scriptLines.push('    echo "ERROR: cannot tell whether $1 is installed; left unchanged" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); return 0');
-                            scriptLines.push('  fi');
+                            scriptLines.push('  # only an explicit "absent" (3) on BOTH ids may lead to a fresh install');
+                            scriptLines.push('  case "$old:$new" in');
+                            scriptLines.push('    0:0|0:3|3:0|3:3) ;;');
+                            scriptLines.push('    *) echo "ERROR: cannot tell whether $1 is installed (probe exit $old/$new); left unchanged" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); return 0 ;;');
+                            scriptLines.push('  esac');
                             scriptLines.push(`  [ "$old" = 0 ] && { handled=1; refresh_update "$1" ${legacyId}; }`);
                             scriptLines.push(`  [ "$new" = 0 ] && { handled=1; refresh_update "$1" ${newId}; }`);
                             scriptLines.push('  if [ "$handled" = 0 ] && [ "$2" = 1 ]; then');
@@ -1898,6 +1911,7 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                     config._externalDepsCount = applicableDeps.length;
                 }
             } catch (err) {
+                if (err && err.generationFailure) throw err;   // never ship a script that silently omits plugins
                 // Silently ignore manifest parse errors
             }
         }

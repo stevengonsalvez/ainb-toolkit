@@ -690,7 +690,8 @@ describe('Migrated plugin skills (godmode)', () => {
         expect(script).not.toContain('installed_plugins.json');
         expect(script).toContain('typeof p.id==="string"');
         // refresh the registered marketplace, then update in place; the old id and the new id both
-        expect(script).toContain('claude plugin marketplace update "$2" && claude plugin update "$1@$2"');
+        expect(script).toContain('claude plugin marketplace update "$2"');
+        expect(script).toContain('claude plugin update "$1@$2"');
         expect(script).toContain('refresh_update "$1" ainb-toolkit');
         expect(script).toContain('refresh_update "$1" plugly-toolkit');
         // every plugin the marketplace ships is handled; only the listed three may be installed
@@ -703,8 +704,28 @@ describe('Migrated plugin skills (godmode)', () => {
         expect(script).not.toMatch(/claude plugin uninstall/);
         // the renamed marketplace is not pre-added for plugins that use the legacy branch
         expect(script).not.toMatch(/^claude plugin marketplace add stevengonsalvez\/plugly-toolkit 2>/m);
+        // an empty id or scope is not a valid entry, and only an explicit "absent" (3) may lead to a fresh install
+        expect(script).toContain('p.id!==""');
+        expect(script).toContain('p.scope!==""');
+        expect(script).toContain('0:0|0:3|3:0|3:3');
         // the real-CLI behaviour is proven by tests/plugin/e2e-legacy-upgrade.sh
         execSync(`bash -n ${JSON.stringify(scriptPath)}`);
+    });
+
+    it('fails generation instead of silently dropping plugins when the marketplace manifest is unreadable', () => {
+        const manifest = path.join(__dirname, '.claude-plugin', 'marketplace.json');
+        const hidden = manifest + '.hidden-by-test';
+        const mockHomeDir = path.join(tempDir, 'home-no-manifest');
+        fs.mkdirSync(mockHomeDir, { recursive: true });
+        fs.renameSync(manifest, hidden);
+        try {
+            let error;
+            try { runBootstrap(mockHomeDir); } catch (e) { error = e; }
+            expect(error).toBeDefined();
+            expect(String(error.stderr || error.message)).toMatch(/marketplace\.json is missing or unreadable/);
+        } finally {
+            fs.renameSync(hidden, manifest);
+        }
     });
 });
 
