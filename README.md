@@ -21,13 +21,25 @@ URL, and the old names keep working:
 | marketplace id `ainb-toolkit` | `plugly-toolkit` | `bootstrap.js` keeps updating plugins already registered as `<plugin>@ainb-toolkit`; fresh machines install `<plugin>@plugly-toolkit` |
 | `AINB_TOOLKIT_DIR` | `PLUGLY_TOOLKIT_DIR` | the old variable is still read; the checkout probe also tries `~/d/git/ainb-toolkit` |
 
-To move a machine to the new marketplace id:
+`bootstrap.js` needs no action: a plugin registered as `<plugin>@ainb-toolkit` is
+refreshed (`claude plugin marketplace update ainb-toolkit`) and updated in place,
+and a failure exits non-zero so a rerun retries it. To move a machine to the new
+marketplace id yourself, keep the working copy until the new one is confirmed:
 
 ```bash
-claude plugin uninstall godmode@ainb-toolkit
 claude plugin marketplace add stevengonsalvez/plugly-toolkit
+claude plugin marketplace list | grep plugly-toolkit        # confirm it registered
 claude plugin install godmode@plugly-toolkit
+claude plugin list --json | grep -q 'godmode@plugly-toolkit' # confirm the install
+claude plugin uninstall godmode@ainb-toolkit                # only now remove the old copy
 ```
+
+If `marketplace add` or `install` fails, stop: the old `godmode@ainb-toolkit` is
+still installed and working, and nothing has been removed. A fresh
+`claude plugin marketplace add stevengonsalvez/ainb-toolkit` now registers the
+renamed manifest as `plugly-toolkit`, so the old id cannot be recreated once the
+old copy is uninstalled; the way back from a failed move is the new id
+(`claude plugin install godmode@plugly-toolkit` once `marketplace add` works).
 
 The `ainb` CLI, its `AINB_*` variables and the `test-ainb` skill belong to
 [agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) and are
@@ -163,7 +175,7 @@ sidecar sync on `refs/godmode/<slug>`, single-driver lease). Details:
 `docs/godmode-plugin.md`. Updating own plugins: edit here, bump the version
 (all three provider manifests together; `claude plugin update` delivers ONLY
 on a version change, observed 2026-07-16), push, then
-`claude plugin update <name>@plugly-toolkit` on each machine.
+`claude plugin marketplace update <id>` then `claude plugin update <name>@<id>` on each machine, where `<id>` is the marketplace id you registered (`plugly-toolkit`, or `ainb-toolkit` on a machine not yet migrated).
 
 ## Repository layout
 
