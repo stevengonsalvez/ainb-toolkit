@@ -44,13 +44,19 @@ FOUND=0
 while IFS=$'\t' read -r NAME LOC SRC; do
   [ -n "$LOC" ] && [ -d "$LOC" ] || continue
   OWN=0
-  if git -C "$LOC" rev-parse --git-dir >/dev/null 2>&1; then   # clone or worktree
-    SLUG="$(repo_slug "$(git -C "$LOC" remote get-url origin 2>/dev/null || true)")"
-    if [ -n "$SLUG" ]; then
-      for MATCH in $MATCHES; do
-        [ "$SLUG" = "$(lower "$MATCH")" ] && OWN=1
-      done
-    fi
+  # The marketplace path must BE the worktree root: git discovers parent
+  # repositories, so a directory nested in an owned clone would inherit its origin.
+  ROOT="$(git -C "$LOC" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -n "$ROOT" ] && [ "$(cd "$ROOT" && pwd -P)" = "$(cd "$LOC" && pwd -P)" ]; then
+    # fetch AND push destinations must both be owned: the skill recommends a plain `git push`
+    FSLUG="$(repo_slug "$(git -C "$LOC" remote get-url origin 2>/dev/null || true)")"
+    PSLUG="$(repo_slug "$(git -C "$LOC" remote get-url --push origin 2>/dev/null || true)")"
+    F_OK=0; P_OK=0
+    for MATCH in $MATCHES; do
+      [ "$FSLUG" = "$(lower "$MATCH")" ] && F_OK=1
+      [ "$PSLUG" = "$(lower "$MATCH")" ] && P_OK=1
+    done
+    [ "$F_OK" = 1 ] && [ "$P_OK" = 1 ] && OWN=1
   fi
   # no verified origin: only an explicitly trusted path counts, never the directory name
   if [ "$OWN" = 0 ] && [ -n "$TRUSTED" ]; then

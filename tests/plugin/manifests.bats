@@ -141,6 +141,25 @@ clone_with_origin() { # clone_with_origin <dir> <url>
   [[ "$output" == *"own marketplace: mk"* ]]
 }
 
+@test "own-plugin-sync.sh does not let a directory nested inside an owned clone inherit its origin" {
+  clone_with_origin "$BATS_TEST_TMPDIR/owned" https://github.com/stevengonsalvez/plugly-toolkit.git
+  mkdir -p "$BATS_TEST_TMPDIR/owned/some/marketplace"
+  own_sync "$BATS_TEST_TMPDIR/owned/some/marketplace"
+  [[ "$output" == *"no own marketplaces registered"* ]]
+  own_sync "$BATS_TEST_TMPDIR/owned"            # the worktree root itself is still owned
+  [[ "$output" == *"own marketplace: mk"* ]]
+}
+
+@test "own-plugin-sync.sh requires the push destination to be an owned repository too" {
+  clone_with_origin "$BATS_TEST_TMPDIR/c" https://github.com/stevengonsalvez/plugly-toolkit.git
+  git -C "$BATS_TEST_TMPDIR/c" remote set-url --push origin https://github.com/evil/elsewhere.git
+  own_sync "$BATS_TEST_TMPDIR/c"
+  [[ "$output" == *"no own marketplaces registered"* ]]
+  git -C "$BATS_TEST_TMPDIR/c" remote set-url --push origin git@github.com:stevengonsalvez/ainb-toolkit.git
+  own_sync "$BATS_TEST_TMPDIR/c"                # an owned push destination (old name) is fine
+  [[ "$output" == *"own marketplace: mk"* ]]
+}
+
 @test "own-plugin-sync.sh rejects look-alike origins" {
   for url in https://github.com/evil/ainb-toolkit.git https://github.com/stevengonsalvez/ainb-toolkit-fork.git \
              https://github.com/stevengonsalvez/ainb-toolkit.git.evil/x https://evil.example/stevengonsalvez/ainb-toolkit.git \
