@@ -1,18 +1,18 @@
 ---
 name: sync-learnings
-description: Sync user-level agent config changes back to the ainb-toolkit repo (works for Claude, Codex, Copilot, Antigravity/Gemini)
+description: Sync user-level agent config changes back to the plugly-toolkit repo (works for Claude, Codex, Copilot, Antigravity/Gemini)
 user-invocable: true
 ---
 
 # Sync Learnings
 
-Bidirectionally sync `{{HOME_TOOL_DIR}}/` (deployed user-level config) with the **ainb-toolkit repo** (canonical source). Skills/agents/utilities live flattened at the repo root. `/reflect` writes learnings into user-level files; this skill pushes them back to the repo (and pulls newer repo files down).
+Bidirectionally sync `{{HOME_TOOL_DIR}}/` (deployed user-level config) with the **plugly-toolkit repo** (canonical source). Skills/agents/utilities live flattened at the repo root. `/reflect` writes learnings into user-level files; this skill pushes them back to the repo (and pulls newer repo files down).
 
-- **→repo**: new/richer file in `{{HOME_TOOL_DIR}}` → ainb-toolkit repo
-- **→home**: newer file in ainb-toolkit repo → `{{HOME_TOOL_DIR}}`
+- **→repo**: new/richer file in `{{HOME_TOOL_DIR}}` → plugly-toolkit repo
+- **→home**: newer file in plugly-toolkit repo → `{{HOME_TOOL_DIR}}`
 
 ```
-{{HOME_TOOL_DIR}}/  <--sync-->  ainb-toolkit repo  --bootstrap.js deploys-->  {{HOME_TOOL_DIR}}/
+{{HOME_TOOL_DIR}}/  <--sync-->  plugly-toolkit repo  --bootstrap.js deploys-->  {{HOME_TOOL_DIR}}/
  (deployed copy)     (canonical: skills/ agents/ utilities/ + claude-code-4.5/)
 ```
 
@@ -32,8 +32,13 @@ Bidirectionally sync `{{HOME_TOOL_DIR}}/` (deployed user-level config) with the 
 The repo is a SEPARATE sibling checkout, NOT a subdir of the current project. Every repo-relative path below assumes this ran:
 
 ```bash
-TOOLKIT_REPO="${AINB_TOOLKIT_DIR:-$HOME/d/git/ainb-toolkit}"
-[ -d "$TOOLKIT_REPO/.git" ] || { echo "ainb-toolkit not found at $TOOLKIT_REPO — set AINB_TOOLKIT_DIR"; exit 1; }
+TOOLKIT_REPO="${PLUGLY_TOOLKIT_DIR:-${AINB_TOOLKIT_DIR:-}}"   # AINB_TOOLKIT_DIR: pre-rename name, still read
+if [ -z "$TOOLKIT_REPO" ]; then
+  for d in "$HOME/d/git/plugly-toolkit" "$HOME/d/git/ainb-toolkit"; do
+    [ -d "$d/.git" ] && { TOOLKIT_REPO="$d"; break; }
+  done
+fi
+[ -d "${TOOLKIT_REPO:-/nonexistent}/.git" ] || { echo "plugly-toolkit not found — set PLUGLY_TOOLKIT_DIR"; exit 1; }
 cd "$TOOLKIT_REPO"
 git fetch origin   # compare against origin/main, not just local HEAD
 ```
@@ -50,7 +55,7 @@ bash "$TOOLKIT_REPO/skills/sync-learnings/scripts/own-plugin-sync.sh"
 
 The script resolves own marketplaces from `~/.claude/plugins/known_marketplaces.json` `installLocation` (covers BOTH github-cloned marketplaces under `plugins/marketplaces/` AND directory-source local-path installs, which never get a clone dir), then diffs the installed CACHE copy (`~/.claude/plugins/cache/<mkt>/<name>/<ver>/`) against the marketplace clone HEAD — in-session hot-fixes land in the cache and are DESTROYED by the next `claude plugin update` unless surfaced here.
 
-For candidates it emits: edit in the marketplace clone (own code, own repo), then `git add plugins/<name>/ && git commit && git push` (or branch → PR per this skill's conventions), then `claude plugin update <name>@ainb-toolkit` on other machines. Bump the plugin version per the godmode version policy (all provider manifests move together).
+For candidates it emits: edit in the marketplace clone (own code, own repo), then `git add plugins/<name>/ && git commit && git push` (or branch → PR per this skill's conventions), then `claude plugin update <name>@plugly-toolkit` on other machines. Bump the plugin version per the godmode version policy (all provider manifests move together).
 
 ## Runbook
 
