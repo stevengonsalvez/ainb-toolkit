@@ -2,7 +2,9 @@
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
 # pr-watch.sh (test): a PR watch exits only on a terminal state (#247 W-T24): merged, closed, a moved head, or every
-# check finished AND the review of record's machine line at the head. A running check, a finished check with only the
+# check finished AND the review of record's machine line at the head. A QUEUED run is waived only by a never-start id for
+# every queued run, each read from a details url of this repo; the watch dir and its stamp are never followed through a
+# symlink. A running check, a finished check with only the
 # findings comment, and a failed gh read keep it waiting; --max ends it with exit 3 and what is still pending. An
 # interval under 60 s is refused (hard rule 19). Stub gh, synthetic repo, a mktemp dir; touches nothing else.
 #
@@ -128,7 +130,15 @@ billing|$H|["none"]|[{"__typename":"CheckRun","status":"QUEUED"}]|a queued run w
 billing|$H|[5001]|[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"$JOB/5001/x"}]|a details url that does not end in the job id
 normal|$H|[5001]|$QUEUED|evidence in normal mode
 billing|$H2|[5001]|$QUEUED|evidence read at another head
+billing|$H|[5001]|[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"$JOB/5001"},{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"$JOB/7777"}]|two queued runs and only one of them a never-start run
+billing|$H|[5001]|[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"$JOB/5001"},{"status":"QUEUED"}]|a second queued run with no type name (counted as queued, so it needs an id too)
+billing|$H|[5001]|[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"https://github.com/other/app/actions/runs/77/job/5001"}]|a never-start id read from another repo's run
+billing|$H|[5001]|[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"https://evil.example/acme/app/actions/runs/77/job/5001"}]|a details url on another host
 ROWS
+waive billing "$H" '[5001,7777]'
+pr OPEN "$H" '[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"'"$JOB"'/5001"},{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"https://github.com/ACME/App/actions/runs/77/job/7777"}]' "in-session review: /codex:review APPROVED at $H"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC/$OUT" = "0/ready checks=0/2 review=CLEAN codex=APPROVED head=$H" ] && pass "two queued runs, both never-start runs of this repo (any case), are waived" || fail "two waived" "$RC/$OUT"
 waive billing "$H" '[5001]'
 pr OPEN "$H" '[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"'"$JOB"'/5001"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]' "in-session review: /codex:review APPROVED at $H"
 OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
@@ -158,6 +168,19 @@ printf '#!/usr/bin/env bash\necho "CLEAN codex=APPROVED head=%s"\nexit 1\n' "$H"
 OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC/$OUT" = "0/review-posted checks=1/1 review=CLEAN codex=APPROVED head=$H" ] && pass "a passing-looking line with a failing exit is review-posted, never ready" || fail "gate rc" "$RC/$OUT"
 grep -q '^INTERVAL=180; MAX=1800$' "$W" && pass "the default --max is 1800" || fail "default max" "$(grep -n '^INTERVAL=' "$W")"
+# round 1 of the review of the watch-lock PR: the watch dir and the stamp are never followed through a symlink; private
+pr OPEN "$H" "$RUN" ""
+mkdir -p "$ROOT/elsewhere"; rm -rf -- "${CM_HOME:?}/watch"; ln -s "$ROOT/elsewhere" "$CM_HOME/watch"
+OUT="$("$W" 7 "$H" --interval 0 --max 0 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'is not a directory' <<<"$OUT" && [ -z "$(ls -A "$ROOT/elsewhere")" ] && pass "a watch dir that is a symlink is refused, nothing written through it" || fail "dir link" "$RC/$OUT"
+rm -f -- "$CM_HOME/watch"
+(umask 022; "$W" 7 "$H" --interval 0 --max 0 >/dev/null 2>&1)
+[ "$(stat -c %a "$CM_HOME/watch")" = 700 ] && [ "$(stat -c %a "$CM_HOME/watch/pr-7.alive")" = 600 ] \
+  && pass "under umask 022 the watch dir is 0700 and the stamp 0600 (pr-watch alone)" || fail "umask" "$(stat -c '%a %n' "$CM_HOME/watch" "$CM_HOME/watch"/*)"
+ln -sfn "$ROOT/target" "$CM_HOME/watch/pr-7.alive"
+"$W" 7 "$H" --interval 0 --max 0 >/dev/null 2>&1
+[ ! -L "$CM_HOME/watch/pr-7.alive" ] && [ -s "$CM_HOME/watch/pr-7.alive" ] && [ ! -e "$ROOT/target" ] && [ -z "$(find "$CM_HOME/watch" -name '.pr-7.alive.*')" ] \
+  && pass "a stamp name that is a symlink is replaced, never followed, and no temp file is left" || fail "stamp link" "$(ls -la "$CM_HOME/watch")"
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

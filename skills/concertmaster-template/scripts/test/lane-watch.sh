@@ -5,9 +5,11 @@
 # no usable seen file prints every open line, then records them; a NEW cm:ask, cm:blocked or cm:merge-ready on any host
 # wakes (one EVENT line, exit 0); a plain status line, the concertmaster's own worktree and a never_touch name never
 # wake; an unchanged comment never wakes twice; a host that was not read keeps its lines, so its return is not a flood;
-# a failed print commits nothing; one watch at a time, even when six start at once on a stale lock; no event before
-# --max is exit 3. watch-check flags a missing lane-watch, a stale stamp, an unreadable one and a pid that is not a
-# watch (matched on its script argument), and passes a fresh one.
+# a failed print commits nothing; one watch at a time, even when six start at once on a stale lock or two meet in the
+# break window; a crashed breaker's link is recovered; the script is found past interpreter options and NUL-split (a
+# newline inside an argument is no second argument); with no /proc entry ps is read, and a pid neither shows is never
+# taken over; no event before --max is exit 3. watch-check flags a missing lane-watch, a stale stamp, an unreadable one,
+# a pid that is not a watch (matched on its script argument) and one it cannot judge, and passes a fresh one.
 # Stub Plugly, synthetic names, a mktemp dir; touches nothing else.
 #
 #   scripts/test/lane-watch.sh     # exit 0 when every case passes
@@ -130,16 +132,66 @@ bash -c 'sleep 30; :' lane-watch.sh & NAMED=$!; ln -sfn "$NAMED" "$LK"
 OUT="$("$W" --once 2>/dev/null)"; RC=$?
 [ "$RC" != 4 ] && pass "a live process whose command line only mentions lane-watch.sh (not as its script) is not a watch" || fail "mention" "rc=$RC $OUT"
 kill "$NAMED" 2>/dev/null; wait "$NAMED" 2>/dev/null
-for kind in file dir; do
-  rm -rf -- "${LK:?}"; if [ "$kind" = file ]; then : > "$LK"; else mkdir "$LK"; fi
+for f in "$LK" "$LK.break"; do for kind in file dir; do
+  rm -rf -- "${f:?}"; if [ "$kind" = file ]; then : > "$f"; else mkdir "$f"; fi
   OUT="$("$W" --once 2>&1)"; RC=$?
-  [ "$RC" = 1 ] && grep -q 'not a symlink' <<<"$OUT" && [ -e "$LK" ] && pass "a lock path that is a plain $kind is refused and left for a person" || fail "lock $kind" "rc=$RC $OUT"
-done
-rm -rf -- "${LK:?}"
+  [ "$RC" = 1 ] && grep -q "$(basename "$f") is not a symlink" <<<"$OUT" && [ -e "$f" ] && pass "a ${f##*/} path that is a plain $kind is refused and left for a person" || fail "${f##*/} $kind" "rc=$RC $OUT"
+  rm -rf -- "${f:?}"
+done; done
 ln -sfn 999999 "$LK"; : > "$ROOT/race.rc"
 for n in 1 2 3 4 5 6; do ( "$W" --interval 1 --max 3 >/dev/null 2>&1; echo "$?" >> "$ROOT/race.rc" ) & done; wait
 [ "$(grep -cvx 4 "$ROOT/race.rc")" = 1 ] && [ "$(grep -cx 4 "$ROOT/race.rc")" = 5 ] && [ ! -L "$LK" ] \
-  && pass "six watches started at once on a stale lock: exactly one runs, five exit 4" || fail "race" "$(tr '\n' ' ' < "$ROOT/race.rc")"
+  && pass "six watches started at once on a stale lock: exactly one runs, five exit 4 (link creation is exclusive)" || fail "race" "$(tr '\n' ' ' < "$ROOT/race.rc")"
+# two starters that both read the stale pid and then meet in the break window: still exactly one watch
+ln -sfn 999999 "$LK"; : > "$ROOT/race2.rc"
+for n in 1 2; do ( CM_LANE_WATCH_TEST_PAUSE=1 "$W" --interval 1 --max 3 >/dev/null 2>&1; echo "$?" >> "$ROOT/race2.rc" ) & done; wait
+[ "$(grep -cvx 4 "$ROOT/race2.rc")" = 1 ] && [ "$(grep -cx 4 "$ROOT/race2.rc")" = 1 ] && [ ! -L "$LK" ] && [ ! -L "$LK.break" ] \
+  && pass "two starters in the break window of one stale lock: one runs, one exits 4" || fail "break race" "$(tr '\n' ' ' < "$ROOT/race2.rc")"
+# a breaker that crashed inside the break left its link: the next start renames it away and takes the lock
+ln -sfn 999999 "$LK"; ln -sfn 999998 "$LK.break"
+OUT="$("$W" --once 2>&1)"; RC=$?
+[ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && [ -z "$(find "$CM_HOME/watch" -maxdepth 1 -name 'lane-watch.lock.break*')" ] \
+  && pass "a crashed breaker's link is recovered: the lock is taken and nothing is left" || fail "crashed breaker" "rc=$RC $OUT $(ls "$CM_HOME/watch")"
+# a dead breaker's link that a live breaker replaces while this starter is about to rename it is put back, never removed
+# (a start that sees the live link first exits 4 the same way)
+ln -sfn 999999 "$LK"; ln -sfn 999998 "$LK.break"; bash "$FAKE/lane-watch.sh" & LB=$!
+CM_LANE_WATCH_TEST_PAUSE=3 "$W" --once > "$ROOT/putback.out" 2>/dev/null & PB=$!
+sleep 4.5; ln -sfn "$LB" "$LK.break"; wait "$PB"; RC=$?
+[ "$RC" = 4 ] && [ "$(readlink "$LK.break")" = "$LB" ] && [ "$(readlink "$LK")" = 999999 ] && grep -q "pid $LB is taking" "$ROOT/putback.out" \
+  && pass "a live breaker's link renamed in a race is put back: the starter exits 4 and the lock is left" || fail "put back" "rc=$RC $(cat "$ROOT/putback.out") brk=$(readlink "$LK.break") lock=$(readlink "$LK")"
+kill "$LB" 2>/dev/null; wait "$LB" 2>/dev/null; rm -f -- "$LK" "$LK.break"
+# the script argument: past interpreter options; NUL-split, so a newline inside argv[0] is not an argument
+bash -x "$FAKE/lane-watch.sh" 2>/dev/null & XOPT=$!; ln -sfn "$XOPT" "$LK"
+OUT="$("$W" --once 2>/dev/null)"; RC=$?
+[ "$RC" = 4 ] && grep -q "already armed (pid $XOPT" <<<"$OUT" && pass "a watch run as bash -x .../lane-watch.sh is still a watch" || fail "bash -x" "rc=$RC $OUT"
+kill "$XOPT" 2>/dev/null; wait "$XOPT" 2>/dev/null
+bash -c 'exec -a "$0" sleep 30' "$(printf 'x\n%s' "$FAKE/lane-watch.sh")" & NL=$!; sleep 0.3; ln -sfn "$NL" "$LK"
+OUT="$("$W" --once 2>/dev/null)"; RC=$?
+[ "$RC" != 4 ] && [ "$RC" != 1 ] && pass "a newline inside argv[0] does not forge a lane-watch.sh argument" || fail "argv newline" "rc=$RC $OUT"
+kill "$NL" 2>/dev/null; wait "$NL" 2>/dev/null; rm -f -- "$LK"
+# no /proc entry: the command line comes from ps; a live pid neither shows is never taken over (exit 1, lock kept)
+PSB="$ROOT/psbin"; mkdir -p "$PSB"; printf '#!/usr/bin/env bash\n[ -s "%s" ] || exit 1\ncat "%s"\n' "$ROOT/ps.out" "$ROOT/ps.out" > "$PSB/ps"; chmod +x "$PSB/ps"
+sleep 30 & PSL=$!; ln -sfn "$PSL" "$LK"; printf 'bash %s\n' "$FAKE/lane-watch.sh" > "$ROOT/ps.out"
+OUT="$(CM_PROC="$ROOT/noproc" PATH="$PSB:$PATH" "$W" --once 2>/dev/null)"; RC=$?
+[ "$RC" = 4 ] && grep -q "already armed (pid $PSL" <<<"$OUT" && pass "with no /proc entry, a ps line naming lane-watch.sh is a watch" || fail "ps watch" "rc=$RC $OUT"
+: > "$ROOT/ps.out"
+OUT="$(CM_PROC="$ROOT/noproc" PATH="$PSB:$PATH" "$W" --once 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'cannot be judged' <<<"$OUT" && [ "$(readlink "$LK")" = "$PSL" ] && pass "a live pid with no /proc entry and no ps line is never taken over: exit 1, lock kept" || fail "unjudgeable" "rc=$RC $OUT"
+ln -sfn 999999 "$LK"
+OUT="$(CM_PROC="$ROOT/noproc" PATH="$PSB:$PATH" "$W" --once 2>&1)"; RC=$?
+[ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && pass "a dead pid with no /proc entry and no ps line is stale" || fail "no proc dead" "rc=$RC $OUT"
+# a lock that cannot be created for another reason (no permission) is exit 1, never already armed
+chmod 500 "$CM_HOME/watch"
+OUT="$("$W" --once 2>&1)"; RC=$?; chmod 700 "$CM_HOME/watch"
+[ "$RC" = 1 ] && grep -q 'cannot create .*lane-watch.lock' <<<"$OUT" && ! grep -q 'already armed' <<<"$OUT" && pass "a lock that cannot be created (permission) is exit 1 with the reason" || fail "ln eacces" "rc=$RC $OUT"
+# the watch dir and the stamp are never followed through a symlink
+mv "$CM_HOME/watch" "$CM_HOME/watch.real"; ln -s "$CM_HOME/watch.real" "$CM_HOME/watch"
+OUT="$("$W" --once 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'is not a directory' <<<"$OUT" && pass "a watch dir that is a symlink is refused" || fail "dir link" "rc=$RC $OUT"
+rm -f -- "$CM_HOME/watch"; mv "$CM_HOME/watch.real" "$CM_HOME/watch"
+ln -sfn "$ROOT/target" "$CM_HOME/watch/lane-watch.alive"; "$W" --once >/dev/null 2>&1
+[ ! -L "$CM_HOME/watch/lane-watch.alive" ] && [ -s "$CM_HOME/watch/lane-watch.alive" ] && [ ! -e "$ROOT/target" ] && [ -z "$(find "$CM_HOME/watch" -name '.lane-watch.alive.*')" ] \
+  && pass "a stamp name that is a symlink is replaced, never followed" || fail "stamp link" "$(ls -la "$CM_HOME/watch")"
 # a starter that finds a stale lock while a live watch holds the break lock leaves both alone
 bash "$FAKE/lane-watch.sh" & BREAKER=$!; ln -sfn 999999 "$LK"; ln -sfn "$BREAKER" "$LK.break"
 OUT="$("$W" --once 2>/dev/null)"; RC=$?
@@ -259,6 +311,14 @@ printf '%s 60 %s\n' "$at" "$NAMED" > "$CM_HOME/watch/pr-7.alive"
 OUT="$(CM_NOW_EPOCH=$((at + 2)) "$C")"; RC=$?
 [ "$RC" = 1 ] && grep -q '^WATCH DEAD pr-7 last=process-gone' <<<"$OUT" && pass "watch-check: a pid whose command line only mentions pr-watch.sh (not as its script) is DEAD" || fail "mention stamp" "rc=$RC $OUT"
 kill "$OTHER" "$NAMED" "$LIVE" 2>/dev/null; wait "$OTHER" "$NAMED" "$LIVE" 2>/dev/null
+sleep 30 & PSL2=$!; : > "$ROOT/ps.out"
+printf '%s 60 %s\n' "$at" "$PSL2" > "$CM_HOME/watch/pr-7.alive"
+OUT="$(CM_NOW_EPOCH=$((at + 2)) CM_PROC="$ROOT/noproc" PATH="$PSB:$PATH" "$C")"; RC=$?
+[ "$RC" = 1 ] && grep -q '^WATCH DEAD pr-7 last=unjudgeable' <<<"$OUT" && pass "watch-check: a live pid with no /proc entry and no ps line is unjudgeable, never alive" || fail "wc unjudgeable" "rc=$RC $OUT"
+printf 'bash -e /x/pr-watch.sh 7\n' > "$ROOT/ps.out"
+OUT="$(CM_NOW_EPOCH=$((at + 2)) CM_PROC="$ROOT/noproc" PATH="$PSB:$PATH" "$C")"; RC=$?
+grep -q 'pr-7' <<<"$OUT" && fail "wc ps" "rc=$RC $OUT" || pass "watch-check: with no /proc entry, a ps line naming pr-watch.sh past an option is alive"
+kill "$PSL" "$PSL2" 2>/dev/null; wait "$PSL" "$PSL2" 2>/dev/null
 rm -f -- "$CM_HOME/watch/pr-7.alive"
 OUT="$(CM_HOME="$ROOT/empty" "$C")"; RC=$?
 [ "$RC" = 1 ] && grep -q '^WATCH MISSING lane-watch' <<<"$OUT" && pass "watch-check: no lane-watch stamp at all is MISSING" || fail "missing" "rc=$RC $OUT"
