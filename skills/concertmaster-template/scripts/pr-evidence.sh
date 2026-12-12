@@ -464,7 +464,7 @@ if [ ! -f "$RVS" ] || [ ! -x "$RVS" ]; then
 else
   RVT="${CM_REVIEW_VERDICT_TIMEOUT:-60}"; [[ "$RVT" =~ ^[1-9][0-9]*$ ]] || RVT=60
   rc=0; RVOUT="$(cm_timeout "$RVT" env CM_REPO="$CM_REPO" CM_ORG="$CM_ORG" "$RVS" "$PR" "$HEAD" 2>"$CACHE/rv.err" </dev/null)" || rc=$?
-  # its one "hint: " line (why nothing counted: no journal entry, a malformed one, an unreadable journal) joins the reason
+  # its one "hint: " line (why nothing counted: no exact journal entry, an unreadable journal) joins the reason
   RVHINT="$(grep -m1 '^hint: ' "$CACHE/rv.err" 2>/dev/null | cut -c7-126 | LC_ALL=C tr -c '[:print:]\n' '?')" || RVHINT=""
   # First line only, printable characters only, at most 200 bytes: it goes into a reason. Linear in the
   # output size (${RVOUT%%$'\n'*} is quadratic on a multi-MB line), and head -c reads from a here-string,
@@ -477,6 +477,10 @@ else
   elif [ "${BASH_REMATCH[3]}" != "$HEAD" ]; then RVWHY="wrong-head: $RVLINE"
   else RVWHY=""
   fi
+  # its WARNING line (journal rows about this PR and head that are not an exact entry) joins a reason that already
+  # fails, so the lane sees why its entry did not count; a passing verdict is never turned into a failing one by it
+  RVWARN="$(grep -m1 '^WARNING: ' <<<"$RVOUT" | cut -c1-200 | LC_ALL=C tr -c '[:print:]\n' '?')" || RVWARN=""
+  [ -z "$RVWHY" ] || [ -z "$RVWARN" ] || RVWHY="$RVWHY [$RVWARN]"
 fi
 
 # The head must not have moved while the files and runs were read.

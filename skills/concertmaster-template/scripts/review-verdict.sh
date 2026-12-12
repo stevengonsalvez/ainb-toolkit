@@ -34,8 +34,9 @@
 #    order, a status line) is not an entry and is ignored. So a typo means "no entry" (nothing counts, fail closed),
 #    and an older exact row for the same head still decides after a mistyped newer one: the lane journals one entry
 #    per head, in the exact text (references/lanes.md § Review of record step 5). A row that mentions this PR and
-#    the head's first 7 hex but is not exact adds one "WARNING: ..." line after the verdict; it never voids and
-#    never decides. Each id counts only for its own role: findings= only as the "Review verdict" line, line= only
+#    the head's first 7 hex but is not exact adds one "WARNING: ..." line after the verdict (and after the
+#    head-moved line, or the gh-failed verdict, on those paths); it never voids and never decides. A NUL byte in a
+#    row makes it not exact (it is read as a control byte, never dropped). Each id counts only for its own role: findings= only as the "Review verdict" line, line= only
 #    as the machine line, unavailable= only
 #    as the "Codex review unavailable" note. The id is the number after "#issuecomment-" in the comment's url (the id
 #    cm-post.sh prints). A comment edited after it was posted never counts (the author lanes share the login and could
@@ -58,7 +59,9 @@ JLANE="$(cm_cfg .review.journal_lane pr-sweeper)"
 PRN=$((10#$PR)); H12="${WANT:0:12}"
 # the journal is data: the newest exact entry for this PR at this head; nothing else in it counts
 JHINT=""; F='[]'; LI='[]'; U='[]'
-if ! JRAW="$("$HERE/lane-journal.sh" tail "$JLANE" 500 2>/dev/null)"; then
+# a NUL byte becomes \001 before the capture (bash would drop it and join the row into an exact one), so such a row is
+# never exact and is warned like any damaged row
+if ! JRAW="$("$HERE/lane-journal.sh" tail "$JLANE" 500 2>/dev/null | LC_ALL=C tr '\000' '\001')"; then
   JHINT="the $JLANE journal could not be read"
 else
   # only an EXACT row is an entry: "<ts> review #<pr> <sha12> findings=<id> line=<id>[ unavailable=<id>]", byte for byte.
@@ -77,7 +80,12 @@ else
     JHINT="no exact review entry for #$PRN at $H12 in the $JLANE journal (only \"review #$PRN $H12 findings=<id> line=<id> [unavailable=<id>]\", in that order, single spaces, counts; a row in any other form is ignored)"
   fi
 fi
-VIEW="$(gh pr view "$PR" -R "$SLUG" --json headRefOid,comments)" || { echo "NONE codex=NONE gh-failed"; exit 1; }
+# warn_nonc: the one WARNING line, printable bytes only, the newest row cut at 120 bytes; on every path after the verdict
+warn_nonc() {
+  [ -n "${NONC:-}" ] || return 0
+  printf '%s\n' "WARNING: $(grep -c '' <<<"$NONC") journal row(s) mention #$PRN at ${WANT:0:7} but are not an exact review entry, so they are ignored (newest: $(tail -n 1 <<<"$NONC" | LC_ALL=C tr -c '[:print:]\n' '?' | cut -c1-120))"
+}
+VIEW="$(gh pr view "$PR" -R "$SLUG" --json headRefOid,comments)" || { echo "NONE codex=NONE gh-failed"; warn_nonc; exit 1; }
 RAW="$(jq -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjson lids "$LI" --argjson uids "$U" '
   .headRefOid as $head | ($head[0:12]) as $h
   | ($authors | map(ascii_downcase)) as $who
@@ -117,10 +125,8 @@ OUT="${RAW%%$'\n'*}"; HINT=""
 case "$RAW" in *$'\n'*) HINT="${RAW#*$'\n'}"; HINT="${HINT%%$'\n'*}" ;; esac
 case "$HINT" in "hint: "*) ;; *) HINT="" ;; esac
 echo "${OUT:-NONE codex=NONE parse-failed}"
-case "$OUT" in *" head=$WANT") ;; *) echo "head-moved: expected $WANT"; exit 1 ;; esac
-if [ -n "${NONC:-}" ]; then
-  echo "WARNING: $(grep -c '' <<<"$NONC") journal row(s) mention #$PRN at ${WANT:0:7} but are not an exact review entry, so they are ignored (newest: $(tail -n 1 <<<"$NONC" | LC_ALL=C tr -c '[:print:]' '?' | cut -c1-120))"
-fi
+case "$OUT" in *" head=$WANT") ;; *) echo "head-moved: expected $WANT"; warn_nonc; exit 1 ;; esac
+warn_nonc
 [ -z "$HINT" ] || echo "$HINT" >&2
 [ -z "$JHINT" ] || echo "hint: $JHINT, so no comment counts (scripts/lane-journal.sh append $JLANE \"review #$PRN $H12 findings=<id> line=<id> [unavailable=<id>]\")" >&2
 case "${OUT%% head=*}" in
