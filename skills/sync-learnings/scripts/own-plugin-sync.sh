@@ -56,13 +56,17 @@ while IFS=$'\t' read -r NAME LOC SRC; do
     FETCH_URLS="$(git -C "$LOC" remote get-url --all origin 2>/dev/null)" || FETCH_URLS=""
     PUSH_URLS="$(git -C "$LOC" remote get-url --push --all origin 2>/dev/null)" || PUSH_URLS=""
     { [ -n "$FETCH_URLS" ] && [ -n "$PUSH_URLS" ]; } || OWNED_URLS=0
-    for URL in $FETCH_URLS $PUSH_URLS; do
+    # One URL per line, read verbatim: a URL with spaces or glob characters stays one value.
+    while IFS= read -r URL; do
       SLUG="$(repo_slug "$URL")"; HIT=0
       for MATCH in $MATCHES; do
         [ -n "$SLUG" ] && [ "$SLUG" = "$(lower "$MATCH")" ] && HIT=1
       done
       [ "$HIT" = 1 ] || OWNED_URLS=0
-    done
+    done <<EOF
+$FETCH_URLS
+$PUSH_URLS
+EOF
     [ "$OWNED_URLS" = 1 ] && { OWN=1; PUSH_OK=1; }
   fi
   # No verified origin: an explicitly trusted path is reported (read-only drift), never
