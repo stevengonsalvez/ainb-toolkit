@@ -293,8 +293,17 @@ SHIM
   cd "$BATS_TEST_TMPDIR/globdir"
   own_sync "$BATS_TEST_TMPDIR/c"                                              # control: the default list owns it
   [[ "$output" == *"own marketplace: mk"* ]]
-  own_sync "$BATS_TEST_TMPDIR/c" TOOLKIT_REMOTE_MATCH='stevengonsalvez/plugly-toolkit'    # control: a literal name owns it
+  own_sync "$BATS_TEST_TMPDIR/c" TOOLKIT_REMOTE_MATCH='stevengonsalvez/plugly-toolkit'    # an exact literal still owns it
   [[ "$output" == *"own marketplace: mk"* ]]
+  # a repository the default list denies: only an explicit literal for it grants ownership, a glob never does
+  clone_with_origin "$BATS_TEST_TMPDIR/d" https://github.com/someone/other-repo.git
+  mkdir -p "$BATS_TEST_TMPDIR/globdir/someone" && : > "$BATS_TEST_TMPDIR/globdir/someone/other-repo"
+  own_sync "$BATS_TEST_TMPDIR/d"
+  [[ "$output" == *"no own marketplaces registered"* ]] || { echo "the default list owned an unlisted repo"; return 1; }
+  own_sync "$BATS_TEST_TMPDIR/d" TOOLKIT_REMOTE_MATCH='someone/other-repo'
+  [[ "$output" == *"own marketplace: mk"* ]] || { echo "an explicit literal did not grant ownership"; return 1; }
+  own_sync "$BATS_TEST_TMPDIR/d" TOOLKIT_REMOTE_MATCH='*/*'
+  [[ "$output" == *"no own marketplaces registered"* ]] || { echo "a glob granted ownership of an unlisted repo"; return 1; }
   own_sync "$BATS_TEST_TMPDIR/c" TOOLKIT_REMOTE_MATCH='*/*'
   [[ "$output" == *"no own marketplaces registered"* ]] || { echo "a glob in TOOLKIT_REMOTE_MATCH was expanded"; return 1; }
   own_sync "$BATS_TEST_TMPDIR/c" TOOLKIT_REMOTE_MATCH='*'
