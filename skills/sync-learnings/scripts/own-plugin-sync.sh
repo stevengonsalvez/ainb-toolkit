@@ -23,6 +23,9 @@ CACHE="${PLUGIN_CACHE_DIR:-$HOME/.claude/plugins/cache}"
 MATCHES="${TOOLKIT_REMOTE_MATCH:-stevengonsalvez/plugly-toolkit stevengonsalvez/ainb-toolkit}"
 TRUSTED="${TOOLKIT_TRUSTED_PATHS:-}"
 
+# one accepted owner/repo per line (the variable is space separated)
+MATCH_LINES="$(printf '%s\n' "$MATCHES" | tr -s ' \t' '\n\n')"
+
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # owner/repo of a github.com remote, lower-cased; prints nothing for any other host or shape
@@ -59,9 +62,9 @@ while IFS=$'\t' read -r NAME LOC SRC; do
     # One URL per line, read verbatim: a URL with spaces or glob characters stays one value.
     while IFS= read -r URL; do
       SLUG="$(repo_slug "$URL")"; HIT=0
-      for MATCH in $MATCHES; do
-        [ -n "$SLUG" ] && [ "$SLUG" = "$(lower "$MATCH")" ] && HIT=1
-      done
+      while IFS= read -r MATCH; do
+        [ -n "$MATCH" ] && [ -n "$SLUG" ] && [ "$SLUG" = "$(lower "$MATCH")" ] && HIT=1
+      done <<<"$MATCH_LINES"
       [ "$HIT" = 1 ] || OWNED_URLS=0
     done <<EOF
 $FETCH_URLS
