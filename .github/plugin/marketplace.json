@@ -1,6 +1,6 @@
 {
-  "name": "ainb-toolkit",
-  "description": "Plugins from the ainb-toolkit: agent orchestration and delivery machinery",
+  "name": "plugly-toolkit",
+  "description": "Plugins from the plugly-toolkit: agent orchestration and delivery machinery",
   "owner": {
     "name": "Steven Gonsalvez",
     "url": "https://github.com/stevengonsalvez"

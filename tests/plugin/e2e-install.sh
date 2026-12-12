@@ -18,7 +18,7 @@ export HOME="$SB"
 echo "== marketplace add (directory source) =="
 claude plugin marketplace add "$REPO_ROOT" || { echo "SKIP: marketplace add failed headless"; exit 0; }
 echo "== plugin install =="
-claude plugin install godmode@ainb-toolkit || { echo "SKIP: plugin install failed headless"; exit 0; }
+claude plugin install godmode@plugly-toolkit || { echo "SKIP: plugin install failed headless"; exit 0; }
 
 echo "== locate install =="
 INSTALL="$(find "$SB/.claude/plugins" -type f -name 'hooks.json' -path '*godmode*' | head -1)"

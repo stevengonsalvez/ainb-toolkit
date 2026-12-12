@@ -98,12 +98,12 @@ load helpers
 }
 
 @test "own-plugin-sync.sh finds directory-source own marketplaces" {
-  T="$BATS_TEST_TMPDIR/ainb-toolkit"; mkdir -p "$T"
-  jq --arg p "$T" '.["ainb-toolkit"].installLocation = $p' \
+  T="$BATS_TEST_TMPDIR/plugly-toolkit"; mkdir -p "$T"
+  jq --arg p "$T" '.["plugly-toolkit"].installLocation = $p' \
     "$FX/known_marketplaces.json" > "$BATS_TEST_TMPDIR/km.json"
   run env KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" \
       PLUGIN_CACHE_DIR=/nonexistent \
       bash "$REPO_ROOT/skills/sync-learnings/scripts/own-plugin-sync.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"own marketplace: ainb-toolkit (directory)"* ]]
+  [[ "$output" == *"own marketplace: plugly-toolkit (directory)"* ]]
 }

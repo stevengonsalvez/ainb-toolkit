@@ -672,10 +672,10 @@ describe('Migrated plugin skills (godmode)', () => {
         const scriptPath = path.join(mockHomeDir, config.targetSubdir, 'setup-external.sh');
         expect(fs.existsSync(scriptPath)).toBe(true);
         const script = fs.readFileSync(scriptPath, 'utf8');
-        expect(script).toContain('claude plugin install godmode@ainb-toolkit');
-        expect(script).toContain('claude plugin update godmode@ainb-toolkit');
+        expect(script).toContain('claude plugin install godmode@plugly-toolkit');
+        expect(script).toContain('claude plugin update godmode@plugly-toolkit');
         // own-plugin skills are never flat-copied into ~/.claude/skills
-        expect(script).not.toContain('cache/ainb-toolkit/godmode');
+        expect(script).not.toContain('cache/plugly-toolkit/godmode');
     });
 });
 

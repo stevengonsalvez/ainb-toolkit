@@ -1296,7 +1296,7 @@ async function installReflectKb(tool, options = {}) {
         return result;
     }
     // The reflect plugin stays in the agents-in-a-box monorepo at
-    // plugins/reflect/ — it is NOT mirrored into ainb-toolkit (this repo).
+    // plugins/reflect/ — it is NOT mirrored into plugly-toolkit (this repo).
     // resolveReflectKbSource() already clones the monorepo to fetch reflect-kb,
     // so source the adapter from that same checkout. For an env-path override,
     // the monorepo root is the parent of the supplied reflect-kb dir.
@@ -1532,7 +1532,7 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
     }
 
     // Flattened layout: skills/agents/utilities/workflows live at the repo
-    // root in ainb-toolkit (the standalone home), so the package base IS
+    // root in plugly-toolkit (the standalone home), so the package base IS
     // __dirname — there is no nested `packages/` directory anymore.
     const packagesDir = __dirname;
     let totalFilesCopied = 0;
