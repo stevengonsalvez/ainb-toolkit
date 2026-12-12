@@ -1693,6 +1693,19 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                             // many registered marketplaces; update refreshes already-installed
                             // machines (install alone no-ops when present).
                             const mktId = p.marketplace_id || `${p.name}-marketplace`;
+                            const legacyId = p.legacy_marketplace_id;
+                            if (legacyId && legacyId !== mktId) {
+                                // Renamed marketplace: a machine still registered under the old id
+                                // keeps updating through it. Migrate with:
+                                //   claude plugin uninstall <name>@<old> && claude plugin install <name>@<new>
+                                scriptLines.push(`if grep -q '"${p.name}@${legacyId}"' "\${HOME}/.claude/plugins/installed_plugins.json" 2>/dev/null; then`);
+                                scriptLines.push(`  claude plugin update ${p.name}@${legacyId} || true`);
+                                scriptLines.push('else');
+                                scriptLines.push(`  claude plugin install ${p.name}@${mktId} || true`);
+                                scriptLines.push(`  claude plugin update ${p.name}@${mktId} || true`);
+                                scriptLines.push('fi');
+                                continue;
+                            }
                             scriptLines.push(`claude plugin install ${p.name}@${mktId} || true`);
                             scriptLines.push(`claude plugin update ${p.name}@${mktId} || true`);
                         }

@@ -406,6 +406,7 @@ claude-plugins:
     own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/godmode/.claude-plugin/plugin.json"
     install: |
@@ -546,6 +547,7 @@ claude-plugins:
     own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/caveman-stats/.claude-plugin/plugin.json"
     version: "1.0.0"
@@ -558,6 +560,7 @@ claude-plugins:
     own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/illustration/.claude-plugin/plugin.json"
     version: "1.0.0"

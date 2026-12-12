@@ -677,6 +677,37 @@ describe('Migrated plugin skills (godmode)', () => {
         // own-plugin skills are never flat-copied into ~/.claude/skills
         expect(script).not.toContain('cache/plugly-toolkit/godmode');
     });
+
+    it('keeps updating own plugins registered under the pre-rename marketplace id', () => {
+        const mockHomeDir = path.join(tempDir, 'home-legacy-marketplace');
+        fs.mkdirSync(mockHomeDir, { recursive: true });
+        runBootstrap(mockHomeDir);
+        const script = fs.readFileSync(
+            path.join(mockHomeDir, TOOL_CONFIG[tool].targetSubdir, 'setup-external.sh'), 'utf8');
+        const block = script.match(/if grep -q '"godmode@ainb-toolkit"'[\s\S]*?\nfi\n/);
+        expect(block).not.toBeNull();
+
+        // Run the generated block against a stub `claude` for both machine states.
+        const run = (installedKeys) => {
+            const home = fs.mkdtempSync(path.join(tempDir, 'legacy-run-'));
+            fs.mkdirSync(path.join(home, '.claude', 'plugins'), { recursive: true });
+            fs.writeFileSync(path.join(home, '.claude', 'plugins', 'installed_plugins.json'),
+                JSON.stringify({ version: 2, plugins: Object.fromEntries(installedKeys.map(k => [k, [{ scope: 'user' }]])) }));
+            const bin = path.join(home, 'bin');
+            fs.mkdirSync(bin);
+            const log = path.join(home, 'calls.log');
+            fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\necho "$@" >> "${log}"\n`, { mode: 0o755 });
+            require('child_process').execFileSync('bash', ['-c', block[0]],
+                { env: { PATH: `${bin}:${process.env.PATH}`, HOME: home } });
+            return fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
+        };
+        const legacy = run(['godmode@ainb-toolkit']);
+        expect(legacy).toContain('plugin update godmode@ainb-toolkit');
+        expect(legacy).not.toContain('godmode@plugly-toolkit');
+        const fresh = run([]);
+        expect(fresh).toContain('plugin install godmode@plugly-toolkit');
+        expect(fresh).not.toContain('godmode@ainb-toolkit');
+    });
 });
 
 describe('Ainb scoped Codex home (~/.agents-in-a-box/codex-home)', () => {
