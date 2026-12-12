@@ -715,7 +715,7 @@ describe('Migrated plugin skills (godmode)', () => {
     it('fails generation instead of silently dropping plugins when the marketplace manifest is unreadable', () => {
         // An isolated fixture tree of symlinks to the real repo, so the shared source manifest is never touched.
         const fixture = (withManifest) => {
-            const root = fs.mkdtempSync(path.join(tempDir, 'fixture-'));
+            const root = fs.mkdtempSync(path.join(tempDir, 'fixture dir-'));
             for (const entry of fs.readdirSync(__dirname)) {
                 if (entry === '.git' || entry === '.claude-plugin') continue;
                 fs.symlinkSync(path.join(__dirname, entry), path.join(root, entry));
@@ -731,11 +731,11 @@ describe('Migrated plugin skills (godmode)', () => {
         const run = (root, home) => execFileSync(process.execPath,
             ['--preserve-symlinks', '--preserve-symlinks-main', path.join(root, 'bootstrap.js'), `--tool=${tool}`, `--homeDir=${home}`],
             { stdio: 'pipe', env: { ...process.env } });
-        const withHome = path.join(tempDir, 'home-fixture-with-manifest');
+        const withHome = path.join(tempDir, 'home fixture with manifest');
         fs.mkdirSync(withHome, { recursive: true });
         run(fixture(true), withHome);                          // control: the isolation itself works
         expect(fs.existsSync(path.join(withHome, TOOL_CONFIG[tool].targetSubdir, 'setup-external.sh'))).toBe(true);
-        const withoutHome = path.join(tempDir, 'home-fixture-no-manifest');
+        const withoutHome = path.join(tempDir, 'home fixture no manifest');
         fs.mkdirSync(withoutHome, { recursive: true });
         let error;
         try { run(fixture(false), withoutHome); } catch (e) { error = e; }
