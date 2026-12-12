@@ -50,16 +50,20 @@ while IFS=$'\t' read -r NAME LOC SRC; do
   if [ -n "$ROOT" ] && [ "$(cd "$ROOT" && pwd -P)" = "$(cd "$LOC" && pwd -P)" ]; then
     # EVERY fetch and push URL of origin must be an owned repository: the skill recommends
     # an explicit `git push origin`, which sends to all of the remote's push URLs.
-    OWNED_URLS=1; SEEN=0
-    while IFS= read -r URL; do
-      [ -n "$URL" ] || continue
-      SEEN=1; SLUG="$(repo_slug "$URL")"; HIT=0
+    # Each query must itself succeed and return at least one URL: a failed or empty query
+    # is "unknown", never "nothing to object to".
+    OWNED_URLS=1
+    FETCH_URLS="$(git -C "$LOC" remote get-url --all origin 2>/dev/null)" || FETCH_URLS=""
+    PUSH_URLS="$(git -C "$LOC" remote get-url --push --all origin 2>/dev/null)" || PUSH_URLS=""
+    { [ -n "$FETCH_URLS" ] && [ -n "$PUSH_URLS" ]; } || OWNED_URLS=0
+    for URL in $FETCH_URLS $PUSH_URLS; do
+      SLUG="$(repo_slug "$URL")"; HIT=0
       for MATCH in $MATCHES; do
         [ -n "$SLUG" ] && [ "$SLUG" = "$(lower "$MATCH")" ] && HIT=1
       done
       [ "$HIT" = 1 ] || OWNED_URLS=0
-    done < <({ git -C "$LOC" remote get-url --all origin; git -C "$LOC" remote get-url --push --all origin; } 2>/dev/null)
-    [ "$SEEN" = 1 ] && [ "$OWNED_URLS" = 1 ] && { OWN=1; PUSH_OK=1; }
+    done
+    [ "$OWNED_URLS" = 1 ] && { OWN=1; PUSH_OK=1; }
   fi
   # No verified origin: an explicitly trusted path is reported (read-only drift), never
   # authorised to push; the directory name never counts.

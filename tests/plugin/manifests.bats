@@ -210,3 +210,62 @@ clone_with_origin() { # clone_with_origin <dir> <url>
     ! printf '%s' "$bad" | jq -es "$FILTER" >/dev/null 2>&1 || { echo "wrongly accepted: $bad"; return 1; }
   done
 }
+
+@test "README migration chain removes the old copy only after a successful, enabled listing" {
+  CHAIN="$(sed -n '/^claude plugin marketplace add stevengonsalvez\/plugly-toolkit \\$/,/uninstall godmode@ainb-toolkit$/p' "$REPO_ROOT/README.md")"
+  [[ "$CHAIN" == *'LIST="$(claude plugin list --json)"'* ]]
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cat > "$BATS_TEST_TMPDIR/bin/claude" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$CALLS"
+if [ "$1 $2 $3" = "plugin list --json" ]; then printf '%s' "$LIST_JSON"; exit "${LIST_RC:-0}"; fi
+exit 0
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/claude"
+  run_chain() {
+    : > "$BATS_TEST_TMPDIR/calls"
+    run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" CALLS="$BATS_TEST_TMPDIR/calls" LIST_JSON="$1" LIST_RC="${2:-0}" bash -c "$CHAIN"
+  }
+  GOOD='[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"user"}]'
+  run_chain "$GOOD"
+  [ "$status" -eq 0 ]
+  grep -q 'plugin uninstall godmode@ainb-toolkit' "$BATS_TEST_TMPDIR/calls"
+  # valid, enabled output followed by a non-zero exit must NOT reach the uninstall
+  run_chain "$GOOD" 1
+  [ "$status" -ne 0 ]
+  ! grep -q 'plugin uninstall' "$BATS_TEST_TMPDIR/calls"
+  # disabled, other scope, empty: never uninstall
+  for bad in '[{"id":"godmode@plugly-toolkit","enabled":false,"scope":"user"}]' '[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"project"}]' ''; do
+    run_chain "$bad"
+    [ "$status" -ne 0 ]
+    ! grep -q 'plugin uninstall' "$BATS_TEST_TMPDIR/calls"
+  done
+}
+
+@test "own-plugin-sync.sh treats a failed or empty URL query as unknown, not as nothing to object to" {
+  clone_with_origin "$BATS_TEST_TMPDIR/c" https://github.com/stevengonsalvez/plugly-toolkit.git
+  REAL_GIT="$(command -v git)"
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  cat > "$BATS_TEST_TMPDIR/shim/git" <<SHIM
+#!/usr/bin/env bash
+# a failing URL query that still printed an owned URL before it died
+case " \$* " in
+  *" get-url "*)
+    if [[ " \$* " == *" --push "* ]]; then [ "\${FAIL:-}" = push ] && { echo https://github.com/stevengonsalvez/plugly-toolkit.git; exit 1; }
+    else [ "\${FAIL:-}" = fetch ] && { echo https://github.com/stevengonsalvez/plugly-toolkit.git; exit 1; }
+    fi ;;
+esac
+exec "$REAL_GIT" "\$@"
+SHIM
+  chmod +x "$BATS_TEST_TMPDIR/shim/git"
+  own_sync "$BATS_TEST_TMPDIR/c" PATH="$BATS_TEST_TMPDIR/shim:$PATH"          # control: the shim alone changes nothing
+  [[ "$output" == *"own marketplace: mk"* ]]
+  for failing in push fetch; do
+    own_sync "$BATS_TEST_TMPDIR/c" PATH="$BATS_TEST_TMPDIR/shim:$PATH" FAIL="$failing"
+    [[ "$output" == *"no own marketplaces registered"* ]] || { echo "owned despite a failing $failing query"; return 1; }
+  done
+  # a repository with no remote returns nothing for both queries: not owned either
+  rm -rf "$BATS_TEST_TMPDIR/empty"; mkdir -p "$BATS_TEST_TMPDIR/empty"; git -C "$BATS_TEST_TMPDIR/empty" init -q
+  own_sync "$BATS_TEST_TMPDIR/empty"
+  [[ "$output" == *"no own marketplaces registered"* ]]
+}
