@@ -233,13 +233,13 @@ STUB
   # valid, enabled output followed by a non-zero exit must NOT reach the uninstall
   run_chain "$GOOD" 1
   [ "$status" -ne 0 ]
-  ! grep -q 'plugin uninstall' "$BATS_TEST_TMPDIR/calls"
+  run grep -Fq 'plugin uninstall' "$BATS_TEST_TMPDIR/calls"; [ "$status" -eq 1 ]
   # disabled, other scope, empty, or anything but ONE top-level array (an array then []): never uninstall
   for bad in '[{"id":"godmode@plugly-toolkit","enabled":false,"scope":"user"}]' '[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"project"}]' '' \
              "${GOOD}[]" "[]${GOOD}" "${GOOD}${GOOD}"; do
     run_chain "$bad"
     [ "$status" -ne 0 ]
-    ! grep -q 'plugin uninstall' "$BATS_TEST_TMPDIR/calls"
+    run grep -Fq 'plugin uninstall' "$BATS_TEST_TMPDIR/calls"; [ "$status" -eq 1 ]
   done
 }
 
@@ -258,6 +258,8 @@ case " \$* " in
     else
       [ "\${FAIL:-}" = fetch ] && { echo https://github.com/stevengonsalvez/plugly-toolkit.git; exit 1; }
       [ "\${FAIL:-}" = fetch-empty ] && exit 0
+      # ONE line holding two owned URLs: word splitting would see two owned values, one value is not a repo
+      [ "\${FAIL:-}" = fetch-spaces ] && { echo "https://github.com/stevengonsalvez/plugly-toolkit.git https://github.com/stevengonsalvez/plugly-toolkit.git"; exit 0; }
     fi ;;
 esac
 exec "$REAL_GIT" "\$@"
@@ -265,7 +267,7 @@ SHIM
   chmod +x "$BATS_TEST_TMPDIR/shim/git"
   own_sync "$BATS_TEST_TMPDIR/c" PATH="$BATS_TEST_TMPDIR/shim:$PATH"          # control: the shim alone changes nothing
   [[ "$output" == *"own marketplace: mk"* ]]
-  for failing in push fetch push-empty fetch-empty; do
+  for failing in push fetch push-empty fetch-empty fetch-spaces; do
     own_sync "$BATS_TEST_TMPDIR/c" PATH="$BATS_TEST_TMPDIR/shim:$PATH" FAIL="$failing"
     [[ "$output" == *"no own marketplaces registered"* ]] || { echo "owned despite a failing $failing query"; return 1; }
   done
