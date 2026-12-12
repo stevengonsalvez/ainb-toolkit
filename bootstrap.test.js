@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 
 // De-dup: read the SINGLE source-of-truth TOOL_CONFIG straight from
 // bootstrap.js (`--dump-config` prints it as JSON), instead of a hand-copied
@@ -727,8 +727,9 @@ describe('Migrated plugin skills (godmode)', () => {
             }
             return root;
         };
-        const run = (root, home) => execSync(
-            `node --preserve-symlinks --preserve-symlinks-main ${JSON.stringify(path.join(root, 'bootstrap.js'))} --tool=${tool} --homeDir=${home}`,
+        // An argument array, never a shell string: the temp path may contain spaces or quotes.
+        const run = (root, home) => execFileSync(process.execPath,
+            ['--preserve-symlinks', '--preserve-symlinks-main', path.join(root, 'bootstrap.js'), `--tool=${tool}`, `--homeDir=${home}`],
             { stdio: 'pipe', env: { ...process.env } });
         const withHome = path.join(tempDir, 'home-fixture-with-manifest');
         fs.mkdirSync(withHome, { recursive: true });
