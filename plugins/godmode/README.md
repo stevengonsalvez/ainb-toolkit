@@ -30,31 +30,31 @@ sidecar inspection remain available.
 
 ## Install
 
-All three CLIs read the marketplace at the ainb-toolkit repo root and install
+All three CLIs read the marketplace at the plugly-toolkit repo root and install
 godmode from `plugins/godmode/`. Verified end-to-end: skill + hooks land in each
 CLI's plugin cache.
 
 **Claude Code**
 
 ```bash
-claude plugin marketplace add stevengonsalvez/ainb-toolkit
-claude plugin install godmode@ainb-toolkit
+claude plugin marketplace add stevengonsalvez/plugly-toolkit
+claude plugin install godmode@plugly-toolkit
 ```
 
 **Codex** (reads the same `.claude-plugin/marketplace.json`; shares the
 Claude-format `hooks/hooks.json` by convention)
 
 ```bash
-codex plugin marketplace add stevengonsalvez/ainb-toolkit
-codex plugin add godmode@ainb-toolkit
+codex plugin marketplace add stevengonsalvez/plugly-toolkit
+codex plugin add godmode@plugly-toolkit
 ```
 
 **Copilot CLI** (reads `.github/plugin/marketplace.json`; uses the
 Copilot-format `hooks/copilot-hooks.json`)
 
 ```bash
-copilot plugin marketplace add stevengonsalvez/ainb-toolkit
-copilot plugin install godmode@ainb-toolkit
+copilot plugin marketplace add stevengonsalvez/plugly-toolkit
+copilot plugin install godmode@plugly-toolkit
 ```
 
 Each `marketplace add` also accepts a local path instead of `owner/repo` for

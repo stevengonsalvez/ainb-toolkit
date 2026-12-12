@@ -18,7 +18,7 @@ The next `agy` command picks it up instantly.
 
 ## Installation & Setup
 
-**In ainb-toolkit:**
+**In plugly-toolkit:**
 
 Link binary to user path:
 ```bash
