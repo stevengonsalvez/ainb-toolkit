@@ -12,7 +12,7 @@ APP_BUNDLE="${ASSETS_DIR}/2048 Benchmark Game.app"
 
 mkdir -p "${ASSETS_DIR}"
 
-GITHUB_RAW_BASE="https://raw.githubusercontent.com/stevengonsalvez/ainb-toolkit/main/skills/benchmark-computer-use/assets/game-2048"
+GITHUB_RAW_BASE="https://raw.githubusercontent.com/stevengonsalvez/plugly-toolkit/main/skills/benchmark-computer-use/assets/game-2048"
 
 # Fast-path: If pre-baked universal bundle and binary already exist, use them directly
 if [[ -f "${TARGET_BIN}" && -x "${TARGET_BIN}" && -d "${APP_BUNDLE}" && -f "${APP_BUNDLE}/Contents/Info.plist" ]]; then

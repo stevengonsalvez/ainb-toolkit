@@ -12,8 +12,8 @@ Caveman mode lifecycle hooks for Claude Code.
 ## Installation
 
 ```bash
-claude plugin marketplace add stevengonsalvez/ainb-toolkit
-claude plugin install caveman-stats@ainb-toolkit
+claude plugin marketplace add stevengonsalvez/plugly-toolkit
+claude plugin install caveman-stats@plugly-toolkit
 ```
 
 Pair with `caveman@caveman` for full caveman setup.

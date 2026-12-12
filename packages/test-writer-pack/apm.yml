@@ -3,7 +3,7 @@ version: 0.1.0
 description: Test authoring and repair. Ships one testing skill and the matching agent to GitHub Copilot and Claude Code.
 author: stevengonsalvez
 license: MIT
-repository: https://github.com/stevengonsalvez/ainb-toolkit
+repository: https://github.com/stevengonsalvez/plugly-toolkit
 keywords: [testing, qe, test-authoring]
 
 # Skills and agents only: nothing here compiles into the harness context files,

@@ -14,12 +14,12 @@ discover ─▶ adopt ─▶ takeover ─▶ tick (observe first) ─▶ loop �
 
 | Provider | Command |
 |---|---|
-| Claude Code | `claude plugin marketplace add stevengonsalvez/ainb-toolkit && claude plugin install orchestrate@ainb-toolkit` |
-| Codex | `codex plugin marketplace add stevengonsalvez/ainb-toolkit && codex plugin add orchestrate@ainb-toolkit` |
-| Copilot CLI | `copilot plugin marketplace add stevengonsalvez/ainb-toolkit && copilot plugin install orchestrate@ainb-toolkit` |
+| Claude Code | `claude plugin marketplace add stevengonsalvez/plugly-toolkit && claude plugin install orchestrate@plugly-toolkit` |
+| Codex | `codex plugin marketplace add stevengonsalvez/plugly-toolkit && codex plugin add orchestrate@plugly-toolkit` |
+| Copilot CLI | `copilot plugin marketplace add stevengonsalvez/plugly-toolkit && copilot plugin install orchestrate@plugly-toolkit` |
 
-Already added the marketplace for godmode? Refresh it instead of adding it again:
-`claude plugin marketplace update ainb-toolkit`, `codex plugin marketplace upgrade ainb-toolkit`.
+Already added the marketplace for godmode? Refresh the id you registered instead of adding it again:
+`claude plugin marketplace update plugly-toolkit` (or `ainb-toolkit` if that is the id `claude plugin marketplace list` shows), `codex plugin marketplace upgrade plugly-toolkit`.
 
 Skills appear namespaced, the same names on every provider:
 `orchestrate:discover`, `adopt`, `takeover`, `tick`, `loop`, `status`, `handover`, `retire`,

@@ -404,13 +404,14 @@ agent-skills:
 claude-plugins:
   - name: godmode
     own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
-    marketplace: stevengonsalvez/ainb-toolkit
-    marketplace_id: ainb-toolkit
+    marketplace: stevengonsalvez/plugly-toolkit
+    marketplace_id: plugly-toolkit
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/godmode/.claude-plugin/plugin.json"
     install: |
-      claude plugin marketplace add stevengonsalvez/ainb-toolkit
-      claude plugin install godmode@ainb-toolkit
+      claude plugin marketplace add stevengonsalvez/plugly-toolkit
+      claude plugin install godmode@plugly-toolkit
     purpose: "Autonomous product factory (own plugin; hook-enforced status, sidecar sync, single-driver lease)"
     has_skills: true
 
@@ -544,26 +545,28 @@ claude-plugins:
 
   - name: caveman-stats
     own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
-    marketplace: stevengonsalvez/ainb-toolkit
-    marketplace_id: ainb-toolkit
+    marketplace: stevengonsalvez/plugly-toolkit
+    marketplace_id: plugly-toolkit
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/caveman-stats/.claude-plugin/plugin.json"
     version: "1.0.0"
     install: |
-      claude plugin marketplace add stevengonsalvez/ainb-toolkit
-      claude plugin install caveman-stats@ainb-toolkit
+      claude plugin marketplace add stevengonsalvez/plugly-toolkit
+      claude plugin install caveman-stats@plugly-toolkit
     purpose: "Statusline token-savings badge for caveman mode (own plugin)"
 
   - name: illustration
     own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
-    marketplace: stevengonsalvez/ainb-toolkit
-    marketplace_id: ainb-toolkit
+    marketplace: stevengonsalvez/plugly-toolkit
+    marketplace_id: plugly-toolkit
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/illustration/.claude-plugin/plugin.json"
     version: "1.0.0"
     install: |
-      claude plugin marketplace add stevengonsalvez/ainb-toolkit
-      claude plugin install illustration@ainb-toolkit
+      claude plugin marketplace add stevengonsalvez/plugly-toolkit
+      claude plugin install illustration@plugly-toolkit
     purpose: "Explanatory + brand illustration (Popa mascot) as hand-drawn sketchnotes (own plugin)"
     has_skills: true  # ships skills/illustration and skills/popa
     requires:

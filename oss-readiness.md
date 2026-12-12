@@ -2,7 +2,7 @@
 
 Audit date: 2026-10-13
 
-Repository: `stevengonsalvez/ainb-toolkit`
+Repository: `stevengonsalvez/plugly-toolkit`
 
 The public default branch is not ready to declare complete until the linked
 pull requests merge and the remaining owner decisions below are resolved.
@@ -22,9 +22,9 @@ pull requests merge and the remaining owner decisions below are resolved.
 
 | Pull request | Head SHA | Scope | Checks |
 | --- | --- | --- | --- |
-| [#129](https://github.com/stevengonsalvez/ainb-toolkit/pull/129) | `1533f2379aa9052c512388a38c7bc97b42fba2f7` | MIT license and third-party inventory | all required checks passed |
-| [#130](https://github.com/stevengonsalvez/ainb-toolkit/pull/130) | `5cb019abf92dca01206e55bf41cd07058436edb7` | public cleanup and generated catalog | all required checks passed |
-| [#131](https://github.com/stevengonsalvez/ainb-toolkit/pull/131) | `79cc73b0d868ac3813f39f4db7b22545c98c6daf` | contributor, security, conduct, issue, and PR docs | all required checks passed |
+| [#129](https://github.com/stevengonsalvez/plugly-toolkit/pull/129) | `1533f2379aa9052c512388a38c7bc97b42fba2f7` | MIT license and third-party inventory | all required checks passed |
+| [#130](https://github.com/stevengonsalvez/plugly-toolkit/pull/130) | `5cb019abf92dca01206e55bf41cd07058436edb7` | public cleanup and generated catalog | all required checks passed |
+| [#131](https://github.com/stevengonsalvez/plugly-toolkit/pull/131) | `79cc73b0d868ac3813f39f4db7b22545c98c6daf` | contributor, security, conduct, issue, and PR docs | all required checks passed |
 
 ## Secrets and history
 

@@ -202,7 +202,7 @@ built or hosted here.
   catalog:
     locations:
       - type: url
-        target: https://github.com/stevengonsalvez/ainb-toolkit/blob/main/packages/qe-agent-pack/catalog-info.yaml
+        target: https://github.com/stevengonsalvez/plugly-toolkit/blob/main/packages/qe-agent-pack/catalog-info.yaml
   ```
 
 - **Discovery.** A GitHub discovery provider that scans for `catalog-info.yaml`

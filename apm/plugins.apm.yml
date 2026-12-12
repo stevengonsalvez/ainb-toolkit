@@ -10,10 +10,10 @@ version: 0.1.0
 targets: [claude, codex]
 dependencies:
   apm:
-    - stevengonsalvez/ainb-toolkit/plugins/godmode
-    - stevengonsalvez/ainb-toolkit/plugins/orchestrate
-    - stevengonsalvez/ainb-toolkit/plugins/illustration
-    - stevengonsalvez/ainb-toolkit/plugins/demo
+    - stevengonsalvez/plugly-toolkit/plugins/godmode
+    - stevengonsalvez/plugly-toolkit/plugins/orchestrate
+    - stevengonsalvez/plugly-toolkit/plugins/illustration
+    - stevengonsalvez/plugly-toolkit/plugins/demo
     - anthropics/claude-plugins-official/plugins/ralph-loop#af59ee3a1051a29dda4a2e7a2af221aa457ae08b
     - anthropics/claude-plugins-official/plugins/code-review#af59ee3a1051a29dda4a2e7a2af221aa457ae08b
     - anthropics/claude-plugins-official/plugins/skill-creator#af59ee3a1051a29dda4a2e7a2af221aa457ae08b

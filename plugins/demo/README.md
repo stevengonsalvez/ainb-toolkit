@@ -21,8 +21,8 @@ beats.mjs ──▶ demo:capture ──▶ takes/<chapter>.mp4 + events.json ─
 ## Install
 
 ```bash
-claude plugin marketplace add stevengonsalvez/ainb-toolkit
-claude plugin install demo@ainb-toolkit
+claude plugin marketplace add stevengonsalvez/plugly-toolkit
+claude plugin install demo@plugly-toolkit
 ```
 
 `brag` installs alongside it as a declared dependency, from its own repository.
@@ -31,12 +31,12 @@ Other harnesses:
 
 ```bash
 # Codex
-codex plugin marketplace add stevengonsalvez/ainb-toolkit
-codex plugin add demo@ainb-toolkit
+codex plugin marketplace add stevengonsalvez/plugly-toolkit
+codex plugin add demo@plugly-toolkit
 
 # Copilot CLI
-copilot plugin marketplace add stevengonsalvez/ainb-toolkit
-copilot plugin install demo@ainb-toolkit
+copilot plugin marketplace add stevengonsalvez/plugly-toolkit
+copilot plugin install demo@plugly-toolkit
 
 # Antigravity (local path install, from a checkout of this repo)
 agy plugin install ./plugins/demo

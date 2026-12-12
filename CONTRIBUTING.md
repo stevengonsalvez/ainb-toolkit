@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for improving ainb-toolkit.
+Thanks for improving plugly-toolkit.
 
 ## Before opening a pull request
 

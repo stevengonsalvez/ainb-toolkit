@@ -672,10 +672,60 @@ describe('Migrated plugin skills (godmode)', () => {
         const scriptPath = path.join(mockHomeDir, config.targetSubdir, 'setup-external.sh');
         expect(fs.existsSync(scriptPath)).toBe(true);
         const script = fs.readFileSync(scriptPath, 'utf8');
-        expect(script).toContain('claude plugin install godmode@ainb-toolkit');
-        expect(script).toContain('claude plugin update godmode@ainb-toolkit');
+        // own plugins are installed under the new id, scoped (never a bare name)
+        expect(script).toContain('claude plugin install "$1@plugly-toolkit"');
+        expect(script).toContain('update_registered godmode 1');
         // own-plugin skills are never flat-copied into ~/.claude/skills
-        expect(script).not.toContain('cache/ainb-toolkit/godmode');
+        expect(script).not.toContain('cache/plugly-toolkit/godmode');
+    });
+
+    it('generates a registry-driven, failure-reporting upgrade for the pre-rename marketplace id', () => {
+        const mockHomeDir = path.join(tempDir, 'home-legacy-marketplace');
+        fs.mkdirSync(mockHomeDir, { recursive: true });
+        runBootstrap(mockHomeDir);
+        const scriptPath = path.join(mockHomeDir, TOOL_CONFIG[tool].targetSubdir, 'setup-external.sh');
+        const script = fs.readFileSync(scriptPath, 'utf8');
+        // reads the active registry, validates its shape, never a hardcoded file
+        expect(script).toContain('claude plugin list --json');
+        expect(script).not.toContain('installed_plugins.json');
+        expect(script).toContain('typeof p.id==="string"');
+        // refresh the registered marketplace, then update in place; the old id and the new id both
+        expect(script).toContain('claude plugin marketplace update "$2"');
+        expect(script).toContain('claude plugin update "$1@$2"');
+        expect(script).toContain('refresh_update "$1" ainb-toolkit');
+        expect(script).toContain('refresh_update "$1" plugly-toolkit');
+        // every plugin the marketplace ships is handled; only the listed three may be installed
+        for (const name of ['godmode', 'caveman-stats', 'illustration']) expect(script).toContain(`update_registered ${name} 1`);
+        for (const name of ['orchestrate', 'demo', 'brag']) expect(script).toContain(`update_registered ${name} 0`);
+        // failures are counted and fail the script instead of being swallowed
+        expect(script).toContain('PLUGIN_FAILURES');
+        expect(script).toMatch(/exit 1/);
+        // recovery advice never tells anyone to uninstall first
+        expect(script).not.toMatch(/claude plugin uninstall/);
+        // the renamed marketplace is not pre-added for plugins that use the legacy branch
+        expect(script).not.toMatch(/^claude plugin marketplace add stevengonsalvez\/plugly-toolkit 2>/m);
+        // an empty id or scope is not a valid entry, and only an explicit "absent" (3) may lead to a fresh install
+        expect(script).toContain('p.id!==""');
+        expect(script).toContain('p.scope!==""');
+        expect(script).toContain('0:0|0:3|3:0|3:3');
+        // the real-CLI behaviour is proven by tests/plugin/e2e-legacy-upgrade.sh
+        execSync(`bash -n ${JSON.stringify(scriptPath)}`);
+    });
+
+    it('fails generation instead of silently dropping plugins when the marketplace manifest is unreadable', () => {
+        const manifest = path.join(__dirname, '.claude-plugin', 'marketplace.json');
+        const hidden = manifest + '.hidden-by-test';
+        const mockHomeDir = path.join(tempDir, 'home-no-manifest');
+        fs.mkdirSync(mockHomeDir, { recursive: true });
+        fs.renameSync(manifest, hidden);
+        try {
+            let error;
+            try { runBootstrap(mockHomeDir); } catch (e) { error = e; }
+            expect(error).toBeDefined();
+            expect(String(error.stderr || error.message)).toMatch(/marketplace\.json is missing or unreadable/);
+        } finally {
+            fs.renameSync(hidden, manifest);
+        }
     });
 });
 

@@ -2,7 +2,7 @@
 
 Reviewed: 2026-10-13
 
-The root [MIT license](../LICENSE) covers original ainb-toolkit contributions
+The root [MIT license](../LICENSE) covers original plugly-toolkit contributions
 only. It does not change the license of third-party material. Retain the
 licenses, copyright notices, and attribution below when redistributing a
 listed component.
