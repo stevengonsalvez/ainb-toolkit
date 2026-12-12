@@ -913,6 +913,40 @@ expect_not "journal (j): exact rows only, nothing else about #1: no WARNING" 0 "
 JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
 printf '2026-12-11T00:00:04Z review #12 %s findings=9001 line=9002\n' "$H12" >> "$JN/pr-sweeper/journal.md"
 expect_not "journal (j): a row for another PR (#12) at this head is no WARNING for #1" 0 "WARNING" "$RV" 1 "$H"
+# the WARNING on stdout alone: exactly one line, printable, the newest row cut at 120 bytes, after the verdict on every path
+rvout() { # rvout <name> <rc> <stdout lines> <WARNING lines> <cmd...>: stderr dropped; the stdout is left in RVO
+  local name="$1" rc="$2" nl="$3" nw="$4" got; shift 4
+  RVO="$("$@" 2>/dev/null)"; got=$?
+  if [ "$got" -eq "$rc" ] && [ "$(grep -c '' <<<"$RVO")" -eq "$nl" ] && [ "$(grep -c '^WARNING: ' <<<"$RVO")" -eq "$nw" ]; then ok "$name"; else bad "$name (rc=$got out=$RVO)"; fi
+}
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+printf '2026-12-11T00:00:04Z review #1 %s  findings=9001 line=9002\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+printf '2026-12-11T00:00:05Z review of #1 at %s, CLEAN\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+rvout "warning: two ignored rows give one WARNING line, second on stdout, exit 0" 0 2 1 "$RV" 1 "$H"
+[ "$(sed -n 1p <<<"$RVO")" = "CLEAN codex=APPROVED head=$H" ] && [[ "$(sed -n 2p <<<"$RVO")" == "WARNING: 2 journal row(s) mention #1 at ${H12:0:7} "*"(newest: 2026-12-11T00:00:05Z review of #1 at $H12, CLEAN)" ]] \
+  && ok "warning: the count is 2, the newest row is named and ends without a stray ?" || bad "warning: text ($RVO)"
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+printf '2026-12-11T00:00:05Z review #1 %s \033[31m findings=9001 line=9002 %s\r\n' "$H12" "$(printf 'x%.0s' $(seq 1 150))" >> "$JN/pr-sweeper/journal.md"
+rvout "warning: a row with ESC, CR and over 120 bytes still gives one WARNING line" 0 2 1 "$RV" 1 "$H"
+W2="$(sed -n 2p <<<"$RVO")"; W2N="${W2#*(newest: }"; W2N="${W2N%)}"
+! LC_ALL=C grep -q '[^[:print:]]' <<<"$W2" && [ "${#W2N}" -eq 120 ] \
+  && ok "warning: ESC and CR become ?, and the newest row is cut at 120 bytes" || bad "warning: sanitised ($(od -c <<<"$W2" | head -3))"
+X=abcdef0123456789abcdef0123456789abcdef01
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+printf '2026-12-11T00:00:05Z review of #1 at %s, CLEAN\n' "${X:0:12}" >> "$JN/pr-sweeper/journal.md"
+rvout "warning: on the head-moved path it follows the head-moved line (exit 1)" 1 3 1 "$RV" 1 "$X"
+[[ "$(sed -n 2p <<<"$RVO")" == "head-moved: expected $X" && "$(sed -n 3p <<<"$RVO")" == "WARNING: 1 journal row(s) mention #1 at ${X:0:7} "* ]] && ok "warning: head-moved order" || bad "warning: head-moved order ($RVO)"
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+printf '2026-12-11T00:00:05Z review of #1 at %s, CLEAN\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+rvout "warning: on the gh-failed path it follows the gh-failed verdict (exit 1)" 1 2 1 env GH_FIXTURE="$ROOT/no-such-view.json" "$RV" 1 "$H"
+[ "$(sed -n 1p <<<"$RVO")" = "NONE codex=NONE gh-failed" ] && ok "warning: gh-failed verdict first" || bad "warning: gh-failed order ($RVO)"
+# a NUL byte at the end of a newer row (bash would drop it and join an exact row): not an entry, warned
+rawline "a newer row with a NUL byte at its end" '2026-12-11T00:00:02Z review #1 %s findings=9001 line=9002\0'
+rvout "journal (j): ... and the NUL row gives one WARNING line" 0 2 1 "$RV" 1 "$H"
+# evidence: a failing verdict carries the WARNING in its reason; a passing one is never failed by it
+JIDS="findings=9001 line=9002" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+printf '2026-12-11T00:00:05Z review of #1 at %s, CLEAN\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+expect "evidence: a failing verdict's reason carries the WARNING" 1 "[WARNING: 1 journal row(s) mention #1 at ${H12:0:7}" "$EV" 1 "$H"
 QURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1?x=1#issuecomment-9001"')"
 jcase "a url with a query string never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=NONE" "$LOCAL_GATES,$QURL,$CODEX_OK"
 TURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9001\nx"')"
@@ -1018,7 +1052,7 @@ expect "review (e): head A's whole pass (gates, Opus, Codex) does not satisfy he
 GATES_B="$(c OWNER acme-fleet-bot "Local gates @$HB12: PASS"),$(c OWNER acme-fleet-bot "Review verdict @$HB12: CLEAN"),$(c OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $HB")"
 bview "$ROOT/view-b-pass.json" "$GATES_B"
 expect "review (e): head B with its own pass is MERGE_READY" 0 "MERGE_READY" env GH_FIXTURE="$ROOT/view-b-pass.json" GH_HEAD="$HB" "$EV" 2 "$HB"
-# head B starts with letters, so case matters: a newer row with its sha in upper case is this head's row, and malformed
+# head B starts with letters, so case matters: a newer row with its sha in upper case is not an entry (ignored)
 printf '2026-12-11T00:00:09Z review #2 %s findings=9501 line=9502\n' "$(tr '[:lower:]' '[:upper:]' <<<"$HB12")" >> "$JN/pr-sweeper/journal.md"
 expect "review (e): a newer upper-case row for head B is not an entry: its older exact row still decides" 0 "MERGE_READY" env GH_FIXTURE="$ROOT/view-b-pass.json" GH_HEAD="$HB" "$EV" 2 "$HB"
 bview "$ROOT/view-b-bad.json" "$(c OWNER acme-fleet-bot "Local gates @$HB12: PASS"),$(c OWNER acme-fleet-bot "Review verdict @$HB12: APPROVE"),$(c OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $HB")"
