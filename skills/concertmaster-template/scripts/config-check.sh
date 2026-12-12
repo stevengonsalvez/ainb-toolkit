@@ -80,6 +80,16 @@ req "merge.env_prefix does not carry --match-head-commit" '(.merge.env_prefix //
 req "merge.command names the repo only as -R {org}/{repo} and holds no -- word" '(.merge.command // "") | [splits("[ \t]+")] | map(select(length > 0)) as $w
   | ([range(0; $w | length) as $i | select($w[$i] == "-R" or $w[$i] == "--repo") | $w[$i + 1]]) as $r
   | ($r | length > 0 and all(. == "{org}/{repo}")) and ([$w[] | select(. == "--" or (startswith("-R") and . != "-R") or startswith("--repo="))] | length == 0)'
+req "merge.command holds {pr} once (the first positional after merge), no -R inside a flag cluster, no \$ and no brace but the placeholders" '(.merge.command // "") | type == "string"
+  and ([splits("[ \t]+")] | map(select(length > 0)) as $w
+    | ([$w[] | select(. == "{pr}")] | length == 1)
+      and ([range(0; $w | length) as $i | select($w[$i] == "merge") | $w[$i + 1:] as $a
+            | [range(0; $a | length) as $j | select(($a[$j] | startswith("-") | not) and ($j == 0 or (($a[$j - 1] | IN("-R", "--repo")) | not))) | $a[$j]] | .[0]]
+           | all(. == "{pr}"))
+      and ([$w[] | select(test("^-[^-]*R") and . != "-R")] | length == 0))
+  and (contains("$") | not)
+  and (gsub("\\{(pr|org|repo|head)\\}"; "") | test("[{}]") | not)'
+req "merge.env_prefix holds only NAME=value words, never GH_REPO" '(.merge.env_prefix // "") | type == "string" and ([splits("[ \t]+")] | map(select(length > 0)) | all(test("^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*$") and (startswith("GH_REPO=") | not)))'
 req "merge.command and merge.env_prefix hold none of # ; | & ( ) < > a quote, a backslash, a backtick or a newline" '[.merge.command, .merge.env_prefix] | all(.[]; . == null or (type == "string" and (test("[#;|&()<>\u0027\"\\\\`\n]") | not)))'
 req "merge.gates.ready_value is a non-blank string when set" '.merge.gates.ready_value | . == null or (type == "string" and (gsub("\\s"; "") | length > 0))'
 req "merge.gates.ci_gate is a command or none"  '(.merge.gates.ci_gate // "") | type == "string" and (gsub("\\s"; "") | length > 0)'
