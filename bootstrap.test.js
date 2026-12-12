@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 
 // De-dup: read the SINGLE source-of-truth TOOL_CONFIG straight from
 // bootstrap.js (`--dump-config` prints it as JSON), instead of a hand-copied
@@ -688,7 +688,7 @@ describe('Migrated plugin skills (godmode)', () => {
         // reads the active registry, validates its shape, never a hardcoded file
         expect(script).toContain('claude plugin list --json');
         expect(script).not.toContain('installed_plugins.json');
-        expect(script).toContain('typeof p.id==="string"');
+        expect(script).toContain('scopes.includes(p.scope)');   // ids and scopes are checked against supported values
         // refresh the registered marketplace, then update in place; the old id and the new id both
         expect(script).toContain('claude plugin marketplace update "$2"');
         expect(script).toContain('claude plugin update "$1@$2"');
@@ -705,27 +705,43 @@ describe('Migrated plugin skills (godmode)', () => {
         // the renamed marketplace is not pre-added for plugins that use the legacy branch
         expect(script).not.toMatch(/^claude plugin marketplace add stevengonsalvez\/plugly-toolkit 2>/m);
         // an empty id or scope is not a valid entry, and only an explicit "absent" (3) may lead to a fresh install
-        expect(script).toContain('p.id!==""');
-        expect(script).toContain('p.scope!==""');
         expect(script).toContain('0:0|0:3|3:0|3:3');
+        // the probe must PRINT its answer and exit cleanly; an exit code alone (a launcher that returns 3) is not "absent"
+        expect(script).toContain('case "$out" in present) return 0 ;; absent) return 3 ;; *) return 2 ;; esac');
         // the real-CLI behaviour is proven by tests/plugin/e2e-legacy-upgrade.sh
         execSync(`bash -n ${JSON.stringify(scriptPath)}`);
     });
 
     it('fails generation instead of silently dropping plugins when the marketplace manifest is unreadable', () => {
-        const manifest = path.join(__dirname, '.claude-plugin', 'marketplace.json');
-        const hidden = manifest + '.hidden-by-test';
-        const mockHomeDir = path.join(tempDir, 'home-no-manifest');
-        fs.mkdirSync(mockHomeDir, { recursive: true });
-        fs.renameSync(manifest, hidden);
-        try {
-            let error;
-            try { runBootstrap(mockHomeDir); } catch (e) { error = e; }
-            expect(error).toBeDefined();
-            expect(String(error.stderr || error.message)).toMatch(/marketplace\.json is missing or unreadable/);
-        } finally {
-            fs.renameSync(hidden, manifest);
-        }
+        // An isolated fixture tree of symlinks to the real repo, so the shared source manifest is never touched.
+        const fixture = (withManifest) => {
+            const root = fs.mkdtempSync(path.join(tempDir, 'fixture dir-'));
+            for (const entry of fs.readdirSync(__dirname)) {
+                if (entry === '.git' || entry === '.claude-plugin') continue;
+                fs.symlinkSync(path.join(__dirname, entry), path.join(root, entry));
+            }
+            fs.mkdirSync(path.join(root, '.claude-plugin'));
+            for (const entry of fs.readdirSync(path.join(__dirname, '.claude-plugin'))) {
+                if (entry === 'marketplace.json' && !withManifest) continue;
+                fs.symlinkSync(path.join(__dirname, '.claude-plugin', entry), path.join(root, '.claude-plugin', entry));
+            }
+            return root;
+        };
+        // An argument array, never a shell string: the temp path may contain spaces or quotes.
+        const run = (root, home) => execFileSync(process.execPath,
+            ['--preserve-symlinks', '--preserve-symlinks-main', path.join(root, 'bootstrap.js'), `--tool=${tool}`, `--homeDir=${home}`],
+            { stdio: 'pipe', env: { ...process.env } });
+        const withHome = path.join(tempDir, 'home fixture with manifest');
+        fs.mkdirSync(withHome, { recursive: true });
+        run(fixture(true), withHome);                          // control: the isolation itself works
+        expect(fs.existsSync(path.join(withHome, TOOL_CONFIG[tool].targetSubdir, 'setup-external.sh'))).toBe(true);
+        const withoutHome = path.join(tempDir, 'home fixture no manifest');
+        fs.mkdirSync(withoutHome, { recursive: true });
+        let error;
+        try { run(fixture(false), withoutHome); } catch (e) { error = e; }
+        expect(error).toBeDefined();
+        expect(String(error.stderr || error.message)).toMatch(/marketplace\.json is missing or unreadable/);
+        expect(fs.existsSync(path.join(__dirname, '.claude-plugin', 'marketplace.json'))).toBe(true);
     });
 });
 

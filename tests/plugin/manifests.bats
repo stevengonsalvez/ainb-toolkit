@@ -210,3 +210,84 @@ clone_with_origin() { # clone_with_origin <dir> <url>
     ! printf '%s' "$bad" | jq -es "$FILTER" >/dev/null 2>&1 || { echo "wrongly accepted: $bad"; return 1; }
   done
 }
+
+@test "README migration chain removes the old copy only after a successful, enabled listing" {
+  CHAIN="$(sed -n '/^claude plugin marketplace add stevengonsalvez\/plugly-toolkit \\$/,/uninstall godmode@ainb-toolkit$/p' "$REPO_ROOT/README.md")"
+  [[ "$CHAIN" == *'LIST="$(claude plugin list --json)"'* ]]
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cat > "$BATS_TEST_TMPDIR/bin/claude" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$CALLS"
+if [ "$1 $2 $3" = "plugin list --json" ]; then printf '%s' "$LIST_JSON"; exit "${LIST_RC:-0}"; fi
+exit 0
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/claude"
+  run_chain() {
+    : > "$BATS_TEST_TMPDIR/calls"
+    run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" CALLS="$BATS_TEST_TMPDIR/calls" LIST_JSON="$1" LIST_RC="${2:-0}" bash -c "$CHAIN"
+  }
+  GOOD='[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"user"}]'
+  run_chain "$GOOD"
+  [ "$status" -eq 0 ]
+  grep -q 'plugin uninstall godmode@ainb-toolkit' "$BATS_TEST_TMPDIR/calls"
+  # valid, enabled output followed by a non-zero exit must NOT reach the uninstall
+  run_chain "$GOOD" 1
+  [ "$status" -ne 0 ]
+  run grep -Fq 'plugin uninstall' "$BATS_TEST_TMPDIR/calls"; [ "$status" -eq 1 ]
+  # disabled, other scope, empty, or anything but ONE top-level array (an array then []): never uninstall
+  for bad in '[{"id":"godmode@plugly-toolkit","enabled":false,"scope":"user"}]' '[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"project"}]' '' \
+             "${GOOD}[]" "[]${GOOD}" "${GOOD}${GOOD}"; do
+    run_chain "$bad"
+    [ "$status" -ne 0 ]
+    run grep -Fq 'plugin uninstall' "$BATS_TEST_TMPDIR/calls"; [ "$status" -eq 1 ]
+  done
+}
+
+@test "own-plugin-sync.sh treats a failed or empty URL query as unknown, not as nothing to object to" {
+  clone_with_origin "$BATS_TEST_TMPDIR/c" https://github.com/stevengonsalvez/plugly-toolkit.git
+  REAL_GIT="$(command -v git)"
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  cat > "$BATS_TEST_TMPDIR/shim/git" <<SHIM
+#!/usr/bin/env bash
+# a failing URL query that still printed an owned URL before it died
+case " \$* " in
+  *" get-url "*)
+    if [[ " \$* " == *" --push "* ]]; then
+      [ "\${FAIL:-}" = push ] && { echo https://github.com/stevengonsalvez/plugly-toolkit.git; exit 1; }
+      [ "\${FAIL:-}" = push-empty ] && exit 0                    # succeeds but prints nothing
+    else
+      [ "\${FAIL:-}" = fetch ] && { echo https://github.com/stevengonsalvez/plugly-toolkit.git; exit 1; }
+      [ "\${FAIL:-}" = fetch-empty ] && exit 0
+      # ONE line holding two owned URLs: word splitting would see two owned values, one value is not a repo
+      # whitespace INSIDE one URL's repository path: still a single value, and not a repository we own
+      [ "\${FAIL:-}" = fetch-path-space ] && { echo "https://github.com/stevengonsalvez/plugly toolkit.git"; exit 0; }
+      [ "\${FAIL:-}" = fetch-spaces ] && { echo "https://github.com/stevengonsalvez/plugly-toolkit.git https://github.com/stevengonsalvez/plugly-toolkit.git"; exit 0; }
+    fi ;;
+esac
+exec "$REAL_GIT" "\$@"
+SHIM
+  chmod +x "$BATS_TEST_TMPDIR/shim/git"
+  own_sync "$BATS_TEST_TMPDIR/c" PATH="$BATS_TEST_TMPDIR/shim:$PATH"          # control: the shim alone changes nothing
+  [[ "$output" == *"own marketplace: mk"* ]]
+  for failing in push fetch push-empty fetch-empty fetch-spaces fetch-path-space; do
+    own_sync "$BATS_TEST_TMPDIR/c" PATH="$BATS_TEST_TMPDIR/shim:$PATH" FAIL="$failing"
+    [[ "$output" == *"no own marketplaces registered"* ]] || { echo "owned despite a failing $failing query"; return 1; }
+  done
+  # a repository with no remote returns nothing for both queries: not owned either
+  rm -rf "$BATS_TEST_TMPDIR/empty"; mkdir -p "$BATS_TEST_TMPDIR/empty"; git -C "$BATS_TEST_TMPDIR/empty" init -q
+  own_sync "$BATS_TEST_TMPDIR/empty"
+  [[ "$output" == *"no own marketplaces registered"* ]]
+}
+
+@test "own-plugin-sync.sh takes TOOLKIT_REMOTE_MATCH literally, never as a glob" {
+  clone_with_origin "$BATS_TEST_TMPDIR/c" https://github.com/stevengonsalvez/plugly-toolkit.git
+  # a file the pattern '*/*' would expand to if the match list were an unquoted word list
+  mkdir -p "$BATS_TEST_TMPDIR/globdir/stevengonsalvez" && : > "$BATS_TEST_TMPDIR/globdir/stevengonsalvez/plugly-toolkit"
+  cd "$BATS_TEST_TMPDIR/globdir"
+  own_sync "$BATS_TEST_TMPDIR/c"                                              # control: the default list owns it
+  [[ "$output" == *"own marketplace: mk"* ]]
+  own_sync "$BATS_TEST_TMPDIR/c" TOOLKIT_REMOTE_MATCH='*/*'
+  [[ "$output" == *"no own marketplaces registered"* ]] || { echo "a glob in TOOLKIT_REMOTE_MATCH was expanded"; return 1; }
+  own_sync "$BATS_TEST_TMPDIR/c" TOOLKIT_REMOTE_MATCH='*'
+  [[ "$output" == *"no own marketplaces registered"* ]]
+}

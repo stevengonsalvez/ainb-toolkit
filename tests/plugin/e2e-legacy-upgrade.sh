@@ -32,35 +32,63 @@ trap 'rm -rf "$SB"' EXIT
 export GIT_CONFIG_NOSYSTEM=1
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# --- sources: legacy state, renamed state, newer releases ------------------------
+# --- sources: the real pre-rename revision, the renamed tree, newer releases ------
+# PIN is the last main commit before the rename merged (#265; the rename itself is #264): its manifest, plugin sources and
+# external dependencies are exactly what shipped under the old name.
+PIN=1d58c802fa7de5fb1b9b531a435c7ba2775f9840
 SRC="$SB/src"; mkdir -p "$SRC/legacy" "$SRC/renamed"
-git -C "$REPO_ROOT" archive HEAD | tar -x -C "$SRC/legacy"
 git -C "$REPO_ROOT" archive HEAD | tar -x -C "$SRC/renamed"
-for tree in legacy renamed; do
-  # brag's real source is an external GitHub repo: use a local stand-in
-  mkdir -p "$SRC/$tree/plugins/brag/.claude-plugin"
-  echo '{"name":"brag","version":"0.3.0","description":"sandbox stand-in for the external brag plugin"}' \
-    > "$SRC/$tree/plugins/brag/.claude-plugin/plugin.json"
-  jq '(.plugins[] | select(.name == "brag") | .source) = "./plugins/brag"' "$SRC/$tree/.claude-plugin/marketplace.json" \
-    > "$SB/m.json" && mv "$SB/m.json" "$SRC/$tree/.claude-plugin/marketplace.json"
-done
-jq '.name = "ainb-toolkit"' "$SRC/legacy/.claude-plugin/marketplace.json" > "$SB/m.json" \
-  && mv "$SB/m.json" "$SRC/legacy/.claude-plugin/marketplace.json"
-PLUGINS="$(jq -r '.plugins[].name' "$SRC/legacy/.claude-plugin/marketplace.json")"
+if git -C "$REPO_ROOT" cat-file -e "$PIN^{commit}" 2>/dev/null; then
+  git -C "$REPO_ROOT" archive "$PIN" | tar -x -C "$SRC/legacy"
+  echo "legacy tree: pinned pre-rename revision ${PIN:0:12}"
+else
+  echo "NOTE: $PIN is not in this clone (shallow?); falling back to a legacy tree rewritten from HEAD. Run git fetch --unshallow for the pinned run."
+  git -C "$REPO_ROOT" archive HEAD | tar -x -C "$SRC/legacy"
+  jq '.name = "ainb-toolkit"' "$SRC/legacy/.claude-plugin/marketplace.json" > "$SB/m.json" \
+    && mv "$SB/m.json" "$SRC/legacy/.claude-plugin/marketplace.json" || fail "legacy manifest rewrite"
+fi
+[ "$(jq -r .name "$SRC/legacy/.claude-plugin/marketplace.json")" = ainb-toolkit ] || fail "legacy marketplace is not named ainb-toolkit"
+PLUGINS="$(jq -r '.plugins[].name' "$SRC/legacy/.claude-plugin/marketplace.json")" || fail "cannot list the legacy plugins"
 [ "$(echo "$PLUGINS" | wc -l)" -ge 6 ] || fail "expected the six shipped plugins, got: $PLUGINS"
 
-set_versions() { # set_versions <tree> <version>: every shipped plugin manifest
+# brag ships from an external GitHub repo. Mirror the REAL one locally when it is reachable;
+# otherwise substitute a stand-in (and say so) so the run still works offline.
+BRAG_REAL=0
+TIMEOUT="$(command -v timeout || command -v gtimeout || true)"
+if ${TIMEOUT:+"$TIMEOUT" 90} git clone -q --mirror https://github.com/latent-spaces/brag.git "$SB/brag.git" 2>/dev/null; then
+  BRAG_REAL=1
+  echo "brag: mirroring the real external source"
+else
+  echo "NOTE: latent-spaces/brag is unreachable; using a local stand-in for brag"
+  for tree in legacy renamed; do
+    mkdir -p "$SRC/$tree/plugins/brag/.claude-plugin"
+    echo '{"name":"brag","version":"0.3.0","description":"sandbox stand-in for the external brag plugin"}' \
+      > "$SRC/$tree/plugins/brag/.claude-plugin/plugin.json" || fail "brag stand-in"
+    manifest="$SRC/$tree/.claude-plugin/marketplace.json"
+    # Slurped: exactly one top-level object, and exactly one brag entry inside it.
+    jq -es 'length == 1 and (.[0] | type == "object") and ([.[0].plugins[] | select(.name == "brag")] | length == 1)' "$manifest" >/dev/null \
+      || fail "the $tree manifest must be one object listing exactly one brag entry before the stand-in rewrite"
+    jq '(.plugins[] | select(.name == "brag") | .source) = "./plugins/brag"' "$manifest" \
+      > "$SB/m.json" && mv "$SB/m.json" "$manifest" || fail "brag manifest rewrite"
+    jq -es 'length == 1 and ([.[0].plugins[] | select(.name == "brag") | .source] == ["./plugins/brag"])' "$manifest" >/dev/null \
+      || fail "the $tree brag source was not rewritten to the stand-in"
+  done
+fi
+
+set_versions() { # set_versions <tree> <version>: every locally shipped plugin manifest
   local plugin file
   for plugin in $PLUGINS; do
     for file in "$1/plugins/$plugin/.claude-plugin/plugin.json" "$1/plugins/$plugin/plugin.json"; do
       if [ -f "$file" ]; then
-        jq --arg v "$2" '.version = $v' "$file" > "$SB/p.json" && mv "$SB/p.json" "$file"
+        jq --arg v "$2" '.version = $v' "$file" > "$SB/p.json" && mv "$SB/p.json" "$file" || return 1
       fi
     done
   done
   return 0   # an optional manifest being absent is not a failure
 }
-set_versions "$SRC/renamed" 9.9.9
+set_versions "$SRC/renamed" 9.9.9 || fail "version rewrite"
+# the version a plugin must report after the upgrade: the real brag is not versioned by this repo
+expected_version() { if [ "$1" = brag ] && [ "$BRAG_REAL" = 1 ]; then cat "$SB/oldver/brag"; else echo "${2:-9.9.9}"; fi; }
 
 ORIGIN="$SB/origin.git"
 git init -q --bare "$ORIGIN"
@@ -79,6 +107,13 @@ new_home() { # new_home <name>: fresh HOME whose GitHub sources resolve to the l
   export HOME="$SB/home-$1"; mkdir -p "$HOME"
   export CLAUDE_CONFIG_DIR="$HOME/.claude"
   local name url
+  # the local mirrors must serve a pinned commit by SHA, like github.com does
+  git config --global uploadpack.allowAnySHA1InWant true
+  if [ "$BRAG_REAL" = 1 ]; then
+    for url in https://github.com/latent-spaces/brag.git https://github.com/latent-spaces/brag; do
+      git config --global --add "url.file://$SB/brag.git.insteadOf" "$url"
+    done
+  fi
   for name in ainb-toolkit plugly-toolkit; do
     for url in "https://github.com/stevengonsalvez/$name.git" "https://github.com/stevengonsalvez/$name"; do
       git config --global --add "url.file://$ORIGIN.insteadOf" "$url"
@@ -86,7 +121,7 @@ new_home() { # new_home <name>: fresh HOME whose GitHub sources resolve to the l
   done
 }
 
-make_shims() { # make_shims <mode>: ok | list-fails | list-malformed | list-empty | probe-fails | refresh-fails | update-fails
+make_shims() { # make_shims <mode>: ok | list-fails | list-malformed | list-empty | list-badscope | list-blankid | probe-fails | probe-exit3 | probe-silent | refresh-fails | update-fails
   mkdir -p "$SB/shim"
   cat > "$SB/shim/claude" <<SHIM
 #!/usr/bin/env bash
@@ -96,6 +131,8 @@ case "\$*" in
     [ "\$mode" = list-fails ] && { echo "boom" >&2; exit 1; }
     [ "\$mode" = list-malformed ] && { echo '[{"name":"godmode","scope":"user"}]'; exit 0; }
     [ "\$mode" = list-empty ] && { echo '[{"id":"","scope":""}]'; exit 0; }
+    [ "\$mode" = list-badscope ] && { echo '[{"id":"godmode@plugly-toolkit","scope":"weird"}]'; exit 0; }
+    [ "\$mode" = list-blankid ] && { echo '[{"id":" ","scope":"user"}]'; exit 0; }
     exec "$REAL_CLAUDE" "\$@" ;;
   *"plugin marketplace update"*toolkit*)
     [ "\$mode" = refresh-fails ] && { echo "boom" >&2; exit 1; }
@@ -113,14 +150,20 @@ exit 0
 SHIM
   cat > "$SB/shim/git" <<SHIM
 #!/usr/bin/env bash
-case " \$* " in *" clone "*) case "\$*" in *toolkit*) ;; *) exit 0 ;; esac ;; esac
+case " \$* " in *" clone "*) case "\$*" in *toolkit*|*latent-spaces/brag*) ;; *) exit 0 ;; esac ;; esac   # toolkit and brag clones are real; unrelated ones no-op
 exec "$REAL_GIT" "\$@"
 SHIM
   # the registry probe is the only inline `node -e` in the script; make it crash
   REAL_NODE="$(command -v node)"
   cat > "$SB/shim/node" <<SHIM
 #!/usr/bin/env bash
-[ "$1" = probe-fails ] && [ "\${1:-}" = "-e" ] && exit 1
+if [ "\${1:-}" = "-e" ]; then
+  case "$1" in
+    probe-fails) exit 1 ;;     # the probe crashes
+    probe-exit3) exit 3 ;;     # a launcher that reports "absent" without running the probe
+    probe-silent) exit 0 ;;    # exits cleanly but prints nothing
+  esac
+fi
 exec "$REAL_NODE" "\$@"
 SHIM
   chmod +x "$SB/shim/claude" "$SB/shim/npx" "$SB/shim/git" "$SB/shim/node"
@@ -154,16 +197,34 @@ for plugin in $PLUGINS; do
   field_of "$plugin@ainb-toolkit" version > "$SB/oldver/$plugin"
   [ "$(cat "$SB/oldver/$plugin")" != 9.9.9 ] || fail "$plugin legacy version is already the new one"
 done
+# A fresh claude session (a zero-cost local command) reports which plugins it actually loaded.
+loaded_plugins() { # one "source|version" line per plugin the session loaded; non-zero if the session fails
+  local out lines
+  # The claude status is checked on its own: a pipe would hide it behind jq's.
+  out="$(cd "$HOME" && ${TIMEOUT:+"$TIMEOUT" 60} claude -p "/reload-plugins" --output-format stream-json --verbose 2>/dev/null)" \
+    || { echo "FAIL: a fresh claude session exited non-zero" >&2; return 1; }
+  lines="$(printf '%s\n' "$out" | jq -r 'select(.type == "system" and .subtype == "init") | .plugins[] | "\(.source)|\(.version // "")"')" \
+    || { echo "FAIL: the fresh session's output could not be parsed" >&2; return 1; }
+  [ -n "$lines" ] || { echo "FAIL: the fresh session reported no loaded plugins" >&2; return 1; }
+  printf '%s\n' "$lines"
+}
+BEFORE="$(loaded_plugins)" || fail "a fresh claude session did not report its loaded plugins before the upgrade"
+for plugin in $PLUGINS; do
+  grep -Fqx "$plugin@ainb-toolkit|$(cat "$SB/oldver/$plugin")" <<<"$BEFORE" || fail "$plugin is not loaded by a fresh session before the upgrade"
+done
 publish "$SRC/renamed" "rename + newer plugins"
 generate_script
 run_setup ok
 [ "$RC" = 0 ] || { cat "$SB/out.log"; fail "legacy upgrade exited $RC"; }
+LOADED="$(loaded_plugins)" || fail "a fresh claude session did not report its loaded plugins after the upgrade"
 for plugin in $PLUGINS; do
-  [ "$(field_of "$plugin@ainb-toolkit" version)" = 9.9.9 ] || fail "$plugin did not update from $(cat "$SB/oldver/$plugin") to 9.9.9"
+  WANT="$(expected_version "$plugin")"
+  [ "$(field_of "$plugin@ainb-toolkit" version)" = "$WANT" ] || fail "$plugin did not update from $(cat "$SB/oldver/$plugin") to $WANT"
   [ "$(field_of "$plugin@ainb-toolkit" enabled)" = true ] || fail "$plugin is not enabled after the upgrade"
   [ "$(count_of "$plugin")" = 1 ] || { echo "$REG" | jq -c '.[].id'; fail "$plugin is registered $(count_of "$plugin") times"; }
   claude plugin details "$plugin@ainb-toolkit" >/dev/null 2>&1 || fail "$plugin does not load after the upgrade"
-  echo "  ok $plugin $(cat "$SB/oldver/$plugin") -> 9.9.9, enabled, loads, one registration"
+  grep -Fqx "$plugin@ainb-toolkit|$WANT" <<<"$LOADED" || { echo "$LOADED"; fail "a fresh session did not load $plugin $WANT"; }
+  echo "  ok $plugin $(cat "$SB/oldver/$plugin") -> $WANT, enabled, loaded by a fresh session, one registration"
 done
 echo "PASS: all $(echo "$PLUGINS" | wc -l | tr -d ' ') shipped plugins upgraded under ainb-toolkit"
 
@@ -202,7 +263,7 @@ echo "PASS: an already-migrated machine updates to the next release"
 set_versions "$SRC/renamed" 9.9.9; publish "$SRC/renamed" "back to the first renamed release"
 
 # --- 5. registry failures are failures, not fresh installs -------------------------
-for mode in list-fails list-malformed list-empty probe-fails; do
+for mode in list-fails list-malformed list-empty list-badscope list-blankid probe-fails probe-exit3 probe-silent; do
   echo "== registry $mode =="
   new_home "blind-$mode"
   generate_script

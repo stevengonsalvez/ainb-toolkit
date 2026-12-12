@@ -1711,10 +1711,14 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                             scriptLines.push('  echo "ERROR: cannot read the Claude plugin registry; renamed plugins left unchanged" >&2');
                             scriptLines.push('  PLUGIN_REGISTRY=""; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1))');
                             scriptLines.push('fi');
-                            scriptLines.push('# exit 0 = installed (any non-session scope), 3 = explicitly absent; anything else (2 = registry unreadable or not the expected shape, or the probe itself failing) is an error');
+                            scriptLines.push('# Prints exactly "present" or "absent" and exits 0 only after validating every registry entry;');
+                            scriptLines.push('# returns 0 = installed (any non-session scope), 3 = absent, 2 = anything else (unreadable or malformed registry,');
+                            scriptLines.push('# a probe that crashed, a launcher that exited without running it, unexpected output).');
                             scriptLines.push('plugin_registered() {');
+                            scriptLines.push('  local out');
                             scriptLines.push('  [ -n "$PLUGIN_REGISTRY" ] || return 2');
-                            scriptLines.push('  printf \'%s\' "$PLUGIN_REGISTRY" | node -e \'try{const l=JSON.parse(require("fs").readFileSync(0,"utf8"));const ok=p=>p&&typeof p.id==="string"&&p.id!==""&&typeof p.scope==="string"&&p.scope!=="";if(!Array.isArray(l)||!l.every(ok))process.exit(2);process.exit(l.some(p=>p.id===process.argv[1]&&p.scope!=="session")?0:3)}catch(e){process.exit(2)}\' "$1"');
+                            scriptLines.push('  out="$(printf \'%s\' "$PLUGIN_REGISTRY" | node -e \'try{const l=JSON.parse(require("fs").readFileSync(0,"utf8"));const scopes=["user","project","local","managed","session"];const ok=p=>p&&typeof p.id==="string"&&/^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p.id)&&scopes.includes(p.scope);if(!Array.isArray(l)||!l.every(ok))process.exit(2);console.log(l.some(p=>p.id===process.argv[1]&&p.scope!=="session")?"present":"absent")}catch(e){process.exit(2)}\' "$1")" || return 2');
+                            scriptLines.push('  case "$out" in present) return 0 ;; absent) return 3 ;; *) return 2 ;; esac');
                             scriptLines.push('}');
                             scriptLines.push('# refresh each marketplace once, then update the plugin registered under it in place');
                             scriptLines.push('REFRESHED=" "');
