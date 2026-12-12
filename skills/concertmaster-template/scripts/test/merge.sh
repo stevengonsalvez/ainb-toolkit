@@ -206,6 +206,9 @@ refused_at_evidence "the value and a parenthesis that is not the billing line" '
 refused_at_evidence "JSON ready with reasons false" '{"result":"MERGE_READY","reasons":false}'
 refused_at_evidence "JSON ready with two reasons keys" '{"result":"MERGE_READY","reasons":["review=BLOCK"],"reasons":[]}'
 refused_at_evidence "a CR inside the value" "$(printf 'MERGE_\rREADY')"
+refused_at_evidence "JSON ready with an escaped second reasons key" '{"result":"MERGE_READY","reasons":[],"re\u0061sons":["review=BLOCK"]}'
+refused_at_evidence "JSON ready with an escaped reasons key before a plain empty one (jq keeps the last)" '{"result":"MERGE_READY","re\u0061sons":["review=BLOCK"],"reasons":[]}'
+refused_at_evidence "JSON ready with reasons null" '{"result":"MERGE_READY","reasons":null}'
 refused_at_evidence "JSON ready with a reason" '{"result":"MERGE_READY","reasons":["review=BLOCK"]}'
 cfg "echo MERGE_READY >&2; echo NOT_READY" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
@@ -279,6 +282,17 @@ refused_merge_line "a -- word before the appended pin" "gh pr merge {pr} -R {org
 refused_merge_line "a second repo glued to -R" "gh pr merge {pr} -RAcme/x -R {org}/{repo}"
 refused_merge_line "a --repo= with another repo" "gh pr merge {pr} -R {org}/{repo} --repo=Acme/x"
 refused_merge_line "no {pr} word" "gh pr merge 12 -R {org}/{repo}"
+refused_merge_line "another PR as the first positional, {pr} later" "gh pr merge 99 -R {org}/{repo} --body {pr}"
+refused_merge_line "{pr} twice" "gh pr merge {pr} -R {org}/{repo} --subject {pr}"
+refused_merge_line "-R inside a flag cluster" "gh pr merge {pr} -R {org}/{repo} -mRAcme/x"
+refused_merge_line "a bare \$ variable" "gh pr merge {pr} -R {org}/{repo} \$X"
+refused_merge_line "a brace expansion" "gh pr merge {pr} -R {org}/{repo} {--auto,--merge}"
+refused_merge_line "GH_REPO in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "GH_REPO=Acme/other"
+refused_merge_line "--repo in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "--repo Acme/other"
+refused_merge_line "an env_prefix word that is not NAME=value" "gh pr merge {pr} -R {org}/{repo}" "FOO"
+cfg "$GOOD_E" "$GOOD_C" "rec merge -R {org}/{repo} {pr}" "$GOOD_V" "GH_HOST=ghe-test.example.net FOO=1"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && pass "flags before {pr} and an env_prefix of NAME=value words are accepted" || fail "flags first" "rc=$RC $OUT"
 
 cfg "$GOOD_E" "$GOOD_C" "echo $TOK {pr} -R {org}/{repo}" "$GOOD_V"
 OUT="$("$M" 12 "$H" --dry-run 2>&1)"; RC=$?
@@ -375,11 +389,11 @@ wait "$FIRST"; RC1=$?
 [ "$RC" = 1 ] && grep -q 'another merge.sh for this PR holds' <<<"$OUT" && [ "$RC1" = 0 ] && grep -qx "merged #12 at ${H:0:12}" "$ROOT/first.out" && [ "$(grep -c '^merge ' "$L")" = 1 ] && [ ! -L "$LOCKD" ] \
   && pass "two runs for one PR never overlap: one merges once, the other is refused" || fail "overlap" "second rc=$RC first rc=$RC1 calls=$(cat "$L") $OUT"
 
-# the default evidence command (empty merge.gates.evidence) is pr-evidence.sh {pr} {head} --json, the only route that runs
-# review-verdict.sh: a copy of the scripts folder with a recording pr-evidence.sh proves the call is made
+# the default evidence command (empty merge.gates.evidence) is pr-evidence.sh {pr} {head} --json: the recording stubs in the
+# scripts copy prove the call is made, and that the review step (review-verdict.sh) runs behind it too
 cfg "" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$CP/merge.sh" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 0 ] && [ "$(cat "$ROOT/pe.args" 2>/dev/null)" = "12 $H --json" ] && pass "an empty evidence setting runs pr-evidence.sh {pr} {head} --json" || fail "default evidence" "rc=$RC args=$(cat "$ROOT/pe.args" 2>&1) $OUT"
+[ "$RC" = 0 ] && [ "$(cat "$ROOT/pe.args" 2>/dev/null)" = "12 $H --json" ] && [ "$(cat "$ROOT/rv.args")" = "12 $H" ] && pass "an empty evidence setting runs pr-evidence.sh {pr} {head} --json, and the review step still runs" || fail "default evidence" "rc=$RC args=$(cat "$ROOT/pe.args" 2>&1) $OUT"
 # credentials beyond GitHub tokens are masked, and an escape sequence inside a token cannot split it past the mask
 cat > "$ROOT/bin/creds.sh" <<CREDS
 #!/usr/bin/env bash
@@ -401,6 +415,20 @@ cfg "bash $ROOT/bin/creds.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue[123]|pw0rd99|tail5ecret|tok9secret|AKIAABCDEFGHIJKLMNOP|ASIAQRSTUVWXYZABCDEF|abcdefghijklmnop0123' <<<"$OUT" && grep -q 'Bearer \*\*\*' <<<"$OUT" && grep -q 'bob:\*\*\*@' <<<"$OUT" \
   && pass "bearer headers in any case, a url password holding @, an x-access-token, a GH_TOKEN value, AWS key ids and a token split by an escape are masked" || fail "creds" "rc=$RC $OUT"
+cat > "$ROOT/bin/creds3.sh" <<'CREDS'
+#!/usr/bin/env bash
+printf 'n Authorization: Bearer "s3cr3tvalue8" o Authorization = Bearer s3cr3tvalue9 p GH_TOKEN: s3cr3tvalueA q {"token":"s3cr3tvalueB"} r ghp_abcd\303\251efghijklmnopqrst end\n'
+exit 1
+CREDS
+chmod +x "$ROOT/bin/creds3.sh"
+cfg "bash $ROOT/bin/creds3.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue[89AB]|efghijklmnopqrst' <<<"$OUT" && grep -q 'gh?_\*\*\*' <<<"$OUT" \
+  && pass "a quoted bearer value, Authorization with =, GH_TOKEN with a colon, a JSON token and a token split by a high byte are masked" || fail "creds3" "rc=$RC $OUT"
+# every step is bounded: a step that outlives CM_MERGE_STEP_TIMEOUT fails, nothing merged
+cfg "sleep 5; echo MERGE_READY" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q '^REFUSED #12: evidence' <<<"$OUT" && ! grep -q '^merge' "$L" && pass "a step that outlives CM_MERGE_STEP_TIMEOUT fails, nothing merged" || fail "timeout" "rc=$RC $OUT"
 READY_V="$TOK"; evout "$TOK"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && ! grep -q 'ghp_' <<<"$OUT" && grep -q '^evidence: ok gh?_\*\*\*' <<<"$OUT" && pass "the evidence ok line prints the ready value cleaned" || fail "ready raw" "rc=$RC $OUT"
