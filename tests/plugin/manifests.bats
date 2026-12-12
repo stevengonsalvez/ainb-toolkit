@@ -259,9 +259,8 @@ case " \$* " in
       [ "\${FAIL:-}" = fetch ] && { echo https://github.com/stevengonsalvez/plugly-toolkit.git; exit 1; }
       [ "\${FAIL:-}" = fetch-empty ] && exit 0
       # ONE line holding two owned URLs: word splitting would see two owned values, one value is not a repo
-      # whitespace INSIDE one URL's repository path: still a single value, and not a repository we own
-      [ "\${FAIL:-}" = fetch-path-space ] && { echo "https://github.com/stevengonsalvez/plugly toolkit.git"; exit 0; }
       [ "\${FAIL:-}" = fetch-spaces ] && { echo "https://github.com/stevengonsalvez/plugly-toolkit.git https://github.com/stevengonsalvez/plugly-toolkit.git"; exit 0; }
+      [ -n "\${FETCH_VALUE:-}" ] && { printf '%s\n' "\$FETCH_VALUE"; exit 0; }       # exactly this one fetch value
     fi ;;
 esac
 exec "$REAL_GIT" "\$@"
@@ -269,10 +268,18 @@ SHIM
   chmod +x "$BATS_TEST_TMPDIR/shim/git"
   own_sync "$BATS_TEST_TMPDIR/c" PATH="$BATS_TEST_TMPDIR/shim:$PATH"          # control: the shim alone changes nothing
   [[ "$output" == *"own marketplace: mk"* ]]
-  for failing in push fetch push-empty fetch-empty fetch-spaces fetch-path-space; do
+  for failing in push fetch push-empty fetch-empty fetch-spaces; do
     own_sync "$BATS_TEST_TMPDIR/c" PATH="$BATS_TEST_TMPDIR/shim:$PATH" FAIL="$failing"
     [[ "$output" == *"no own marketplaces registered"* ]] || { echo "owned despite a failing $failing query"; return 1; }
   done
+  # one value with whitespace inside it, whose pieces are each owned on their own: still one value, not owned
+  A="https://github.com/stevengonsalvez/plugly-toolkit.git" B="git@github.com:stevengonsalvez/plugly-toolkit.git"
+  for piece in "$A" "$B"; do                                                  # controls: each piece alone is owned
+    own_sync "$BATS_TEST_TMPDIR/c" PATH="$BATS_TEST_TMPDIR/shim:$PATH" FETCH_VALUE="$piece"
+    [[ "$output" == *"own marketplace: mk"* ]] || { echo "piece not owned alone: $piece"; return 1; }
+  done
+  own_sync "$BATS_TEST_TMPDIR/c" PATH="$BATS_TEST_TMPDIR/shim:$PATH" FETCH_VALUE="$A $B"
+  [[ "$output" == *"no own marketplaces registered"* ]] || { echo "split a fetch value at whitespace"; return 1; }
   # a repository with no remote returns nothing for both queries: not owned either
   rm -rf "$BATS_TEST_TMPDIR/empty"; mkdir -p "$BATS_TEST_TMPDIR/empty"; git -C "$BATS_TEST_TMPDIR/empty" init -q
   own_sync "$BATS_TEST_TMPDIR/empty"
@@ -286,6 +293,17 @@ SHIM
   cd "$BATS_TEST_TMPDIR/globdir"
   own_sync "$BATS_TEST_TMPDIR/c"                                              # control: the default list owns it
   [[ "$output" == *"own marketplace: mk"* ]]
+  own_sync "$BATS_TEST_TMPDIR/c" TOOLKIT_REMOTE_MATCH='stevengonsalvez/plugly-toolkit'    # an exact literal still owns it
+  [[ "$output" == *"own marketplace: mk"* ]]
+  # a repository the default list denies: only an explicit literal for it grants ownership, a glob never does
+  clone_with_origin "$BATS_TEST_TMPDIR/d" https://github.com/someone/other-repo.git
+  mkdir -p "$BATS_TEST_TMPDIR/globdir/someone" && : > "$BATS_TEST_TMPDIR/globdir/someone/other-repo"
+  own_sync "$BATS_TEST_TMPDIR/d"
+  [[ "$output" == *"no own marketplaces registered"* ]] || { echo "the default list owned an unlisted repo"; return 1; }
+  own_sync "$BATS_TEST_TMPDIR/d" TOOLKIT_REMOTE_MATCH='someone/other-repo'
+  [[ "$output" == *"own marketplace: mk"* ]] || { echo "an explicit literal did not grant ownership"; return 1; }
+  own_sync "$BATS_TEST_TMPDIR/d" TOOLKIT_REMOTE_MATCH='*/*'
+  [[ "$output" == *"no own marketplaces registered"* ]] || { echo "a glob granted ownership of an unlisted repo"; return 1; }
   own_sync "$BATS_TEST_TMPDIR/c" TOOLKIT_REMOTE_MATCH='*/*'
   [[ "$output" == *"no own marketplaces registered"* ]] || { echo "a glob in TOOLKIT_REMOTE_MATCH was expanded"; return 1; }
   own_sync "$BATS_TEST_TMPDIR/c" TOOLKIT_REMOTE_MATCH='*'
