@@ -65,11 +65,12 @@ else
     echo '{"name":"brag","version":"0.3.0","description":"sandbox stand-in for the external brag plugin"}' \
       > "$SRC/$tree/plugins/brag/.claude-plugin/plugin.json" || fail "brag stand-in"
     manifest="$SRC/$tree/.claude-plugin/marketplace.json"
-    jq -e '[.plugins[] | select(.name == "brag")] | length == 1' "$manifest" >/dev/null \
-      || fail "the $tree manifest must list exactly one brag entry before the stand-in rewrite"
+    # Slurped: exactly one top-level object, and exactly one brag entry inside it.
+    jq -es 'length == 1 and (.[0] | type == "object") and ([.[0].plugins[] | select(.name == "brag")] | length == 1)' "$manifest" >/dev/null \
+      || fail "the $tree manifest must be one object listing exactly one brag entry before the stand-in rewrite"
     jq '(.plugins[] | select(.name == "brag") | .source) = "./plugins/brag"' "$manifest" \
       > "$SB/m.json" && mv "$SB/m.json" "$manifest" || fail "brag manifest rewrite"
-    jq -e '[.plugins[] | select(.name == "brag") | .source] == ["./plugins/brag"]' "$manifest" >/dev/null \
+    jq -es 'length == 1 and ([.[0].plugins[] | select(.name == "brag") | .source] == ["./plugins/brag"])' "$manifest" >/dev/null \
       || fail "the $tree brag source was not rewritten to the stand-in"
   done
 fi
