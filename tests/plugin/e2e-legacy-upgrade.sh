@@ -53,9 +53,12 @@ set_versions() { # set_versions <tree> <version>: every shipped plugin manifest
   local plugin file
   for plugin in $PLUGINS; do
     for file in "$1/plugins/$plugin/.claude-plugin/plugin.json" "$1/plugins/$plugin/plugin.json"; do
-      [ -f "$file" ] && { jq --arg v "$2" '.version = $v' "$file" > "$SB/p.json" && mv "$SB/p.json" "$file"; }
+      if [ -f "$file" ]; then
+        jq --arg v "$2" '.version = $v' "$file" > "$SB/p.json" && mv "$SB/p.json" "$file"
+      fi
     done
   done
+  return 0   # an optional manifest being absent is not a failure
 }
 set_versions "$SRC/renamed" 9.9.9
 
@@ -83,7 +86,7 @@ new_home() { # new_home <name>: fresh HOME whose GitHub sources resolve to the l
   done
 }
 
-make_shims() { # make_shims <mode>: ok | list-fails | list-malformed | update-fails
+make_shims() { # make_shims <mode>: ok | list-fails | list-malformed | list-empty | probe-fails | refresh-fails | update-fails
   mkdir -p "$SB/shim"
   cat > "$SB/shim/claude" <<SHIM
 #!/usr/bin/env bash
@@ -92,8 +95,12 @@ case "\$*" in
   "plugin list --json")
     [ "\$mode" = list-fails ] && { echo "boom" >&2; exit 1; }
     [ "\$mode" = list-malformed ] && { echo '[{"name":"godmode","scope":"user"}]'; exit 0; }
+    [ "\$mode" = list-empty ] && { echo '[{"id":"","scope":""}]'; exit 0; }
     exec "$REAL_CLAUDE" "\$@" ;;
-  *"plugin marketplace update"*toolkit*|*"plugin update"*toolkit*)
+  *"plugin marketplace update"*toolkit*)
+    [ "\$mode" = refresh-fails ] && { echo "boom" >&2; exit 1; }
+    exec "$REAL_CLAUDE" "\$@" ;;
+  *"plugin update"*toolkit*)
     [ "\$mode" = update-fails ] && { echo "boom" >&2; exit 1; }
     exec "$REAL_CLAUDE" "\$@" ;;
   *toolkit*) exec "$REAL_CLAUDE" "\$@" ;;
@@ -109,7 +116,14 @@ SHIM
 case " \$* " in *" clone "*) case "\$*" in *toolkit*) ;; *) exit 0 ;; esac ;; esac
 exec "$REAL_GIT" "\$@"
 SHIM
-  chmod +x "$SB/shim/claude" "$SB/shim/npx" "$SB/shim/git"
+  # the registry probe is the only inline `node -e` in the script; make it crash
+  REAL_NODE="$(command -v node)"
+  cat > "$SB/shim/node" <<SHIM
+#!/usr/bin/env bash
+[ "$1" = probe-fails ] && [ "\${1:-}" = "-e" ] && exit 1
+exec "$REAL_NODE" "\$@"
+SHIM
+  chmod +x "$SB/shim/claude" "$SB/shim/npx" "$SB/shim/git" "$SB/shim/node"
 }
 
 generate_script() { # a full bootstrap into the sandbox HOME; the shipped script is used unmodified
@@ -134,22 +148,22 @@ echo "== legacy machine: all shipped plugins upgrade in place =="
 publish "$SRC/legacy" "legacy manifest"
 new_home legacy
 claude plugin marketplace add stevengonsalvez/ainb-toolkit >/dev/null || fail "legacy marketplace add"
-declare -A OLD_VER
+mkdir -p "$SB/oldver"   # no associative arrays: macOS ships Bash 3.2
 for plugin in $PLUGINS; do
   claude plugin install "$plugin@ainb-toolkit" >/dev/null || fail "legacy install of $plugin"
-  OLD_VER[$plugin]="$(field_of "$plugin@ainb-toolkit" version)"
-  [ "${OLD_VER[$plugin]}" != 9.9.9 ] || fail "$plugin legacy version is already the new one"
+  field_of "$plugin@ainb-toolkit" version > "$SB/oldver/$plugin"
+  [ "$(cat "$SB/oldver/$plugin")" != 9.9.9 ] || fail "$plugin legacy version is already the new one"
 done
 publish "$SRC/renamed" "rename + newer plugins"
 generate_script
 run_setup ok
 [ "$RC" = 0 ] || { cat "$SB/out.log"; fail "legacy upgrade exited $RC"; }
 for plugin in $PLUGINS; do
-  [ "$(field_of "$plugin@ainb-toolkit" version)" = 9.9.9 ] || fail "$plugin did not update from ${OLD_VER[$plugin]} to 9.9.9"
+  [ "$(field_of "$plugin@ainb-toolkit" version)" = 9.9.9 ] || fail "$plugin did not update from $(cat "$SB/oldver/$plugin") to 9.9.9"
   [ "$(field_of "$plugin@ainb-toolkit" enabled)" = true ] || fail "$plugin is not enabled after the upgrade"
   [ "$(count_of "$plugin")" = 1 ] || { echo "$REG" | jq -c '.[].id'; fail "$plugin is registered $(count_of "$plugin") times"; }
   claude plugin details "$plugin@ainb-toolkit" >/dev/null 2>&1 || fail "$plugin does not load after the upgrade"
-  echo "  ok $plugin ${OLD_VER[$plugin]} -> 9.9.9, enabled, loads, one registration"
+  echo "  ok $plugin $(cat "$SB/oldver/$plugin") -> 9.9.9, enabled, loads, one registration"
 done
 echo "PASS: all $(echo "$PLUGINS" | wc -l | tr -d ' ') shipped plugins upgraded under ainb-toolkit"
 
@@ -188,7 +202,7 @@ echo "PASS: an already-migrated machine updates to the next release"
 set_versions "$SRC/renamed" 9.9.9; publish "$SRC/renamed" "back to the first renamed release"
 
 # --- 5. registry failures are failures, not fresh installs -------------------------
-for mode in list-fails list-malformed; do
+for mode in list-fails list-malformed list-empty probe-fails; do
   echo "== registry $mode =="
   new_home "blind-$mode"
   generate_script
@@ -199,8 +213,8 @@ for mode in list-fails list-malformed; do
   echo "PASS: $mode fails loudly and installs nothing"
 done
 
-# --- 6. a failed update is reported and a rerun repairs it -------------------------
-echo "== failed update then retry =="
+# --- 6. a failed refresh, then a failed update after a successful refresh, then a repair
+echo "== failed refresh, failed update, then retry =="
 new_home retry
 publish "$SRC/legacy" "legacy manifest again"
 claude plugin marketplace add stevengonsalvez/ainb-toolkit >/dev/null || fail "legacy marketplace add (retry)"
@@ -208,14 +222,20 @@ claude plugin install godmode@ainb-toolkit >/dev/null || fail "legacy install (r
 OLD="$(field_of godmode@ainb-toolkit version)"
 publish "$SRC/renamed" "renamed again"
 generate_script
-run_setup update-fails
-[ "$RC" != 0 ] || fail "failed update exited 0"
-grep -q 'did not update' "$SB/out.log" || fail "no update error message"
-grep -q 'claude plugin uninstall' "$SB/out.log" && fail "recovery advice still tells users to uninstall first"
-[ "$(field_of godmode@ainb-toolkit version)" = "$OLD" ] || fail "failed update changed the version"
+for mode in refresh-fails update-fails; do
+  run_setup "$mode"
+  [ "$RC" != 0 ] || fail "$mode exited 0"
+  case "$mode" in
+    refresh-fails) grep -q 'did not refresh' "$SB/out.log" || { cat "$SB/out.log"; fail "no refresh error message"; } ;;
+    update-fails)  grep -q 'did not update' "$SB/out.log" || { cat "$SB/out.log"; fail "no update error message"; } ;;
+  esac
+  grep -q 'claude plugin uninstall' "$SB/out.log" && fail "recovery advice still tells users to uninstall first"
+  [ "$(field_of godmode@ainb-toolkit version)" = "$OLD" ] || fail "$mode changed the version"
+  echo "PASS: $mode is reported (exit non-zero) and the old copy is untouched"
+done
 run_setup ok
 [ "$RC" = 0 ] || { cat "$SB/out.log"; fail "retry exited $RC"; }
 [ "$(field_of godmode@ainb-toolkit version)" = 9.9.9 ] || fail "retry did not update godmode"
-echo "PASS: failure is reported (exit non-zero), the old copy is untouched, the rerun repairs it"
+echo "PASS: the rerun repairs it"
 
 echo "E2E legacy upgrade: all green"
