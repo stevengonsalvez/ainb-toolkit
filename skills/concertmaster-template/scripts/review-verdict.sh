@@ -13,8 +13,9 @@
 #    CHANGES_REQUESTED included: the merging lane journals the line it decided on.
 # Prints "<opus severity> codex=<APPROVED|DEGRADED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
 # That first line is the verdict and the contract: callers parse it and the exit code, nothing else
-# (a moved head adds a "head-moved: ..." line after it). Canonical Opus words: CLEAN or MINOR, no
-# synonyms. When the newest Opus line for the head uses a near miss (APPROVE, APPROVED, LGTM, OK, PASS,
+# (a moved head adds a "head-moved: ..." line after it; journal rows that mention this PR and head but are not an exact
+# entry add one "WARNING: ..." line after it, which never changes the verdict). Canonical Opus words: CLEAN or MINOR,
+# no synonyms. When the newest Opus line for the head uses a near miss (APPROVE, APPROVED, LGTM, OK, PASS,
 # PASSED, GOOD, SHIP, any case) it stays a failure and a "hint: ..." line on STDERR says to repost it
 # with CLEAN or MINOR. The hint is printed only then (never for CLEAN or MINOR, or when the expected
 # head moved), never changes stdout or the exit code, is always exactly one line starting "hint: ", and
@@ -26,19 +27,16 @@
 # The codex job or thread id, when known, goes in the findings comment, never in the verdict line.
 # 3. Only journaled comments count (#247): the author lanes post from the same login, so a comment counts only when
 #    the merging lane's journal (review.journal_lane, default pr-sweeper; the last 500 entries, the journal's own
-#    keep_lines default) names it. The entry is the NEWEST row for this PR at this head, found by what makes it
-#    one at the row's start: lower-cased, with every byte but a-z and 0-9 dropped, the row begins with the
-#    timestamp's digits, a word starting "review", this PR (any leading zeros) or no number, and the head's first 7
-#    hex. A status line that only mentions a review further on is not an entry. That row must read exactly, byte
-#    for byte after the journal timestamp,
+#    keep_lines default) names it. Only an EXACT row is an entry, byte for byte after the journal timestamp:
 #      review #<pr> <head sha12> findings=<id> line=<id>[ unavailable=<id>]
-#    in that order, single spaces, each id a plain decimal number with no leading zero; any other form (a tab, an
-#    NBSP, punctuation, a double space, a short sha, upper case, fields out of order) is malformed and voids the
-#    decision: nothing counts, an older row included. A row for another PR, or for a head with other first 7 hex,
-#    is not this one; another head (or PR digits run together with a head) that reads the same after the
-#    normalising reads as malformed here (NOT_READY, never ready).
-#    Each id counts only
-#    for its own role: findings= only as the "Review verdict" line, line= only as the machine line, unavailable= only
+#    in that order, single spaces, each id a plain decimal number with no leading zero. The newest exact row for this
+#    PR at this head decides; a row in any other form (a tab, an NBSP, a typo, upper case, a short sha, fields out of
+#    order, a status line) is not an entry and is ignored. So a typo means "no entry" (nothing counts, fail closed),
+#    and an older exact row for the same head still decides after a mistyped newer one: the lane journals one entry
+#    per head, in the exact text (references/lanes.md § Review of record step 5). A row that mentions this PR and
+#    the head's first 7 hex but is not exact adds one "WARNING: ..." line after the verdict; it never voids and
+#    never decides. Each id counts only for its own role: findings= only as the "Review verdict" line, line= only
+#    as the machine line, unavailable= only
 #    as the "Codex review unavailable" note. The id is the number after "#issuecomment-" in the comment's url (the id
 #    cm-post.sh prints). A comment edited after it was posted never counts (the author lanes share the login and could
 #    edit it), and a journaled comment that is gone counts as missing. No valid entry: nothing counts, the verdict is
@@ -58,30 +56,25 @@ SLUG="$CM_ORG/$CM_REPO"
 AUTHORS="$(cm_cfg_json '.merge.in_session_review_authors | arrays' '[]')"
 JLANE="$(cm_cfg .review.journal_lane pr-sweeper)"
 PRN=$((10#$PR)); H12="${WANT:0:12}"
-# the journal is data: the newest entry for this PR at this head, read field by field; anything else in it voids it
+# the journal is data: the newest exact entry for this PR at this head; nothing else in it counts
 JHINT=""; F='[]'; LI='[]'; U='[]'
 if ! JRAW="$("$HERE/lane-journal.sh" tail "$JLANE" 500 2>/dev/null)"; then
   JHINT="the $JLANE journal could not be read"
 else
-  # the newest row for this PR at this head decides, found by what makes it one, anchored at the row's start: lower-case
-  # it and keep only [a-z0-9]; it is this head's row when that starts with the timestamp's digits, then a word that
-  # begins with "review", then this PR (any leading zeros) or no number, then the head's first 7 hex. So NBSP, punctuation, a
-  # fractional or offset timestamp, upper case, "reviewed" or a split sha still select it, while a status line that only
-  # mentions a review ("cm:running review of #1 at <sha>") does not. That row must then read exactly
-  # "<ts> review #<pr> <sha12> findings=<id> line=<id>[ unavailable=<id>]", byte for byte, or nothing counts.
-  TS='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'; H7="${WANT:0:7}"
-  ENTRY="$(LC_ALL=C awk -v want="^[0-9tz]*review[a-z]*(0*${PRN})?[a-z]*${H7}" '{ n = tolower($0); gsub(/[^a-z0-9]/, "", n); if (n ~ want) last = $0 } END { printf "%s", last }' <<<"$JRAW")"
-  if [ -z "$ENTRY" ]; then
-    JHINT="no review entry for #$PRN at $H12 in the $JLANE journal"
-  else
-    f=""; l=""; u=""; ok=1
-    canon="^$TS review #$PRN $H12 findings=([1-9][0-9]*) line=([1-9][0-9]*)( unavailable=([1-9][0-9]*))?\$"
-    # the pattern is plain ASCII, so an NBSP or any other byte where a space belongs never matches
-    if [[ "$ENTRY" =~ $canon ]]; then f="${BASH_REMATCH[1]}"; l="${BASH_REMATCH[2]}"; u="${BASH_REMATCH[4]}"; else ok=0; fi
-    [ -n "$f" ] && [ -n "$l" ] || ok=0   # an entry names both the verdict and the machine line
+  # only an EXACT row is an entry: "<ts> review #<pr> <sha12> findings=<id> line=<id>[ unavailable=<id>]", byte for byte.
+  # The newest such row decides; a row in any other form is not an entry and is ignored (no row: nothing counts).
+  TS='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
+  canon="^$TS review #$PRN $H12 findings=([1-9][0-9]*) line=([1-9][0-9]*)( unavailable=([1-9][0-9]*))?\$"
+  ENTRY="$(LC_ALL=C grep -E -- "$canon" <<<"$JRAW" | tail -n 1 || true)"
+  # rows that mention this PR (#<n>, any leading zeros) and the head's first 7 hex but are not exact: never an entry, never
+  # a decision, but reported, so a damaged real entry is seen by the merging lane
+  NONC="$(LC_ALL=C grep -iE -- "#0*$PRN([^0-9]|\$)" <<<"$JRAW" | LC_ALL=C grep -iF -- "${WANT:0:7}" | LC_ALL=C grep -vE -- "$canon" || true)"
+  # the pattern is plain ASCII, so an NBSP or any other byte where a space belongs never matches
+  if [[ -n "$ENTRY" && "$ENTRY" =~ $canon ]]; then
     # ids compared as strings: no precision is lost on a build whose numbers are doubles
-    if [ "$ok" = 1 ]; then F="[\"${f}\"]"; LI="[\"${l}\"]"; U="[${u:+\"$u\"}]"
-    else JHINT="the journal entry for #$PRN at $H12 is malformed (only \"review #$PRN $H12 findings=<id> line=<id> [unavailable=<id>]\", in that order, single spaces)"; fi
+    F="[\"${BASH_REMATCH[1]}\"]"; LI="[\"${BASH_REMATCH[2]}\"]"; U="[${BASH_REMATCH[4]:+\"${BASH_REMATCH[4]}\"}]"
+  else
+    JHINT="no exact review entry for #$PRN at $H12 in the $JLANE journal (only \"review #$PRN $H12 findings=<id> line=<id> [unavailable=<id>]\", in that order, single spaces, counts; a row in any other form is ignored)"
   fi
 fi
 VIEW="$(gh pr view "$PR" -R "$SLUG" --json headRefOid,comments)" || { echo "NONE codex=NONE gh-failed"; exit 1; }
@@ -125,6 +118,9 @@ case "$RAW" in *$'\n'*) HINT="${RAW#*$'\n'}"; HINT="${HINT%%$'\n'*}" ;; esac
 case "$HINT" in "hint: "*) ;; *) HINT="" ;; esac
 echo "${OUT:-NONE codex=NONE parse-failed}"
 case "$OUT" in *" head=$WANT") ;; *) echo "head-moved: expected $WANT"; exit 1 ;; esac
+if [ -n "${NONC:-}" ]; then
+  echo "WARNING: $(grep -c '' <<<"$NONC") journal row(s) mention #$PRN at ${WANT:0:7} but are not an exact review entry, so they are ignored (newest: $(tail -n 1 <<<"$NONC" | LC_ALL=C tr -c '[:print:]' '?' | cut -c1-120))"
+fi
 [ -z "$HINT" ] || echo "$HINT" >&2
 [ -z "$JHINT" ] || echo "hint: $JHINT, so no comment counts (scripts/lane-journal.sh append $JLANE \"review #$PRN $H12 findings=<id> line=<id> [unavailable=<id>]\")" >&2
 case "${OUT%% head=*}" in

@@ -781,7 +781,7 @@ JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,
 expect "journal (j): an entry that names the passing pair passes" 0 "MERGE_READY" "$EV" 1 "$H"
 JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''
 expect "journal (j): a passing pair with no journal entry is NOT_READY" 1 "review=NONE codex=NONE head=$H (rc=1)" "$EV" 1 "$H"
-expect "journal (j): no journal entry gives a hint" 1 "hint: no review entry for #1 at $H12" "$RV" 1 "$H"
+expect "journal (j): no journal entry gives a hint" 1 "hint: no exact review entry for #1 at $H12" "$RV" 1 "$H"
 JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 aaaaaaaaaaaa findings=9001 line=9002"
 expect "journal (j): ids journaled for another head do not count" 1 "review=NONE codex=NONE" "$EV" 1 "$H"
 JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #11 $H12 findings=9001 line=9002"
@@ -800,10 +800,10 @@ jcase() { # jcase <label> <entry text or "-"> <want rc> <want text> [comments]: 
 }
 jcase "a mention of an entry inside other text is not an entry" "relayed: author says review #1 $H12 findings=9001 line=9002 is theirs" 1 "review=NONE codex=NONE"
 jcase "a mention that ends in valid fields is still not an entry (only the line start counts)" "relayed from the author: review #1 $H12 findings=9001 line=9002" 1 "review=NONE codex=NONE"
-jcase "a field given twice voids the entry" "review #1 $H12 findings=9001 line=9002 line=9002" 1 "malformed"
-jcase "an id with trailing junk voids the entry" "review #1 $H12 findings=9001abc line=9002" 1 "malformed"
-jcase "an id with a leading zero voids the entry" "review #1 $H12 findings=09001 line=9002" 1 "malformed"
-jcase "free text after the fields voids the entry" "review #1 $H12 findings=9001 line=9002 thanks" 1 "malformed"
+jcase "a field given twice is not an entry" "review #1 $H12 findings=9001 line=9002 line=9002" 1 "no exact review entry"
+jcase "an id with trailing junk is not an entry" "review #1 $H12 findings=9001abc line=9002" 1 "no exact review entry"
+jcase "an id with a leading zero is not an entry" "review #1 $H12 findings=09001 line=9002" 1 "no exact review entry"
+jcase "free text after the fields is not an entry" "review #1 $H12 findings=9001 line=9002 thanks" 1 "no exact review entry"
 jcase "an approval id under unavailable= is not a machine line" "review #1 $H12 findings=9001 line=1 unavailable=9002" 1 "review=CLEAN codex=NONE"
 jcase "the newest entry for the head is the one read" "review #1 $H12 findings=9001 line=9002" 0 "MERGE_READY"
 JIDS="" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 $H12 findings=9003 line=9004"; jappend pr-sweeper "review #1 $H12 findings=9001 line=9002"
@@ -819,7 +819,7 @@ jcase "an id from a review url (not an issue comment) never counts" "review #1 $
 JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 $H12 findings=9001 line=9002"
 for k in $(seq 1 30); do jappend pr-sweeper "review #$((100 + k)) aaaaaaaaaaaa findings=1 line=2"; done
 expect "journal (j): an entry 30 lines back is still read (the window is 500)" 0 "MERGE_READY" "$EV" 1 "$H"
-jcase "no entry: the evidence reason carries the hint" - 1 "no review entry for #1 at $H12"
+jcase "no entry: the evidence reason carries the hint" - 1 "no exact review entry for #1 at $H12"
 JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; mkdir -p "$JN/pr-sweeper"; rm -f -- "$JN/pr-sweeper/journal.md"; ln -s /dev/null "$JN/pr-sweeper/journal.md"
 expect "journal (j): an unreadable journal says so in the reason" 1 "could not be read" "$EV" 1 "$H"
 rm -f -- "$JN/pr-sweeper/journal.md"
@@ -828,23 +828,23 @@ NOKEY="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c 'del(.incl
 jcase "a comment with no edit flag never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=NONE codex=APPROVED" "$LOCAL_GATES,$NOKEY,$CODEX_OK"
 STRTRUE="$(c OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $H" | jq -c '.includesCreatedEdit = "true"')"
 jcase "an edit flag that is not false (the string true) never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=CLEAN codex=NONE" "$LOCAL_GATES,$OPUS_CLEAN,$STRTRUE"
-jcase "an entry with no fields is malformed" "review #1 $H12" 1 "malformed"
-jcase "an entry without line= is malformed" "review #1 $H12 findings=9001" 1 "malformed"
+jcase "an entry with no fields is not an entry" "review #1 $H12" 1 "no exact review entry"
+jcase "an entry without line= is not an entry" "review #1 $H12 findings=9001" 1 "no exact review entry"
 JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 $H12 findings=9001 line=9002"; jappend pr-sweeper "review #1 $H12$(printf '\302\240')findings=9001 line=9002"
-expect "journal (j): a newer row with a non-breaking space after the sha voids the decision (the older row does not decide)" 1 "malformed" "$EV" 1 "$H"
+expect "journal (j): a newer row with a non-breaking space after the sha is not an entry: the older exact row decides" 0 "MERGE_READY" "$EV" 1 "$H"
 JIDS="findings=9001 line=9002" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 ${H12}findings=9003 line=9004"
-expect "journal (j): a newer row whose field is glued to the sha is malformed (it never decides)" 1 "malformed" "$EV" 1 "$H"
+expect "journal (j): a newer row whose field is glued to the sha is not an entry: the older journaled MAJOR still decides" 1 "review=MAJOR codex=CHANGES_REQUESTED" "$EV" 1 "$H"
 JIDS="findings=9001 line=9002" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
 printf '2026-12-11T00:00:01Z review #1 %s\tfindings=9003 line=9004\n' "$H12" >> "$JN/pr-sweeper/journal.md"
-expect "journal (j): a newer row with a raw tab after the sha is malformed (it never decides)" 1 "malformed" "$EV" 1 "$H"
-# a newer row for this PR and head in any other form makes the reader NOT_READY: an older passing row never decides after it
+expect "journal (j): a newer row with a raw tab after the sha is not an entry: the older journaled MAJOR still decides" 1 "review=MAJOR codex=CHANGES_REQUESTED" "$EV" 1 "$H"
+# only an exact row is an entry: a newer row in any other form is ignored, and the older exact row still decides
 JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
 expect "journal (j): the older passing row alone is MERGE_READY (the control for the cases below)" 0 "MERGE_READY" "$EV" 1 "$H"
 rawrow() { # rawrow <label> <row text after the timestamp, printf format, %s is the sha12>: a newer row written straight into the journal
   JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
   # shellcheck disable=SC2059  # the format is the test's own row
   printf "2026-12-11T00:00:02Z $2\n" "$H12" >> "$JN/pr-sweeper/journal.md"
-  expect "journal (j): $1 after an older passing row is NOT_READY (malformed)" 1 "malformed" "$EV" 1 "$H"
+  expect "journal (j): $1 is not an entry: the older exact row still decides" 0 "MERGE_READY" "$EV" 1 "$H"
 }
 rawrow "a newer row with a field glued to the sha" 'review #1 %sfindings=9001 line=9002'
 rawrow "a newer row with a CR right after the sha" 'review #1 %s\rfindings=9001 line=9002'
@@ -876,11 +876,13 @@ rawrow "a newer row with an 8-hex sha" "review #1 ${H12:0:8} findings=9001 line=
 rawrow "a newer row with a 10-hex sha" "review #1 ${H12:0:10} findings=9001 line=9002"
 rawrow "a newer row with an 11-hex sha" "review #1 ${H12:0:11} findings=9001 line=9002"
 rawrow "a newer row with nineteen digits of leading zeros on the number" 'review #0000000000000000001 %s findings=9001 line=9002'
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 $H12 findings=9001 line=9002"
+expect "journal (j): a newer EXACT row overrides the older one (the journaled MAJOR decides)" 1 "review=MAJOR codex=CHANGES_REQUESTED" "$EV" 1 "$H"
 rawline() { # rawline <label> <whole row, printf format, %s is the sha12>: a newer row with its own timestamp form
   JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
   # shellcheck disable=SC2059  # the format is the test's own row
   printf "$2\n" "$H12" >> "$JN/pr-sweeper/journal.md"
-  expect "journal (j): $1 after an older passing row is NOT_READY (malformed)" 1 "malformed" "$EV" 1 "$H"
+  expect "journal (j): $1 is not an entry: the older exact row still decides" 0 "MERGE_READY" "$EV" 1 "$H"
 }
 rawline "a newer row with a fractional timestamp" '2026-12-11T00:00:02.5Z review #1 %s findings=9001 line=9002'
 rawline "a newer row with a blank before the timestamp" ' 2026-12-11T00:00:02Z review #1 %s findings=9001 line=9002'
@@ -897,6 +899,20 @@ JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,
 printf '2026-12-11T00:00:04Z cm:running review of #1 at %s, CLEAN, merge next\n' "$H12" >> "$JN/pr-sweeper/journal.md"
 printf '2026-12-11T00:00:05Z see #12 review #1 %s next\n' "$H12" >> "$JN/pr-sweeper/journal.md"
 expect "journal (j): newer status lines that mention the review further on leave the older passing row deciding" 0 "MERGE_READY" "$EV" 1 "$H"
+# a non-canonical row that mentions this PR and head never decides and never voids, but the verdict reports it in one WARNING line
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+printf '2026-12-11T00:00:04Z review of #1 at %s, CLEAN\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+expect "journal (j): a status row after a valid entry reads MERGE_READY" 0 "MERGE_READY" "$EV" 1 "$H"
+expect "journal (j): ... and the verdict prints one WARNING line for it" 0 "WARNING: 1 journal row(s) mention #1 at ${H12:0:7}" "$RV" 1 "$H"
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+printf '2026-12-11T00:00:04Z review #1 %s  findings=9001 line=9002\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+expect "journal (j): a damaged review row after a valid entry reads MERGE_READY (it is not an entry)" 0 "MERGE_READY" "$EV" 1 "$H"
+expect "journal (j): ... and the verdict prints one WARNING line naming it" 0 "WARNING: 1 journal row(s) mention #1 at ${H12:0:7} but are not an exact review entry, so they are ignored (newest: 2026-12-11T00:00:04Z review #1 $H12  findings=9001" "$RV" 1 "$H"
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+expect_not "journal (j): exact rows only, nothing else about #1: no WARNING" 0 "WARNING" "$RV" 1 "$H"
+JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
+printf '2026-12-11T00:00:04Z review #12 %s findings=9001 line=9002\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+expect_not "journal (j): a row for another PR (#12) at this head is no WARNING for #1" 0 "WARNING" "$RV" 1 "$H"
 QURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1?x=1#issuecomment-9001"')"
 jcase "a url with a query string never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=NONE" "$LOCAL_GATES,$QURL,$CODEX_OK"
 TURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9001\nx"')"
@@ -905,7 +921,7 @@ GHE="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "htt
 jcase "an issue comment on another GitHub host counts" "review #1 $H12 findings=9001 line=9002" 0 "MERGE_READY" "$LOCAL_GATES,$GHE,$CODEX_OK"
 JIDS="" view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$CODEX_OK" ''; jappend pr-sweeper "review #1 $H12 findings=9001 line=9002"
 J="$JN/pr-sweeper/journal.md"; for k in $(seq 1 501); do printf '2026-01-01T00:00:00Z filler %s\n' "$k" >> "$J"; done
-expect "journal (j): an entry 501 lines back is outside the window and counts as missing" 1 "no review entry" "$EV" 1 "$H"
+expect "journal (j): an entry 501 lines back is outside the window and counts as missing" 1 "no exact review entry" "$EV" 1 "$H"
 expect "journal (j): a PR number over ten digits is a usage error" 2 "usage" "$RV" 12345678901 "$H"
 # the journaled line decides: a CHANGES_REQUESTED the merging lane did not journal does not override its degraded pass
 JIDS="findings=9000 line=9003 unavailable=9002" view "$GUARD" "$OPUS_CLEAN,$(c OWNER acme-fleet-bot "in-session review: /codex:review CHANGES_REQUESTED at $H12"),$NOTE,$(c OWNER acme-fleet-bot "in-session review: /review APPROVED at $H")" ''
@@ -1004,7 +1020,7 @@ bview "$ROOT/view-b-pass.json" "$GATES_B"
 expect "review (e): head B with its own pass is MERGE_READY" 0 "MERGE_READY" env GH_FIXTURE="$ROOT/view-b-pass.json" GH_HEAD="$HB" "$EV" 2 "$HB"
 # head B starts with letters, so case matters: a newer row with its sha in upper case is this head's row, and malformed
 printf '2026-12-11T00:00:09Z review #2 %s findings=9501 line=9502\n' "$(tr '[:lower:]' '[:upper:]' <<<"$HB12")" >> "$JN/pr-sweeper/journal.md"
-expect "review (e): a newer upper-case row for head B after its passing row is NOT_READY (malformed)" 1 "malformed" env GH_FIXTURE="$ROOT/view-b-pass.json" GH_HEAD="$HB" "$EV" 2 "$HB"
+expect "review (e): a newer upper-case row for head B is not an entry: its older exact row still decides" 0 "MERGE_READY" env GH_FIXTURE="$ROOT/view-b-pass.json" GH_HEAD="$HB" "$EV" 2 "$HB"
 bview "$ROOT/view-b-bad.json" "$(c OWNER acme-fleet-bot "Local gates @$HB12: PASS"),$(c OWNER acme-fleet-bot "Review verdict @$HB12: APPROVE"),$(c OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $HB")"
 # two PRs at once (A passes, B has an APPROVE line), both ways round, three times: no result leaks
 PAR_OK=1
