@@ -307,11 +307,15 @@ merge:
   in_session_review_authors: [acme-fleet-bot]
   # The pr-sweeper is the only merger. {pr} {org} {repo} are filled at run time. scripts/merge.sh appends
   # --match-head-commit <head> (the one head sha read before the gates; config-check requires {head} in
-  # gates.evidence and gates.review_verdict), so a push between the gates and the merge fails the merge. Do not put
-  # the flag here: merge.sh refuses it, and quotes, ( ) < > ; | & # a backslash, a backtick or a -- word. Name the PR
-  # as {pr} and the repo only as -R {org}/{repo}: merge.sh reads that PR afterwards to prove what merged.
+  # gates.evidence and gates.review_verdict), so a push between the gates and the merge fails the merge. The line is an
+  # allowlist, checked the same way by merge.sh and config-check (scripts/lib.sh cm_merge_line_check): it starts
+  # `gh pr merge {pr}`, then holds only --merge --squash --rebase -m -s -r --delete-branch -d --auto, and the repo
+  # exactly once as -R {org}/{repo} (or --repo {org}/{repo}). Any other word is refused, the pin included, and
+  # --admin always: a merge that needs to pass branch protection stops and asks the owner.
   command: "gh pr merge {pr} -R {org}/{repo} --merge"
-  env_prefix: ""                   # e.g. a hook bypass variable, if your merge hook needs one
+  # Environment for the merge command and the PR read that proves it (never the evidence, review or ci steps):
+  # GH_HOST, GH_TOKEN or GH_ENTERPRISE_TOKEN words, values of letters, digits and . _ : / @ % + , = -
+  env_prefix: ""
   strategy: merge                  # merge | squash | rebase
   # A PR that touches deploy.migrations_dir runs scripts/deploy-migration-check.sh at the merge gate (references/lanes.md,
   # pr-sweeper). Only these PR base branches are checked there; any other base: the pr-sweeper holds and asks.

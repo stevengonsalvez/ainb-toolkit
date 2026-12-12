@@ -384,6 +384,49 @@ cm_timeout() {
 
 cm_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
+# cm_merge_line_check <merge.command> <merge.env_prefix>: the one check of the merge line, shared by
+# scripts/merge.sh (before any gate) and scripts/config-check.sh, so the two never drift. An allowlist: prints the first
+# reason the line fails and returns 1, or returns 0 when it is safe to run by bash -c with the pin appended.
+#   merge.command: `gh pr merge {pr}`, then only --merge --squash --rebase -m -s -r --delete-branch -d --auto, with the repo
+#     exactly once as `-R {org}/{repo}` or `--repo {org}/{repo}`. Any other word is refused: --admin always (no config
+#     key or env var turns it on; a merge that needs to pass branch protection stops and asks the owner), a wrapper or NAME= before gh, another flag (--body, -t, -b: one could take {pr} or the pin as
+#     its value), --match-head-commit (merge.sh appends the pin), a second {pr}, and every word holding $ ~ * ? [ ] { } a
+#     quote, a backslash, a backtick, ; | & ( ) < > or #. A CR or a newline anywhere is refused.
+#   merge.env_prefix: NAME=value words, NAME one of GH_HOST GH_TOKEN GH_ENTERPRISE_TOKEN, the value only
+#     A-Z a-z 0-9 . _ : / @ % + , = - (nothing the shell expands). It applies to the merge command and the PR read that
+#     proves it, never to the evidence, review or ci steps.
+cm_merge_line_check() {
+  local cmd="${1:-}" pre="${2:-}" w i nrepo=0
+  local -a W=() P=()
+  case "$cmd$pre" in *$'\n'*|*$'\r'*) echo "merge.command or merge.env_prefix holds a CR or a newline"; return 1 ;; esac
+  read -r -a W <<<"$cmd"; read -r -a P <<<"$pre"
+  if [ "${W[0]:-}" != gh ] || [ "${W[1]:-}" != pr ] || [ "${W[2]:-}" != merge ] || [ "${W[3]:-}" != "{pr}" ]; then
+    echo "merge.command must start: gh pr merge {pr}"; return 1
+  fi
+  for ((i = 4; i < ${#W[@]}; i++)); do
+    w="${W[i]}"
+    case "$w" in
+      --merge|--squash|--rebase|-m|-s|-r|--delete-branch|-d|--auto) ;;
+      --admin) echo "merge.command holds --admin: the template never merges past branch protection; a merge that needs it stops and asks the owner"; return 1 ;;
+      -R|--repo)
+        [ "${W[i+1]:-}" = "{org}/{repo}" ] || { echo "merge.command names the repo only as $w {org}/{repo}"; return 1; }
+        nrepo=$((nrepo + 1)); i=$((i + 1)) ;;
+      *--match-head-commit*) echo "merge.command carries --match-head-commit: remove it, merge.sh appends the pin itself"; return 1 ;;
+      *) echo "merge.command holds a word outside its allowlist: $(_cm_merge_word "$w")"; return 1 ;;
+    esac
+  done
+  [ "$nrepo" = 1 ] || { echo "merge.command names the repo exactly once, as -R {org}/{repo}"; return 1; }
+  for w in ${P[@]+"${P[@]}"}; do
+    [[ "$w" =~ ^(GH_HOST|GH_TOKEN|GH_ENTERPRISE_TOKEN)=[A-Za-z0-9._:/@%+,=-]*$ ]] && continue
+    case "$w" in *--match-head-commit*) echo "merge.env_prefix carries --match-head-commit"; return 1 ;; esac
+    echo "merge.env_prefix holds only GH_HOST, GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: $(_cm_merge_word "${w%%=*}"))"; return 1
+  done
+}
+# _cm_merge_word <word>: a refused word, shown only when it reads as a flag or a placeholder (a token is never echoed)
+_cm_merge_word() {
+  if [[ "$1" =~ ^[-{A-Za-z_][-A-Za-z0-9_{}/.=]{0,39}$ && ! "$1" =~ ^(gh[pousr]_|github_pat_) ]]; then printf '%s' "$1"; else printf '(a word not shown)'; fi
+}
+
 # Standing-lane names. ONE definition, used by teardown.sh (lead and concertmaster mode) and followups.sh
 # (adoption), so a name one of them treats as a lane is never treated as a single-task child by another.
 # A name is a standing lane when it is a configured lane (lanes[].name), a configured ownership lead
