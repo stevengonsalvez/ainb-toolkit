@@ -52,20 +52,28 @@ PR="${1:-}"; HEAD="${2:-}"; DRY=0
 [ "${CM_CFG_BROKEN:-0}" -eq 0 ] || { echo "REFUSED #$PR: config unreadable"; exit 1; }
 [[ "$CM_ORG" =~ ^[A-Za-z0-9._-]+$ && "$CM_REPO" =~ ^[A-Za-z0-9._-]+$ && "$CM_ORG" != *..* && "$CM_REPO" != *..* && "$CM_ORG" != . && "$CM_REPO" != . ]] || { echo "REFUSED #$PR: org or repo is not a plain name"; exit 1; }
 fill() { local c="$1"; c="${c//\{pr\}/$PR}"; c="${c//\{head\}/$HEAD}"; c="${c//\{org\}/$CM_ORG}"; c="${c//\{repo\}/$CM_REPO}"; printf '%s' "$c"; }
-# every step is bounded: CM_MERGE_STEP_TIMEOUT seconds (default 600), so a hung gh never holds the per-PR lock for ever
+# every step is bounded: CM_MERGE_STEP_TIMEOUT seconds (default 600), so a hung gh never holds the per-PR lock for ever; a
+# step that times out (exit 124) says "timed out after <n>s" and is a failure, never ready.
+# shortcut: on a host with neither timeout nor gtimeout, cm_timeout's perl fallback signals only the direct child, so a
+# grandchild that keeps the pipe open can outlive the bound; coreutils timeout is on every supported host.
 STEP_T="${CM_MERGE_STEP_TIMEOUT:-600}"; [[ "$STEP_T" =~ ^[1-9][0-9]{0,4}$ ]] || STEP_T=600
 run() { # run <command>: runs it by bash -c, returns its exit code; stdout and stderr together are kept in $OUT, never printed raw
-  OUT="$(cm_timeout "$STEP_T" bash -c "$1" 2>&1)"
+  OUT="$(cm_timeout "$STEP_T" bash -c "$1" 2>&1)"; local rc=$?
+  [ "$rc" != 124 ] || OUT="timed out after ${STEP_T}s${OUT:+: $OUT}"
+  return "$rc"
 }
 run_out() { # run_out <command>: as run, but $OUT is stdout only and $ERR stderr (shown on a FAIL, never matched)
   local e; e="$(mktemp "${TMPDIR:-/tmp}/cm-merge-err.XXXXXX")" || { OUT=""; ERR="cannot create a temp file"; return 1; }
-  OUT="$(cm_timeout "$STEP_T" bash -c "$1" 2>"$e")"; local rc=$?; ERR="$(cat "$e")"; rm -f -- "$e"; return "$rc"
+  OUT="$(cm_timeout "$STEP_T" bash -c "$1" 2>"$e")"; local rc=$?; ERR="$(cat "$e")"; rm -f -- "$e"
+  [ "$rc" != 124 ] || ERR="timed out after ${STEP_T}s${ERR:+: $ERR}"
+  return "$rc"
 }
 # Whatever a command printed reaches a lead's context only through clean: newlines and tabs become a space, escape
 # sequences and every other non-printable byte are dropped (so one inside a token cannot split it), and a credential is
-# masked: a GitHub token, an Authorization header value (quoted or not, with : or =), the password in a
-# https://user:pass@ url (to its last @), an x-access-token, a *token value given with = or : (JSON included), an AWS
-# key id (AKIA, ASIA).
+# masked up to the next space (perl, case-insensitive): a GitHub token, an Authorization header value, the password in a
+# https://user:pass@ url (to its last @), an x-access-token, the value after a key naming a token, password, passwd,
+# secret, api key, access key, private key, cookie or session (given with = or :, JSON included), a --token, --password
+# or --secret argument, an AWS key id (AKIA, ASIA), an sk-ant- or sk-proj- key and a JWT (eyJ...).
 # Escape sequences are dropped BEFORE the mask (the ESC byte is passed in, not written as \x1b, so BSD sed reads it too), so
 # one inside a token cannot split it past the mask. show cuts the result to 200 characters AFTER the mask, so a token cut in
 # half is never shown.
@@ -73,55 +81,24 @@ ESC=$'\033'; BEL=$'\007'; CR=$'\r'
 clean() {
   printf '%s' "$1" | LC_ALL=C sed -E "s/${ESC}\\[[0-9;?]*[ -\\/]*[@-~]//g; s/${ESC}[]P^_][^${BEL}${ESC}]*(${BEL}|${ESC}\\\\)?//g; s/${ESC}.//g" \
     | tr '\n\r\t' '   ' | LC_ALL=C tr -cd '[:print:]' \
-    | sed -E 's/(gh[pousr]|github_pat)_[A-Za-z0-9_]{10,}/gh?_***/g;
-             s/([Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]"? *[:=]? *"?(([Bb][Ee][Aa][Rr][Ee][Rr]|[Tt][Oo][Kk][Ee][Nn]|[Bb][Aa][Ss][Ii][Cc]) +)?"?)[^ ",}]+/\1***/g;
-             s#(://[^/:@ ]*):[^ ]*@#\1:***@#g; s/x-access-token:[^@ ]+/x-access-token:***/g;
-             s/([A-Za-z_]*[Tt][Oo][Kk][Ee][Nn]"? *[:=] *"?)[^ ",}]+/\1***/g; s/(AKIA|ASIA)[0-9A-Z]{16}/\1***/g'
+    | LC_ALL=C perl -pe 's/(gh[pousr]|github_pat)_[A-Za-z0-9_]{10,}/gh?_***/g;
+        s/(authorization"?\s*[:=]?\s*"?((bearer|token|basic)\s+)?"?)[^\s]+/$1***/gi;
+        s#(://[^/:@\s]*):\S*@#$1:***@#g; s/x-access-token:[^@\s]+/x-access-token:***/gi;
+        s/([A-Za-z_-]*(token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|cookie|session)"?\s*[:=]\s*"?)(?!\*\*\*)[^\s]+/$1***/gi;
+        s/(--(token|password|secret))(\s+|=)[^\s]+/$1$3***/gi;
+        s/\b(AKIA|ASIA)[0-9A-Z]{16}/$1***/g; s/\bsk-(ant|proj)-[A-Za-z0-9_-]+/sk-$1-***/g; s/\beyJ[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]*)*/eyJ***/g'
 }
 show() { clean "$1" | cut -c1-200; }
 
-# The merge line is checked before any gate runs. Both parts are run by `bash -c` and this script appends the pin as the last two
-# words, so a character that starts a comment, a second command, a pipe, a background job, a substitution, a redirection or a
-# heredoc, a quote that wraps the pin into another argument, or a backslash that glues it to one could drop it: refused. A pin
-# in the config is refused too (two pins, or one where the config chose to put it).
+# The merge line is checked before any gate runs, by the allowlist both this script and config-check.sh use
+# (scripts/lib.sh cm_merge_line_check): `gh pr merge {pr}`, a few plain flags and the repo once as -R {org}/{repo}; the
+# env prefix only GH_HOST, GH_TOKEN, GH_ENTERPRISE_TOKEN words with plain values. Both are run by
+# `bash -c` with the pin appended as the last two words, so nothing in them may start a second command, expand, glob,
+# quote or take the pin as a value. --admin is always refused: a merge that needs to pass branch protection
+# stops and asks the owner.
 MCMD="$(cm_cfg .merge.command "")"; PREFIX="$(cm_cfg .merge.env_prefix "")"
 [ -n "${MCMD//[[:space:]]/}" ] || { echo "merge: FAIL merge.command is empty"; echo "REFUSED #$PR: merge"; exit 1; }
-for part in "command:$MCMD" "env_prefix:$PREFIX"; do
-  case "${part#*:}" in *'#'*|*';'*|*'|'*|*'&'*|*'$('*|*'('*|*')'*|*'<'*|*'>'*|*"'"*|*'"'*|*'\'*|*'`'*|*$'\n'*)
-    echo "merge: FAIL merge.${part%%:*} holds one of # ; | & ( ) < > a quote, a backslash, a backtick or a newline"; echo "REFUSED #$PR: merge"; exit 1 ;; esac
-  case "${part#*:}" in *--match-head-commit*)
-    echo "merge: FAIL merge.${part%%:*} carries --match-head-commit: remove it, merge.sh appends the pin itself"; echo "REFUSED #$PR: merge"; exit 1 ;; esac
-done
-# the command merges the PR the read below checks: {pr} exactly once (the first positional after the word merge), the
-# repo only as -R {org}/{repo} or --repo {org}/{repo}, no -R inside a flag cluster (-mR), no `--` (it would turn the
-# appended pin into a positional), no $ (a variable could name anything) and no brace but the placeholders (brace
-# expansion could add words)
-read -ra W <<<"$MCMD"; npr=0; hasrepo=0; bad=""
-nobr="${MCMD//\{pr\}/}"; nobr="${nobr//\{org\}/}"; nobr="${nobr//\{repo\}/}"; nobr="${nobr//\{head\}/}"
-case "$MCMD" in *'$'*) bad='$' ;; esac
-case "$nobr" in *'{'*|*'}'*) bad="a brace" ;; esac
-for ((i = 0; i < ${#W[@]}; i++)); do
-  w="${W[i]}"
-  case "$w" in
-    "{pr}") npr=$((npr + 1)) ;;
-    merge) # the first positional after merge is {pr}: flags and the value of -R or --repo are skipped
-      for ((k = i + 1; k < ${#W[@]}; k++)); do
-        case "${W[k]}" in -R|--repo) k=$((k + 1)) ;; -*) ;; *) [ "${W[k]}" = "{pr}" ] || bad="merge ... ${W[k]}"; break ;; esac
-      done ;;
-    -R|--repo) if [ "${W[i+1]:-}" = "{org}/{repo}" ]; then hasrepo=1; i=$((i + 1)); else bad="$w ${W[i+1]:-}"; fi ;;
-    -R*|--repo=*|--|-[!-]*R*) bad="$w" ;;
-  esac
-done
-if [ "$npr" != 1 ] || [ "$hasrepo" = 0 ] || [ -n "$bad" ]; then
-  echo "merge: FAIL merge.command must hold {pr} once (the first positional after merge) and -R {org}/{repo}, and no other repo, --, \$ or brace${bad:+ (found: $(show "$bad"))}"; echo "REFUSED #$PR: merge"; exit 1
-fi
-# env_prefix is environment only: NAME=value words, and never GH_REPO (gh would merge another repo than the read checks)
-read -ra PW <<<"$PREFIX"
-for w in "${PW[@]}"; do
-  if ! [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$ ]] || [ "${w%%=*}" = GH_REPO ]; then
-    echo "merge: FAIL merge.env_prefix holds only NAME=value words and never GH_REPO (found: $(show "$w"))"; echo "REFUSED #$PR: merge"; exit 1
-  fi
-done
+if ! why="$(cm_merge_line_check "$MCMD" "$PREFIX")"; then echo "merge: FAIL $(show "$why")"; echo "REFUSED #$PR: merge"; exit 1; fi
 # One merge.sh per PR at a time: $CM_HOME/merge-<org>-<repo>-<pr>.lock, a symlink to the holder's pid (creating a symlink is
 # atomic and fails when the name exists), removed on every exit. A run that does not get it touches nothing and leaves the
 # other run's lock alone, and names the pid and whether it still runs. A kill -9 leaves the link: remove it by hand.
