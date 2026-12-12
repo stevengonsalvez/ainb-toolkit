@@ -8,7 +8,8 @@
     "start": "node bootstrap.js",
     "test": "jest",
     "test:plugin": "bats tests/plugin",
-    "test:plugin:e2e": "bash tests/plugin/e2e-install.sh"
+    "test:plugin:e2e": "bash tests/plugin/e2e-install.sh",
+    "test:plugin:e2e:legacy": "bash tests/plugin/e2e-legacy-upgrade.sh"
   },
   "dependencies": {
     "inquirer": "^9.0.0",

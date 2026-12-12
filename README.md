@@ -1,4 +1,4 @@
-# ainb-toolkit: Portable AI-Agent Skills & Configs
+# plugly-toolkit: Portable AI-Agent Skills & Configs
 
 One canonical source. Many AI tools. Write a skill once, install it into
 Claude Code, Codex, Copilot, Gemini, Hermes, nanoclaw, Amazon Q, Cursor,
@@ -9,6 +9,52 @@ This repository is the **sole canonical home** for the skills, the legacy
 source by [`ainb`](https://github.com/stevengonsalvez/agents-in-a-box)
 (the Rust unit manager) and is installable directly by any SKILL.md-aware
 agent harness.
+
+## Renamed from ainb-toolkit
+
+This repository was `stevengonsalvez/ainb-toolkit`. GitHub redirects the old
+URL, and the old names keep working:
+
+| Old | New | What keeps working |
+|---|---|---|
+| `stevengonsalvez/ainb-toolkit` | `stevengonsalvez/plugly-toolkit` | old clone, apm and raw URLs redirect |
+| marketplace id `ainb-toolkit` | `plugly-toolkit` | `bootstrap.js` keeps updating plugins already registered as `<plugin>@ainb-toolkit`; fresh machines install `<plugin>@plugly-toolkit` |
+| `AINB_TOOLKIT_DIR` | `PLUGLY_TOOLKIT_DIR` | the old variable is still read; the checkout probe also tries `~/d/git/ainb-toolkit` |
+
+`bootstrap.js` needs no action: a plugin registered as `<plugin>@ainb-toolkit` is
+refreshed (`claude plugin marketplace update ainb-toolkit`) and updated in place,
+and a failure exits non-zero so a rerun retries it. The script reads the plugin
+registry first; one malformed registry entry (an odd id or scope) makes that read
+fail, so the script cannot tell what is installed, installs and updates nothing,
+and exits non-zero.
+That fails safe: fix or remove the entry and rerun. To move a machine to the new
+marketplace id yourself, keep the working copy until the new one is confirmed:
+
+Run it as one chain, so a failure stops before anything is removed:
+
+```bash
+claude plugin marketplace add stevengonsalvez/plugly-toolkit \
+  && claude plugin install godmode@plugly-toolkit \
+  && LIST="$(claude plugin list --json)" \
+  && printf '%s' "$LIST" | jq -es 'length == 1 and (.[0] | type == "array") and (.[0] | any(.[]; .id == "godmode@plugly-toolkit" and .enabled == true and .scope == "user"))' >/dev/null \
+  && claude plugin uninstall godmode@ainb-toolkit
+```
+
+The old copy is only uninstalled after the new marketplace is registered, the new
+plugin is installed, and the parsed registry shows that exact id enabled in the
+user scope. The listing is captured first, so a call that prints valid output and then fails
+does not pass either. Needs `jq`. If any step fails, the old
+`godmode@ainb-toolkit` is still installed and keeps working: nothing was removed,
+so fix the cause and rerun the chain, or keep using the old id with
+`claude plugin marketplace update ainb-toolkit && claude plugin update godmode@ainb-toolkit`.
+Never run the uninstall on its own first: a fresh
+`claude plugin marketplace add stevengonsalvez/ainb-toolkit` now registers the
+renamed manifest as `plugly-toolkit`, so the old id cannot be recreated once the
+old copy is gone.
+
+The `ainb` CLI, its `AINB_*` variables and the `test-ainb` skill belong to
+[agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) and are
+not renamed.
 
 ## Status
 
@@ -21,7 +67,7 @@ listed in [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change.
 
 | Repo | What it holds |
 |---|---|
-| **stevengonsalvez/ainb-toolkit** (this repo) | Canonical skills (`skills/`), agents (`agents/`), workflows, utilities, the `external-dependencies.yaml` manifest, the `bootstrap.js` legacy installer, and the generated `catalog.yaml`. |
+| **stevengonsalvez/plugly-toolkit** (this repo) | Canonical skills (`skills/`), agents (`agents/`), workflows, utilities, the `external-dependencies.yaml` manifest, the `bootstrap.js` legacy installer, and the generated `catalog.yaml`. |
 | [stevengonsalvez/agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) | The `ainb` TUI/CLI unit manager (Rust). Installs/browses skills from this repo as a pinned external source, generates the enriched `catalog-index.json` release asset, and ships the `reflect` plugin + `reflect-kb` retrieval CLI. |
 
 ---
@@ -37,8 +83,8 @@ home dirs:
 ainb skill browse "" --catalog ainb
 
 # Add this repo as a source, then install any skill
-ainb source add gh:stevengonsalvez/ainb-toolkit
-ainb skill install gh:stevengonsalvez/ainb-toolkit@main/skills/<name> --targets claude --yes
+ainb source add gh:stevengonsalvez/plugly-toolkit
+ainb skill install gh:stevengonsalvez/plugly-toolkit@main/skills/<name> --targets claude --yes
 
 # Verify + sync changes back to this repo
 ainb skill check
@@ -80,14 +126,14 @@ the root another way ships a generated `hooks/claude-codex-hooks.json` for apm (
 The flattened `skills/` and `agents/` trees are exposed as Nix packages:
 
 ```nix
-inputs.ainb-toolkit.url = "github:stevengonsalvez/ainb-toolkit";
+inputs.plugly-toolkit.url = "github:stevengonsalvez/plugly-toolkit";
 # ...
-skillsPkg = ainb-toolkit.packages.${system}.skills;   # $out/skills/<name>/...
-agentsPkg = ainb-toolkit.packages.${system}.agents;   # $out/agents/<cat>/...
+skillsPkg = plugly-toolkit.packages.${system}.skills;   # $out/skills/<name>/...
+agentsPkg = plugly-toolkit.packages.${system}.agents;   # $out/agents/<cat>/...
 ```
 
 ```bash
-nix build github:stevengonsalvez/ainb-toolkit#skills
+nix build github:stevengonsalvez/plugly-toolkit#skills
 ```
 
 ---
@@ -131,8 +177,8 @@ pattern: `skills/` stays bootstrap-synced; families migrate to plugins when
 touched):
 
 ```bash
-claude plugin marketplace add stevengonsalvez/ainb-toolkit
-claude plugin install godmode@ainb-toolkit
+claude plugin marketplace add stevengonsalvez/plugly-toolkit
+claude plugin install godmode@plugly-toolkit
 ```
 
 First migrant: **godmode** (hook-enforced status publishing, cross-machine
@@ -140,7 +186,7 @@ sidecar sync on `refs/godmode/<slug>`, single-driver lease). Details:
 `docs/godmode-plugin.md`. Updating own plugins: edit here, bump the version
 (all three provider manifests together; `claude plugin update` delivers ONLY
 on a version change, observed 2026-07-16), push, then
-`claude plugin update <name>@ainb-toolkit` on each machine.
+`claude plugin marketplace update <id>` then `claude plugin update <name>@<id>` on each machine, where `<id>` is the marketplace id you registered (`plugly-toolkit`, or `ainb-toolkit` on a machine not yet migrated).
 
 ## Repository layout
 

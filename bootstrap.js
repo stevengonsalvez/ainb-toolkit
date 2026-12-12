@@ -1296,7 +1296,7 @@ async function installReflectKb(tool, options = {}) {
         return result;
     }
     // The reflect plugin stays in the agents-in-a-box monorepo at
-    // plugins/reflect/ — it is NOT mirrored into ainb-toolkit (this repo).
+    // plugins/reflect/ — it is NOT mirrored into plugly-toolkit (this repo).
     // resolveReflectKbSource() already clones the monorepo to fetch reflect-kb,
     // so source the adapter from that same checkout. For an env-path override,
     // the monorepo root is the parent of the supplied reflect-kb dir.
@@ -1532,7 +1532,7 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
     }
 
     // Flattened layout: skills/agents/utilities/workflows live at the repo
-    // root in ainb-toolkit (the standalone home), so the package base IS
+    // root in plugly-toolkit (the standalone home), so the package base IS
     // __dirname — there is no nested `packages/` directory anymore.
     const packagesDir = __dirname;
     let totalFilesCopied = 0;
@@ -1683,12 +1683,78 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                     if (claudePlugins.length > 0) {
                         scriptLines.push('echo "Installing Claude plugins..."');
                         scriptLines.push('');
-                        const marketplaces = new Set(claudePlugins.map(p => p.marketplace).filter(Boolean));
+                        // Plugins whose marketplace was renamed are handled per plugin below, so a
+                        // machine registered under the old id is not given a second registration.
+                        const renamed = claudePlugins.filter(p => p.legacy_marketplace_id && p.legacy_marketplace_id !== p.marketplace_id);
+                        const marketplaces = new Set(claudePlugins.filter(p => !renamed.includes(p)).map(p => p.marketplace).filter(Boolean));
                         for (const m of marketplaces) {
                             scriptLines.push(`claude plugin marketplace add ${m} 2>/dev/null || true`);
                         }
+                        if (renamed.length > 0) {
+                            const legacyId = renamed[0].legacy_marketplace_id;
+                            const newId = renamed[0].marketplace_id;
+                            // Every other plugin this marketplace ships is updated in place when it is
+                            // already registered, and never installed by this script.
+                            let shipped;
+                            const manifestPath = path.join(__dirname, '.claude-plugin', 'marketplace.json');
+                            try {
+                                shipped = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+                                    .plugins.map(x => x.name).filter(n => !renamed.some(p => p.name === n));
+                            } catch (e) {
+                                // Dropping the update-only plugins silently would leave them stale forever.
+                                throw Object.assign(new Error(`Cannot generate setup-external.sh: ${manifestPath} is missing or unreadable (${e.message})`), { generationFailure: true });
+                            }
+                            // The active registry (honours CLAUDE_CONFIG_DIR, lists every scope). An
+                            // unreadable or unrecognised registry is a failure, never "not installed".
+                            scriptLines.push('PLUGIN_FAILURES=0');
+                            scriptLines.push('if ! PLUGIN_REGISTRY="$(claude plugin list --json)"; then');
+                            scriptLines.push('  echo "ERROR: cannot read the Claude plugin registry; renamed plugins left unchanged" >&2');
+                            scriptLines.push('  PLUGIN_REGISTRY=""; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1))');
+                            scriptLines.push('fi');
+                            scriptLines.push('# Prints exactly "present" or "absent" and exits 0 only after validating every registry entry;');
+                            scriptLines.push('# returns 0 = installed (any non-session scope), 3 = absent, 2 = anything else (unreadable or malformed registry,');
+                            scriptLines.push('# a probe that crashed, a launcher that exited without running it, unexpected output).');
+                            scriptLines.push('plugin_registered() {');
+                            scriptLines.push('  local out');
+                            scriptLines.push('  [ -n "$PLUGIN_REGISTRY" ] || return 2');
+                            scriptLines.push('  out="$(printf \'%s\' "$PLUGIN_REGISTRY" | node -e \'try{const l=JSON.parse(require("fs").readFileSync(0,"utf8"));const scopes=["user","project","local","managed","session"];const ok=p=>p&&typeof p.id==="string"&&/^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p.id)&&scopes.includes(p.scope);if(!Array.isArray(l)||!l.every(ok))process.exit(2);console.log(l.some(p=>p.id===process.argv[1]&&p.scope!=="session")?"present":"absent")}catch(e){process.exit(2)}\' "$1")" || return 2');
+                            scriptLines.push('  case "$out" in present) return 0 ;; absent) return 3 ;; *) return 2 ;; esac');
+                            scriptLines.push('}');
+                            scriptLines.push('# refresh each marketplace once, then update the plugin registered under it in place');
+                            scriptLines.push('REFRESHED=" "');
+                            scriptLines.push('refresh_update() {');
+                            scriptLines.push('  case "$REFRESHED" in');
+                            scriptLines.push('    *" $2 "*) ;;');
+                            scriptLines.push('    *) claude plugin marketplace update "$2" \\');
+                            scriptLines.push('         || { echo "ERROR: marketplace $2 did not refresh; $1 left unchanged. Rerun this script to retry (see README: Renamed from ainb-toolkit)" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); return 0; }');
+                            scriptLines.push('       REFRESHED="$REFRESHED$2 " ;;');
+                            scriptLines.push('  esac');
+                            scriptLines.push('  claude plugin update "$1@$2" \\');
+                            scriptLines.push('    || { echo "ERROR: $1@$2 did not update; your existing copy is untouched. Rerun this script to retry (see README: Renamed from ainb-toolkit)" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); }');
+                            scriptLines.push('}');
+                            scriptLines.push('# update_registered <plugin> <install-if-absent 0|1>');
+                            scriptLines.push('update_registered() {');
+                            scriptLines.push(`  local old=0 new=0 handled=0`);
+                            scriptLines.push(`  plugin_registered "$1@${legacyId}" || old=$?`);
+                            scriptLines.push(`  plugin_registered "$1@${newId}" || new=$?`);
+                            scriptLines.push('  # only an explicit "absent" (3) on BOTH ids may lead to a fresh install');
+                            scriptLines.push('  case "$old:$new" in');
+                            scriptLines.push('    0:0|0:3|3:0|3:3) ;;');
+                            scriptLines.push('    *) echo "ERROR: cannot tell whether $1 is installed (probe exit $old/$new); left unchanged" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); return 0 ;;');
+                            scriptLines.push('  esac');
+                            scriptLines.push(`  [ "$old" = 0 ] && { handled=1; refresh_update "$1" ${legacyId}; }`);
+                            scriptLines.push(`  [ "$new" = 0 ] && { handled=1; refresh_update "$1" ${newId}; }`);
+                            scriptLines.push('  if [ "$handled" = 0 ] && [ "$2" = 1 ]; then');
+                            scriptLines.push(`    claude plugin marketplace add ${renamed[0].marketplace} && claude plugin install "$1@${newId}" && claude plugin update "$1@${newId}" \\`);
+                            scriptLines.push(`      || { echo "ERROR: $1@${newId} did not install; rerun this script" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); }`);
+                            scriptLines.push('  fi');
+                            scriptLines.push('}');
+                            for (const p of renamed) scriptLines.push(`update_registered ${p.name} 1`);
+                            for (const name of shipped) scriptLines.push(`update_registered ${name} 0`);
+                        }
                         scriptLines.push('');
                         for (const p of claudePlugins) {
+                            if (renamed.includes(p)) continue;
                             // Scoped install: bare `plugin install <name>` is ambiguous across
                             // many registered marketplaces; update refreshes already-installed
                             // machines (install alone no-ops when present).
@@ -1840,11 +1906,16 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                         scriptLines.push('');
                     }
 
+                    scriptLines.push('if [ "${PLUGIN_FAILURES:-0}" -ne 0 ]; then');
+                    scriptLines.push('  echo "ERROR: ${PLUGIN_FAILURES} plugin step(s) failed; rerun this script to retry" >&2');
+                    scriptLines.push('  exit 1');
+                    scriptLines.push('fi');
                     scriptLines.push('echo "✓ External dependencies installed!"');
                     config._externalDepsScript = scriptLines.join('\n');
                     config._externalDepsCount = applicableDeps.length;
                 }
             } catch (err) {
+                if (err && err.generationFailure) throw err;   // never ship a script that silently omits plugins
                 // Silently ignore manifest parse errors
             }
         }

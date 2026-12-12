@@ -3,7 +3,7 @@ version: 0.1.0
 description: Quality engineering agent pack. Ships four testing skills, four testing agents (including the three first-party Playwright agents), and three testing instructions to GitHub Copilot and Claude Code.
 author: stevengonsalvez
 license: MIT
-repository: https://github.com/stevengonsalvez/ainb-toolkit
+repository: https://github.com/stevengonsalvez/plugly-toolkit
 keywords: [testing, qe, playwright, quality]
 
 # hybrid: the skills install natively AND the instructions compile into the

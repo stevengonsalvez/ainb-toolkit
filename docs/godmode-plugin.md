@@ -1,7 +1,7 @@
 # godmode plugin
 
 The autonomous product factory, packaged as the first plugin of the
-ainb-toolkit in-repo marketplace. Three things the plugin adds over the old
+plugly-toolkit in-repo marketplace. Three things the plugin adds over the old
 bootstrap-synced skill: hooks OWN the status surface (unskippable), run state
 syncs across machines on a dedicated git ref, and a single-driver lease stops
 two sessions driving one programme.
@@ -14,9 +14,9 @@ CLI's plugin cache).
 
 | Provider | Command |
 |---|---|
-| Claude Code | `claude plugin marketplace add stevengonsalvez/ainb-toolkit && claude plugin install godmode@ainb-toolkit` |
-| Codex | `codex plugin marketplace add stevengonsalvez/ainb-toolkit && codex plugin add godmode@ainb-toolkit` (reads the same `.claude-plugin/marketplace.json`; shares `hooks/hooks.json` by convention) |
-| Copilot CLI | `copilot plugin marketplace add stevengonsalvez/ainb-toolkit && copilot plugin install godmode@ainb-toolkit` (reads `.github/plugin/marketplace.json`; uses `hooks/copilot-hooks.json`) |
+| Claude Code | `claude plugin marketplace add stevengonsalvez/plugly-toolkit && claude plugin install godmode@plugly-toolkit` |
+| Codex | `codex plugin marketplace add stevengonsalvez/plugly-toolkit && codex plugin add godmode@plugly-toolkit` (reads the same `.claude-plugin/marketplace.json`; shares `hooks/hooks.json` by convention) |
+| Copilot CLI | `copilot plugin marketplace add stevengonsalvez/plugly-toolkit && copilot plugin install godmode@plugly-toolkit` (reads `.github/plugin/marketplace.json`; uses `hooks/copilot-hooks.json`) |
 
 Each `marketplace add` also accepts a local path instead of `owner/repo` for
 testing an unmerged checkout. Driving requires provider capability: Claude uses

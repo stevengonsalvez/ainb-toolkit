@@ -25,7 +25,7 @@ without weakening what they check.
 ## Install
 
 ```console
-$ apm install https://github.com/stevengonsalvez/ainb-toolkit --path packages/test-writer-pack
+$ apm install https://github.com/stevengonsalvez/plugly-toolkit --path packages/test-writer-pack
 ```
 
 Targets are pinned to `copilot` and `claude`. Install for one of them with

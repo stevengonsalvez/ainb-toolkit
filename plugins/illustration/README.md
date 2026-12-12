@@ -48,7 +48,7 @@ A continuous `illustration:popa` sketchnote storyboard explaining agents-in-a-bo
 ![19](assets/agents-in-a-box-series-popa/19-beads.png)
 **20  -  Code review** · multi-agent review of a diff/PR, inline comments, `--format json`
 ![20](assets/agents-in-a-box-series-popa/20-code-review.png)
-**21  -  Skills on tap** · the ainb-toolkit slash-skills
+**21  -  Skills on tap** · the plugly-toolkit slash-skills
 ![21](assets/agents-in-a-box-series-popa/21-toolkit-skills.png)
 **22  -  Take your shot** · all local, open source, yours
 ![22](assets/agents-in-a-box-series-popa/22-finale.png)

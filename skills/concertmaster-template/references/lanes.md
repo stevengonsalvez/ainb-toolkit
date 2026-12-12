@@ -824,7 +824,10 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    post itself for this round, and `scripts/review-verdict.sh` counts only the comments whose ids it journaled. Record the ids of the findings comment and the machine line you posted in your lane journal
    (`scripts/lane-journal.sh append <journal_lane> "review #<pr> <sha12> findings=<id> line=<id> [unavailable=<id>]"`) and merge
    only on those: `<journal_lane>` is the lane `review.journal_lane` names (default pr-sweeper), one entry per head, both
-   `findings=` and `line=` in it, nothing else, each field once. A machine line the entry's `line=` does not name is
+   `findings=` and `line=` in it, nothing else, each field once. Write the entry in exactly that text (single spaces,
+   `findings=`, then `line=`, then `unavailable=`): a row in any other form is not an entry and is ignored (the
+   verdict prints a WARNING line for it), so after a typo an older exact entry for this head still decides, and with
+   none nothing counts: append the exact one at once. A machine line the entry's `line=` does not name is
    ignored, a CHANGES_REQUESTED included, so journal the line you decided on. Your group worker that reviews a collaborator's PR posts under the fleet account and you journal its ids.
    Never edit a comment you journaled: an edited comment never counts; post a new one and journal a new entry. Trust
    limit: any process running as the same OS user can append to that journal, so the rule holds against lanes that follow

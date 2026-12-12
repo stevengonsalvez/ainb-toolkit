@@ -1,7 +1,7 @@
 # Security policy
 
 Report suspected vulnerabilities through [GitHub private vulnerability
-reporting](https://github.com/stevengonsalvez/ainb-toolkit/security/advisories/new).
+reporting](https://github.com/stevengonsalvez/plugly-toolkit/security/advisories/new).
 Do not open a public issue for a potential security vulnerability.
 
 Include affected paths, reproduction steps, impact, and any safe mitigation.
