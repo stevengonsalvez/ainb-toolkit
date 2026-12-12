@@ -23,7 +23,11 @@ URL, and the old names keep working:
 
 `bootstrap.js` needs no action: a plugin registered as `<plugin>@ainb-toolkit` is
 refreshed (`claude plugin marketplace update ainb-toolkit`) and updated in place,
-and a failure exits non-zero so a rerun retries it. To move a machine to the new
+and a failure exits non-zero so a rerun retries it. The script reads the plugin
+registry first; one malformed registry entry (an odd id or scope) makes that read
+fail, so the script cannot tell what is installed, installs and updates nothing,
+and exits non-zero.
+That fails safe: fix or remove the entry and rerun. To move a machine to the new
 marketplace id yourself, keep the working copy until the new one is confirmed:
 
 Run it as one chain, so a failure stops before anything is removed:
