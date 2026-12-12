@@ -24,9 +24,10 @@
 # gate reading that is empty, failed or for another head.
 # Each pass is one `gh pr view` (hard rule 19: --interval defaults to 180 s and may not be under 60), plus one bounded
 # review-verdict.sh call once the checks are finished. A failed gh call is retried next pass, never in a loop.
-# --max: default 1800 s, at most 3600 s; the deadline is checked before every read.
+# --max: default 1800 s, at most 3600 s; the deadline is checked before every read after the first.
 # Liveness: every pass writes `<epoch> <interval> <pid>` to $CM_HOME/watch/pr-<pr>.alive (scripts/watch-check.sh); a
-# terminal state removes it, a timeout leaves it to age into WATCH DEAD.
+# terminal state removes it, a timeout leaves it to age into WATCH DEAD. The stamp is written to a new file and renamed
+# over the old name (a symlink there is replaced, never followed); $CM_HOME/watch must be a real directory (mode 0700).
 # Exit: 0 a terminal state; 1 error; 3 timeout; 2 usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -47,14 +48,21 @@ done
 [ "$INTERVAL" -ge "${CM_PR_WATCH_MIN_INTERVAL:-60}" ] || { cm_warn "pr-watch.sh: --interval under 60 s spends the shared GitHub budget (hard rule 19)"; exit 2; }
 SLUG="$CM_ORG/$CM_REPO"
 AUTHORS="$(cm_cfg_json '.merge.in_session_review_authors | arrays' '[]')"
+umask 077
 DIR="$CM_HOME/watch"; mkdir -p "$DIR" || exit 1
-start="$(date +%s)"; pending="no read yet"
+[ -d "$DIR" ] && [ ! -L "$DIR" ] || { cm_warn "pr-watch.sh: $DIR is not a directory (a symlink is refused)"; exit 1; }
+# the stamp goes to a new file first (mktemp never follows a link), then is renamed over the name
+stamp() { local t; t="$(mktemp "$DIR/.pr-$PR.alive.XXXXXX")" && printf '%s %s %s\n' "$(date +%s)" "$INTERVAL" "$$" > "$t" && mv -f -- "$t" "$DIR/pr-$PR.alive"; }
+pending="no read yet"
 # a repo with no CI (merge.per_repo.<repo>.wait_for_checks: false) is finished with no check at all
 WAIT_CHECKS="$(cm_cfg_json ".merge.per_repo[\"$CM_REPO\"].wait_for_checks | tostring" '"true"')"
-finish() { rm -f -- "$DIR/pr-$PR.alive"; echo "$1"; exit "${2:-0}"; }   # a terminal state: the stamp goes with the watch
+finish() { printf '%s\n' "$1" || exit 1; rm -f -- "$DIR/pr-$PR.alive"; exit "${2:-0}"; }   # a terminal state: the stamp goes with the watch, only once the line is out (a failed print keeps it, exit 1)
+start="$(date +%s)"; first=1
 while :; do
-  [ $(( $(date +%s) - start )) -le "$MAX" ] || { echo "timeout $pending"; exit 3; }
-  printf '%s %s %s\n' "$(date +%s)" "$INTERVAL" "$$" > "$DIR/pr-$PR.alive"
+  # the first pass always reads (--max 0 is one pass, however slow the setup); later ones only before the deadline
+  [ "$first" = 1 ] || [ $(( $(date +%s) - start )) -le "$MAX" ] || { echo "timeout $pending"; exit 3; }
+  first=0
+  stamp
   if v="$(cm_timeout "${CM_GH_TIMEOUT:-60}" gh pr view "$PR" -R "$SLUG" --json state,headRefOid,statusCheckRollup,comments 2>/dev/null)" \
      && jq -e '.state | type == "string"' >/dev/null 2>&1 <<<"$v"; then
     state="$(jq -r '.state' <<<"$v")"; cur="$(jq -r '.headRefOid // ""' <<<"$v")"
@@ -70,17 +78,24 @@ while :; do
         | "\(length) \(map(select(.fin)) | length) \(map(select(.ok)) | length) \(map(select(.fin | not) | select(.q | not)) | length) \(map(select(.q)) | length)"' <<<"$v" 2>/dev/null)
       fin=0; waived=0
       # an element that is not an object, a status context with no state, or a failed read: never a finished rollup
-      if ! [[ "${total:-}" =~ ^[0-9]+$ && "${ndone:-}" =~ ^[0-9]+$ && "${ok:-}" =~ ^[0-9]+$ && "${queued:-}" =~ ^[0-9]+$ ]] \
+      if ! [[ "${total:-}" =~ ^[0-9]+$ && "${ndone:-}" =~ ^[0-9]+$ && "${ok:-}" =~ ^[0-9]+$ && "${queued:-}" =~ ^[0-9]+$ && "${nq:-}" =~ ^[0-9]+$ ]] \
          || [ "$total" != "$(jq '.statusCheckRollup | length' <<<"$v" 2>/dev/null)" ] \
          || jq -e '[.statusCheckRollup[] | select(.__typename == "StatusContext" and ((.state // "") == ""))] | length > 0' >/dev/null 2>&1 <<<"$v"; then
         pending="the check rollup is unreadable"
       elif [ "$total" = 0 ]; then [ "$WAIT_CHECKS" = '"false"' ] && fin=1 || pending="no check has started at $HEAD yet"
       elif [ "$ndone" = "$total" ]; then fin=1
       elif [ "$queued" = 0 ]; then
-        # only QUEUED runs left: waived only on a positive signal from the evidence command (billing mode at this head, as
-        # many never-start runs as queued ones, and no check, API or evaluation failure among its reasons)
+        # only QUEUED runs left: waived only on a positive signal from the evidence command (billing mode at this head, every
+        # queued run's id among its never-start runs, and no check, API or evaluation failure among its reasons)
         ev="$(cm_timeout "${CM_GH_TIMEOUT:-60}" "$HERE/pr-evidence.sh" "$PR" "$HEAD" --json 2>/dev/null </dev/null)" || true
-        if jq -e --arg h "$HEAD" --argjson nq "$nq" '.mode == "billing" and .head == $h and ((.neverstart | arrays | length) >= $nq)
+        # the queued runs by their check-run id, picked by the same rule that counted nq (the details url is this repo's
+        # https://github.com/<org>/<repo>/actions/runs/<run>/job/<id>, as pr-evidence.sh reads it); a queued run with no
+        # such url cannot be waived (one id, or "none", per queued run: the same select as nq, so none is skipped)
+        qids="$(jq -c --arg slug "$(tr '[:upper:]' '[:lower:]' <<<"$SLUG")" '[.statusCheckRollup[] | objects | select(.__typename != "StatusContext" and (.status // "") == "QUEUED")
+                 | ((.detailsUrl // "") | strings | capture("\\Ahttps://github\\.com/(?<r>[^/]+/[^/]+)/actions/runs/[0-9]+/job/(?<id>[0-9]+)(\\?.*)?\\z")?
+                    | select((.r | ascii_downcase) == $slug) | .id | tonumber) // "none"]' <<<"$v" 2>/dev/null)" || qids='["none"]'
+        if jq -e --arg h "$HEAD" --argjson q "$qids" '.mode == "billing" and .head == $h
+             and ($q | length > 0) and ($q | all(type == "number")) and ((.neverstart | arrays) as $n | $q | all(. as $i | $n | index($i)))
              and (.reasons | type == "array") and ([.reasons[] | select((type != "string") or startswith("checks-") or startswith("api-error") or . == "evaluation-failed")] | length == 0)' \
              >/dev/null 2>&1 <<<"$ev"; then fin=1; waived=1
         else pending="checks $ndone/$total finished (the rest queued)"; fi
@@ -108,7 +123,8 @@ while :; do
           if [ -z "$rv" ]; then pending="the gate's reading at $HEAD (it read nothing usable)"
           # "ready" only when the gate passes (exit 0, a passing pair) AND every check passed or was waived
           elif [ "$rvrc" = 0 ] && case "$rv" in "CLEAN codex=APPROVED "*|"MINOR codex=APPROVED "*|"CLEAN codex=DEGRADED "*|"MINOR codex=DEGRADED "*) true ;; *) false ;; esac; then
-            if [ "$ok" = "$total" ] || [ "$waived" = 1 ]; then finish "ready checks=$ok/$total review=$rv"
+            # every check passed, or every one that is not a waived never-start run passed
+            if [ "$ok" = "$total" ] || { [ "$waived" = 1 ] && [ $((ok + nq)) = "$total" ]; }; then finish "ready checks=$ok/$total review=$rv"
             else finish "checks-red checks=$ok/$total review=$rv"; fi
           else finish "review-posted checks=$ok/$total review=$rv"; fi
         else pending="review of record at $HEAD"; fi
