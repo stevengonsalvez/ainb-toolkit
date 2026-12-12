@@ -1683,29 +1683,50 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                     if (claudePlugins.length > 0) {
                         scriptLines.push('echo "Installing Claude plugins..."');
                         scriptLines.push('');
-                        const marketplaces = new Set(claudePlugins.map(p => p.marketplace).filter(Boolean));
+                        // Plugins whose marketplace was renamed are handled per plugin below, so a
+                        // machine registered under the old id is not given a second registration.
+                        const renamed = claudePlugins.filter(p => p.legacy_marketplace_id && p.legacy_marketplace_id !== p.marketplace_id);
+                        const marketplaces = new Set(claudePlugins.filter(p => !renamed.includes(p)).map(p => p.marketplace).filter(Boolean));
                         for (const m of marketplaces) {
                             scriptLines.push(`claude plugin marketplace add ${m} 2>/dev/null || true`);
                         }
+                        if (renamed.length > 0) {
+                            // The active registry (honours CLAUDE_CONFIG_DIR, lists every scope). An
+                            // unreadable registry is a failure, never "not installed".
+                            scriptLines.push('PLUGIN_FAILURES=0');
+                            scriptLines.push('if ! PLUGIN_REGISTRY="$(claude plugin list --json)"; then');
+                            scriptLines.push('  echo "ERROR: cannot read the Claude plugin registry; renamed plugins left unchanged" >&2');
+                            scriptLines.push('  PLUGIN_REGISTRY=""; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1))');
+                            scriptLines.push('fi');
+                            scriptLines.push('# exit 0 = installed (any non-session scope), 1 = not installed, 2 = registry unreadable');
+                            scriptLines.push('plugin_registered() {');
+                            scriptLines.push('  [ -n "$PLUGIN_REGISTRY" ] || return 2');
+                            scriptLines.push('  printf \'%s\' "$PLUGIN_REGISTRY" | node -e \'try{const l=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(l.some(p=>p.id===process.argv[1]&&p.scope!=="session")?0:1)}catch(e){process.exit(2)}\' "$1"');
+                            scriptLines.push('}');
+                        }
                         scriptLines.push('');
                         for (const p of claudePlugins) {
-                            // Scoped install: bare `plugin install <name>` is ambiguous across
-                            // many registered marketplaces; update refreshes already-installed
-                            // machines (install alone no-ops when present).
                             const mktId = p.marketplace_id || `${p.name}-marketplace`;
-                            const legacyId = p.legacy_marketplace_id;
-                            if (legacyId && legacyId !== mktId) {
-                                // Renamed marketplace: a machine still registered under the old id
-                                // keeps updating through it. Migrate with:
-                                //   claude plugin uninstall <name>@<old> && claude plugin install <name>@<new>
-                                scriptLines.push(`if grep -q '"${p.name}@${legacyId}"' "\${HOME}/.claude/plugins/installed_plugins.json" 2>/dev/null; then`);
-                                scriptLines.push(`  claude plugin update ${p.name}@${legacyId} || true`);
+                            if (renamed.includes(p)) {
+                                const legacyId = p.legacy_marketplace_id;
+                                // Machine still registered under the pre-rename id: refresh that marketplace
+                                // (update alone sees the stale clone), then update in place. A failure is
+                                // reported and the script exits non-zero, so a rerun retries it.
+                                scriptLines.push(`reg=0; plugin_registered "${p.name}@${legacyId}" || reg=$?`);
+                                scriptLines.push('if [ "$reg" = 0 ]; then');
+                                scriptLines.push(`  claude plugin marketplace update ${legacyId} && claude plugin update ${p.name}@${legacyId} \\`);
+                                scriptLines.push(`    || { echo "ERROR: ${p.name}@${legacyId} did not update; rerun this script, or migrate: claude plugin uninstall ${p.name}@${legacyId} && claude plugin install ${p.name}@${mktId}" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); }`);
+                                scriptLines.push('elif [ "$reg" = 1 ]; then');
+                                scriptLines.push(`  claude plugin marketplace add ${p.marketplace} && claude plugin install ${p.name}@${mktId} && claude plugin update ${p.name}@${mktId} \\`);
+                                scriptLines.push(`    || { echo "ERROR: ${p.name}@${mktId} did not install; rerun this script" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); }`);
                                 scriptLines.push('else');
-                                scriptLines.push(`  claude plugin install ${p.name}@${mktId} || true`);
-                                scriptLines.push(`  claude plugin update ${p.name}@${mktId} || true`);
+                                scriptLines.push(`  echo "ERROR: cannot tell whether ${p.name}@${legacyId} is installed; left unchanged" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1))`);
                                 scriptLines.push('fi');
                                 continue;
                             }
+                            // Scoped install: bare `plugin install <name>` is ambiguous across
+                            // many registered marketplaces; update refreshes already-installed
+                            // machines (install alone no-ops when present).
                             scriptLines.push(`claude plugin install ${p.name}@${mktId} || true`);
                             scriptLines.push(`claude plugin update ${p.name}@${mktId} || true`);
                         }
@@ -1853,6 +1874,10 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                         scriptLines.push('');
                     }
 
+                    scriptLines.push('if [ "${PLUGIN_FAILURES:-0}" -ne 0 ]; then');
+                    scriptLines.push('  echo "ERROR: ${PLUGIN_FAILURES} plugin step(s) failed; rerun this script to retry" >&2');
+                    scriptLines.push('  exit 1');
+                    scriptLines.push('fi');
                     scriptLines.push('echo "✓ External dependencies installed!"');
                     config._externalDepsScript = scriptLines.join('\n');
                     config._externalDepsCount = applicableDeps.length;
