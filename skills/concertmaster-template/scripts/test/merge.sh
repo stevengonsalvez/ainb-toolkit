@@ -381,9 +381,11 @@ cfg "" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$CP/merge.sh" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && [ "$(cat "$ROOT/pe.args" 2>/dev/null)" = "12 $H --json" ] && pass "an empty evidence setting runs pr-evidence.sh {pr} {head} --json" || fail "default evidence" "rc=$RC args=$(cat "$ROOT/pe.args" 2>&1) $OUT"
 # credentials beyond GitHub tokens are masked, and an escape sequence inside a token cannot split it past the mask
+# fake AWS key ids, joined at run time so no key-shaped literal sits in this file (nothing to rotate)
+AWS_AK="AKI""AABCDEFGHIJKLMNOP"; AWS_AS="ASI""AQRSTUVWXYZABCDEF"
 cat > "$ROOT/bin/creds.sh" <<CREDS
 #!/usr/bin/env bash
-printf 'a Authorization: Bearer s3cr3tvalue1 b https://bob:pw0rd99@tail5ecret@git.example.com/x c x-access-token:tok9secret@h d AKIAABCDEFGHIJKLMNOP e ghp_\033[0mabcdefghijklmnop0123 f authorization: bearer s3cr3tvalue2 g ASIAQRSTUVWXYZABCDEF h GH_TOKEN=v1.s3cr3tvalue3 end\n'
+printf 'a Authorization: Bearer s3cr3tvalue1 b https://bob:pw0rd99@tail5ecret@git.example.com/x c x-access-token:tok9secret@h d $AWS_AK e ghp_\033[0mabcdefghijklmnop0123 f authorization: bearer s3cr3tvalue2 g $AWS_AS h GH_TOKEN=v1.s3cr3tvalue3 end\n'
 exit 1
 CREDS
 chmod +x "$ROOT/bin/creds.sh"
@@ -399,7 +401,7 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
   && pass "an Authorization with tabs, one inside JSON, a lower-case *_token=, a url password with no user and a token with a control byte inside are masked" || fail "creds2" "rc=$RC $OUT"
 cfg "bash $ROOT/bin/creds.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue[123]|pw0rd99|tail5ecret|tok9secret|AKIAABCDEFGHIJKLMNOP|ASIAQRSTUVWXYZABCDEF|abcdefghijklmnop0123' <<<"$OUT" && grep -q 'Bearer \*\*\*' <<<"$OUT" && grep -q 'bob:\*\*\*@' <<<"$OUT" \
+[ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue[123]|pw0rd99|tail5ecret|tok9secret|'"$AWS_AK|$AWS_AS"'|abcdefghijklmnop0123' <<<"$OUT" && grep -q 'Bearer \*\*\*' <<<"$OUT" && grep -q 'bob:\*\*\*@' <<<"$OUT" \
   && pass "bearer headers in any case, a url password holding @, an x-access-token, a GH_TOKEN value, AWS key ids and a token split by an escape are masked" || fail "creds" "rc=$RC $OUT"
 READY_V="$TOK"; evout "$TOK"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
