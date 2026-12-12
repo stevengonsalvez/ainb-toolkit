@@ -33,7 +33,7 @@ export GIT_CONFIG_NOSYSTEM=1
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # --- sources: the real pre-rename revision, the renamed tree, newer releases ------
-# PIN is the last main commit before the rename (#264): its manifest, plugin sources and
+# PIN is the last main commit before the rename merged (#265; the rename itself is #264): its manifest, plugin sources and
 # external dependencies are exactly what shipped under the old name.
 PIN=1d58c802fa7de5fb1b9b531a435c7ba2775f9840
 SRC="$SB/src"; mkdir -p "$SRC/legacy" "$SRC/renamed"
@@ -64,8 +64,13 @@ else
     mkdir -p "$SRC/$tree/plugins/brag/.claude-plugin"
     echo '{"name":"brag","version":"0.3.0","description":"sandbox stand-in for the external brag plugin"}' \
       > "$SRC/$tree/plugins/brag/.claude-plugin/plugin.json" || fail "brag stand-in"
-    jq '(.plugins[] | select(.name == "brag") | .source) = "./plugins/brag"' "$SRC/$tree/.claude-plugin/marketplace.json" \
-      > "$SB/m.json" && mv "$SB/m.json" "$SRC/$tree/.claude-plugin/marketplace.json" || fail "brag manifest rewrite"
+    manifest="$SRC/$tree/.claude-plugin/marketplace.json"
+    jq -e '[.plugins[] | select(.name == "brag")] | length == 1' "$manifest" >/dev/null \
+      || fail "the $tree manifest must list exactly one brag entry before the stand-in rewrite"
+    jq '(.plugins[] | select(.name == "brag") | .source) = "./plugins/brag"' "$manifest" \
+      > "$SB/m.json" && mv "$SB/m.json" "$manifest" || fail "brag manifest rewrite"
+    jq -e '[.plugins[] | select(.name == "brag") | .source] == ["./plugins/brag"]' "$manifest" >/dev/null \
+      || fail "the $tree brag source was not rewritten to the stand-in"
   done
 fi
 
@@ -192,26 +197,32 @@ for plugin in $PLUGINS; do
   [ "$(cat "$SB/oldver/$plugin")" != 9.9.9 ] || fail "$plugin legacy version is already the new one"
 done
 # A fresh claude session (a zero-cost local command) reports which plugins it actually loaded.
-loaded_plugins() { # one "source|version" line per plugin the session loaded
-  (cd "$HOME" && ${TIMEOUT:+"$TIMEOUT" 60} claude -p "/reload-plugins" --output-format stream-json --verbose 2>/dev/null) \
-    | jq -r 'select(.type == "system" and .subtype == "init") | .plugins[] | "\(.source)|\(.version // "")"' \
-    || fail "a fresh claude session did not report its loaded plugins"
+loaded_plugins() { # one "source|version" line per plugin the session loaded; non-zero if the session fails
+  local out lines
+  # The claude status is checked on its own: a pipe would hide it behind jq's.
+  out="$(cd "$HOME" && ${TIMEOUT:+"$TIMEOUT" 60} claude -p "/reload-plugins" --output-format stream-json --verbose 2>/dev/null)" \
+    || { echo "FAIL: a fresh claude session exited non-zero" >&2; return 1; }
+  lines="$(printf '%s\n' "$out" | jq -r 'select(.type == "system" and .subtype == "init") | .plugins[] | "\(.source)|\(.version // "")"')" \
+    || { echo "FAIL: the fresh session's output could not be parsed" >&2; return 1; }
+  [ -n "$lines" ] || { echo "FAIL: the fresh session reported no loaded plugins" >&2; return 1; }
+  printf '%s\n' "$lines"
 }
+BEFORE="$(loaded_plugins)" || fail "a fresh claude session did not report its loaded plugins before the upgrade"
 for plugin in $PLUGINS; do
-  grep -qx "$plugin@ainb-toolkit|$(cat "$SB/oldver/$plugin")" <<<"$(loaded_plugins)" || fail "$plugin is not loaded by a fresh session before the upgrade"
+  grep -Fqx "$plugin@ainb-toolkit|$(cat "$SB/oldver/$plugin")" <<<"$BEFORE" || fail "$plugin is not loaded by a fresh session before the upgrade"
 done
 publish "$SRC/renamed" "rename + newer plugins"
 generate_script
 run_setup ok
 [ "$RC" = 0 ] || { cat "$SB/out.log"; fail "legacy upgrade exited $RC"; }
-LOADED="$(loaded_plugins)"
+LOADED="$(loaded_plugins)" || fail "a fresh claude session did not report its loaded plugins after the upgrade"
 for plugin in $PLUGINS; do
   WANT="$(expected_version "$plugin")"
   [ "$(field_of "$plugin@ainb-toolkit" version)" = "$WANT" ] || fail "$plugin did not update from $(cat "$SB/oldver/$plugin") to $WANT"
   [ "$(field_of "$plugin@ainb-toolkit" enabled)" = true ] || fail "$plugin is not enabled after the upgrade"
   [ "$(count_of "$plugin")" = 1 ] || { echo "$REG" | jq -c '.[].id'; fail "$plugin is registered $(count_of "$plugin") times"; }
   claude plugin details "$plugin@ainb-toolkit" >/dev/null 2>&1 || fail "$plugin does not load after the upgrade"
-  grep -qx "$plugin@ainb-toolkit|$WANT" <<<"$LOADED" || { echo "$LOADED"; fail "a fresh session did not load $plugin $WANT"; }
+  grep -Fqx "$plugin@ainb-toolkit|$WANT" <<<"$LOADED" || { echo "$LOADED"; fail "a fresh session did not load $plugin $WANT"; }
   echo "  ok $plugin $(cat "$SB/oldver/$plugin") -> $WANT, enabled, loaded by a fresh session, one registration"
 done
 echo "PASS: all $(echo "$PLUGINS" | wc -l | tr -d ' ') shipped plugins upgraded under ainb-toolkit"
