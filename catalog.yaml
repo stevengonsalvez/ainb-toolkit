@@ -9,8 +9,8 @@
 #
 apiVersion: catalog/v1
 metadata:
-  name: ainb-toolkit
-  description: Filesystem-derived manifest of ainb-toolkit-owned skills, agents, workflows, and utilities
+  name: plugly-toolkit
+  description: Filesystem-derived manifest of plugly-toolkit-owned skills, agents, workflows, and utilities
   generator: bin/generate-catalog.sh
 
 components:
