@@ -2,13 +2,19 @@
 # Sandbox-HOME proof of the marketplace rename upgrade with the REAL Claude CLI.
 #
 # Registers the pre-rename marketplace (`ainb-toolkit`, github source
-# stevengonsalvez/ainb-toolkit) in a throwaway HOME, installs godmode from it,
-# then publishes the renamed manifest (`plugly-toolkit`) with a newer godmode and
-# runs the setup-external.sh that a full `node bootstrap.js` generated. Git
-# traffic for the GitHub sources is rewritten to a local repository, so nothing
-# touches the network or the real ~/.claude. Third-party plugin steps in the
-# script are shimmed to no-ops; every call that names a toolkit marketplace, and
-# `plugin list --json`, reaches the real CLI.
+# stevengonsalvez/ainb-toolkit) in a throwaway HOME, installs EVERY plugin the
+# marketplace ships from it, publishes the renamed manifest (`plugly-toolkit`)
+# with newer versions, then runs the setup-external.sh that a full
+# `node bootstrap.js` generated, INTACT (its own failure gate included).
+#
+# Isolation: git traffic for the GitHub sources is rewritten to a local
+# repository, HOME and CLAUDE_CONFIG_DIR are throwaway, so nothing touches the
+# network or the real config. Unrelated steps of the shipped script (third-party
+# plugins, npx skills, unrelated git clones) go through shims that no-op; every
+# claude call naming a toolkit marketplace, `plugin list --json`, and every git
+# call for a toolkit URL reaches the real tool. `brag` is shipped as an external
+# GitHub source in the manifest; the sandbox substitutes a local stand-in so it
+# can be seeded offline.
 #
 # Fails when the CLI is available and any scenario misbehaves. Skips only when
 # claude, jq, git or node is not installed.
@@ -19,26 +25,43 @@ for tool in claude jq git node; do
   command -v "$tool" >/dev/null 2>&1 || { echo "SKIP: $tool not available"; exit 0; }
 done
 REAL_CLAUDE="$(command -v claude)"
+REAL_GIT="$(command -v git)"
 
 SB="$(mktemp -d)"
 trap 'rm -rf "$SB"' EXIT
 export GIT_CONFIG_NOSYSTEM=1
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# --- local origin: legacy state, then renamed state with a newer godmode ---------
-mkdir -p "$SB/src-legacy" "$SB/src-renamed"
-git -C "$REPO_ROOT" archive HEAD | tar -x -C "$SB/src-legacy"
-git -C "$REPO_ROOT" archive HEAD | tar -x -C "$SB/src-renamed"
-jq '.name = "ainb-toolkit"' "$SB/src-legacy/.claude-plugin/marketplace.json" > "$SB/m.json" \
-  && mv "$SB/m.json" "$SB/src-legacy/.claude-plugin/marketplace.json"
-OLD_VER="$(jq -r .version "$SB/src-legacy/plugins/godmode/.claude-plugin/plugin.json")"
-NEW_VER="9.9.9"
-jq --arg v "$NEW_VER" '.version = $v' "$SB/src-renamed/plugins/godmode/.claude-plugin/plugin.json" > "$SB/p.json" \
-  && mv "$SB/p.json" "$SB/src-renamed/plugins/godmode/.claude-plugin/plugin.json"
+# --- sources: legacy state, renamed state, newer releases ------------------------
+SRC="$SB/src"; mkdir -p "$SRC/legacy" "$SRC/renamed"
+git -C "$REPO_ROOT" archive HEAD | tar -x -C "$SRC/legacy"
+git -C "$REPO_ROOT" archive HEAD | tar -x -C "$SRC/renamed"
+for tree in legacy renamed; do
+  # brag's real source is an external GitHub repo: use a local stand-in
+  mkdir -p "$SRC/$tree/plugins/brag/.claude-plugin"
+  echo '{"name":"brag","version":"0.3.0","description":"sandbox stand-in for the external brag plugin"}' \
+    > "$SRC/$tree/plugins/brag/.claude-plugin/plugin.json"
+  jq '(.plugins[] | select(.name == "brag") | .source) = "./plugins/brag"' "$SRC/$tree/.claude-plugin/marketplace.json" \
+    > "$SB/m.json" && mv "$SB/m.json" "$SRC/$tree/.claude-plugin/marketplace.json"
+done
+jq '.name = "ainb-toolkit"' "$SRC/legacy/.claude-plugin/marketplace.json" > "$SB/m.json" \
+  && mv "$SB/m.json" "$SRC/legacy/.claude-plugin/marketplace.json"
+PLUGINS="$(jq -r '.plugins[].name' "$SRC/legacy/.claude-plugin/marketplace.json")"
+[ "$(echo "$PLUGINS" | wc -l)" -ge 6 ] || fail "expected the six shipped plugins, got: $PLUGINS"
+
+set_versions() { # set_versions <tree> <version>: every shipped plugin manifest
+  local plugin file
+  for plugin in $PLUGINS; do
+    for file in "$1/plugins/$plugin/.claude-plugin/plugin.json" "$1/plugins/$plugin/plugin.json"; do
+      [ -f "$file" ] && { jq --arg v "$2" '.version = $v' "$file" > "$SB/p.json" && mv "$SB/p.json" "$file"; }
+    done
+  done
+}
+set_versions "$SRC/renamed" 9.9.9
 
 ORIGIN="$SB/origin.git"
 git init -q --bare "$ORIGIN"
-publish() { # publish <dir> <message>
+publish() { # publish <tree> <message>
   local work="$SB/work"; rm -rf "$work"; git clone -q "$ORIGIN" "$work" 2>/dev/null
   git -C "$work" checkout -q -B main
   find "$work" -mindepth 1 -maxdepth 1 -not -name .git -exec rm -rf {} +
@@ -52,6 +75,7 @@ publish() { # publish <dir> <message>
 new_home() { # new_home <name>: fresh HOME whose GitHub sources resolve to the local origin
   export HOME="$SB/home-$1"; mkdir -p "$HOME"
   export CLAUDE_CONFIG_DIR="$HOME/.claude"
+  local name url
   for name in ainb-toolkit plugly-toolkit; do
     for url in "https://github.com/stevengonsalvez/$name.git" "https://github.com/stevengonsalvez/$name"; do
       git config --global --add "url.file://$ORIGIN.insteadOf" "$url"
@@ -59,99 +83,139 @@ new_home() { # new_home <name>: fresh HOME whose GitHub sources resolve to the l
   done
 }
 
-make_shim() { # make_shim <mode>: ok | list-fails | update-fails
+make_shims() { # make_shims <mode>: ok | list-fails | list-malformed | update-fails
   mkdir -p "$SB/shim"
   cat > "$SB/shim/claude" <<SHIM
 #!/usr/bin/env bash
+mode="$1"
 case "\$*" in
-  "plugin list --json") [ "$1" = list-fails ] && { echo "boom" >&2; exit 1; }; exec "$REAL_CLAUDE" "\$@" ;;
-  *"plugin marketplace update"*toolkit*|*"plugin update"*toolkit*) [ "$1" = update-fails ] && { echo "boom" >&2; exit 1; }; exec "$REAL_CLAUDE" "\$@" ;;
+  "plugin list --json")
+    [ "\$mode" = list-fails ] && { echo "boom" >&2; exit 1; }
+    [ "\$mode" = list-malformed ] && { echo '[{"name":"godmode","scope":"user"}]'; exit 0; }
+    exec "$REAL_CLAUDE" "\$@" ;;
+  *"plugin marketplace update"*toolkit*|*"plugin update"*toolkit*)
+    [ "\$mode" = update-fails ] && { echo "boom" >&2; exit 1; }
+    exec "$REAL_CLAUDE" "\$@" ;;
   *toolkit*) exec "$REAL_CLAUDE" "\$@" ;;
   *) exit 0 ;;
 esac
 SHIM
-  chmod +x "$SB/shim/claude"
+  cat > "$SB/shim/npx" <<'SHIM'
+#!/usr/bin/env bash
+exit 0
+SHIM
+  cat > "$SB/shim/git" <<SHIM
+#!/usr/bin/env bash
+case " \$* " in *" clone "*) case "\$*" in *toolkit*) ;; *) exit 0 ;; esac ;; esac
+exec "$REAL_GIT" "\$@"
+SHIM
+  chmod +x "$SB/shim/claude" "$SB/shim/npx" "$SB/shim/git"
 }
 
-generate_script() { # full bootstrap into $HOME, then keep the script through its plugin section
+generate_script() { # a full bootstrap into the sandbox HOME; the shipped script is used unmodified
   (cd "$REPO_ROOT" && node bootstrap.js --tool=claude-code-4.5 --homeDir="$HOME" >/dev/null 2>&1) \
     || fail "bootstrap.js failed in sandbox HOME"
-  local full="$HOME/.claude/setup-external.sh"
-  [ -f "$full" ] || fail "bootstrap did not generate setup-external.sh"
-  local marker; marker="$(grep -n 'Copying plugin skills' "$full" | head -1 | cut -d: -f1)"
-  [ -n "$marker" ] || fail "plugin section marker missing"
-  { head -n "$((marker - 1))" "$full"
-    echo 'if [ "${PLUGIN_FAILURES:-0}" -ne 0 ]; then echo "ERROR: ${PLUGIN_FAILURES} plugin step(s) failed; rerun this script to retry" >&2; exit 1; fi'
-  } > "$SB/setup-plugins.sh"
-  grep -q 'PLUGIN_FAILURES' "$SB/setup-plugins.sh" || fail "failure gate missing from generated script"
+  SCRIPT="$HOME/.claude/setup-external.sh"
+  [ -f "$SCRIPT" ] || fail "bootstrap did not generate setup-external.sh"
+  grep -q 'PLUGIN_FAILURES' "$SCRIPT" || fail "shipped script has no failure gate"
 }
 
-run_setup() { # run_setup <mode>; echoes exit code, output in $SB/out.log
-  make_shim "$1"
-  set +e; PATH="$SB/shim:$PATH" bash "$SB/setup-plugins.sh" > "$SB/out.log" 2>&1; RC=$?; set -e
+run_setup() { # run_setup <mode>; sets RC, output in $SB/out.log
+  make_shims "$1"
+  set +e; PATH="$SB/shim:$PATH" bash "$SCRIPT" > "$SB/out.log" 2>&1; RC=$?; set -e
 }
 
-ids() { claude plugin list --json | jq -r '.[] | select(.scope != "session") | .id' ; }
-version_of() { claude plugin list --json | jq -r --arg id "$1" '.[] | select(.id == $id) | .version'; }
+registry() { REG="$(claude plugin list --json)" || fail "claude plugin list --json failed"; }
+count_of() { registry; jq -r --arg p "$1" '[.[] | select((.id | split("@")[0]) == $p and .scope != "session")] | length' <<<"$REG"; }
+field_of() { registry; jq -r --arg id "$1" --arg f "$2" '.[] | select(.id == $id) | .[$f]' <<<"$REG"; }
 
-# --- 1. legacy machine: godmode registered under ainb-toolkit -------------------
-echo "== legacy machine upgrades in place =="
-publish "$SB/src-legacy" "legacy manifest"
+# --- 1. legacy machine: every shipped plugin registered under ainb-toolkit -------
+echo "== legacy machine: all shipped plugins upgrade in place =="
+publish "$SRC/legacy" "legacy manifest"
 new_home legacy
 claude plugin marketplace add stevengonsalvez/ainb-toolkit >/dev/null || fail "legacy marketplace add"
-claude plugin install godmode@ainb-toolkit >/dev/null || fail "legacy install"
-[ "$(version_of godmode@ainb-toolkit)" = "$OLD_VER" ] || fail "legacy version not $OLD_VER"
-publish "$SB/src-renamed" "rename + newer godmode"
+declare -A OLD_VER
+for plugin in $PLUGINS; do
+  claude plugin install "$plugin@ainb-toolkit" >/dev/null || fail "legacy install of $plugin"
+  OLD_VER[$plugin]="$(field_of "$plugin@ainb-toolkit" version)"
+  [ "${OLD_VER[$plugin]}" != 9.9.9 ] || fail "$plugin legacy version is already the new one"
+done
+publish "$SRC/renamed" "rename + newer plugins"
 generate_script
 run_setup ok
 [ "$RC" = 0 ] || { cat "$SB/out.log"; fail "legacy upgrade exited $RC"; }
-[ "$(version_of godmode@ainb-toolkit)" = "$NEW_VER" ] || fail "godmode did not update to $NEW_VER"
-[ "$(ids | grep -c '^godmode@')" = 1 ] || { ids; fail "expected exactly one godmode registration"; }
-ids | grep -qx 'godmode@plugly-toolkit' && fail "godmode registered a second time under plugly-toolkit"
-ids | grep -qx 'illustration@plugly-toolkit' || fail "fresh plugin did not install under plugly-toolkit"
-echo "PASS: godmode $OLD_VER -> $NEW_VER under ainb-toolkit, exactly one copy, new plugins under plugly-toolkit"
+for plugin in $PLUGINS; do
+  [ "$(field_of "$plugin@ainb-toolkit" version)" = 9.9.9 ] || fail "$plugin did not update from ${OLD_VER[$plugin]} to 9.9.9"
+  [ "$(field_of "$plugin@ainb-toolkit" enabled)" = true ] || fail "$plugin is not enabled after the upgrade"
+  [ "$(count_of "$plugin")" = 1 ] || { echo "$REG" | jq -c '.[].id'; fail "$plugin is registered $(count_of "$plugin") times"; }
+  claude plugin details "$plugin@ainb-toolkit" >/dev/null 2>&1 || fail "$plugin does not load after the upgrade"
+  echo "  ok $plugin ${OLD_VER[$plugin]} -> 9.9.9, enabled, loads, one registration"
+done
+echo "PASS: all $(echo "$PLUGINS" | wc -l | tr -d ' ') shipped plugins upgraded under ainb-toolkit"
 
 # --- 2. rerun is a no-op success -------------------------------------------------
 run_setup ok
 [ "$RC" = 0 ] || { cat "$SB/out.log"; fail "rerun exited $RC"; }
-[ "$(ids | grep -c '^godmode@')" = 1 ] || fail "rerun duplicated godmode"
+for plugin in $PLUGINS; do [ "$(count_of "$plugin")" = 1 ] || fail "rerun duplicated $plugin"; done
 echo "PASS: rerun is idempotent"
 
-# --- 3. fresh machine installs under the new id ---------------------------------
+# --- 3. fresh machine installs the listed plugins under the new id ----------------
 echo "== fresh machine =="
 new_home fresh
 generate_script
 run_setup ok
 [ "$RC" = 0 ] || { cat "$SB/out.log"; fail "fresh install exited $RC"; }
-[ "$(version_of godmode@plugly-toolkit)" = "$NEW_VER" ] || fail "fresh godmode not installed under plugly-toolkit"
-ids | grep -q '@ainb-toolkit' && fail "fresh machine got a legacy registration"
-echo "PASS: fresh machine installs godmode@plugly-toolkit $NEW_VER"
+for plugin in godmode caveman-stats illustration; do
+  [ "$(field_of "$plugin@plugly-toolkit" version)" = 9.9.9 ] || fail "$plugin not installed under plugly-toolkit"
+done
+for plugin in orchestrate demo brag; do
+  [ "$(count_of "$plugin")" = 0 ] || fail "$plugin was installed by a script that only updates it"
+done
+registry; jq -e 'any(.[]; .id | endswith("@ainb-toolkit"))' <<<"$REG" >/dev/null && fail "fresh machine got a legacy registration"
+echo "PASS: fresh machine installs godmode, caveman-stats, illustration under plugly-toolkit only"
 
-# --- 4. unreadable registry is a failure, not a fresh install --------------------
-echo "== unreadable registry =="
-new_home blind
-generate_script
-run_setup list-fails
-[ "$RC" != 0 ] || fail "unreadable registry exited 0"
-grep -q 'cannot read the Claude plugin registry' "$SB/out.log" || fail "no registry error message"
-[ -z "$(ids | grep '^godmode@' || true)" ] || fail "plugins installed despite unreadable registry"
-echo "PASS: unreadable registry fails loudly and installs nothing"
+# --- 4. already-migrated machine receives a second release -------------------------
+echo "== second release under the new id =="
+set_versions "$SRC/renamed" 9.9.10
+publish "$SRC/renamed" "second release"
+run_setup ok
+[ "$RC" = 0 ] || { cat "$SB/out.log"; fail "second release run exited $RC"; }
+for plugin in godmode caveman-stats illustration; do
+  [ "$(field_of "$plugin@plugly-toolkit" version)" = 9.9.10 ] || fail "$plugin did not receive the second release"
+  [ "$(count_of "$plugin")" = 1 ] || fail "$plugin duplicated by the second release"
+done
+echo "PASS: an already-migrated machine updates to the next release"
+set_versions "$SRC/renamed" 9.9.9; publish "$SRC/renamed" "back to the first renamed release"
 
-# --- 5. a failed update is reported and a rerun repairs it -----------------------
+# --- 5. registry failures are failures, not fresh installs -------------------------
+for mode in list-fails list-malformed; do
+  echo "== registry $mode =="
+  new_home "blind-$mode"
+  generate_script
+  run_setup "$mode"
+  [ "$RC" != 0 ] || fail "$mode exited 0"
+  grep -q 'cannot read the Claude plugin registry\|cannot tell whether' "$SB/out.log" || { cat "$SB/out.log"; fail "$mode: no registry error message"; }
+  [ "$(count_of godmode)" = 0 ] || fail "$mode: godmode installed despite an unusable registry"
+  echo "PASS: $mode fails loudly and installs nothing"
+done
+
+# --- 6. a failed update is reported and a rerun repairs it -------------------------
 echo "== failed update then retry =="
 new_home retry
-publish "$SB/src-legacy" "legacy manifest again"
+publish "$SRC/legacy" "legacy manifest again"
 claude plugin marketplace add stevengonsalvez/ainb-toolkit >/dev/null || fail "legacy marketplace add (retry)"
 claude plugin install godmode@ainb-toolkit >/dev/null || fail "legacy install (retry)"
-publish "$SB/src-renamed" "rename + newer godmode again"
+OLD="$(field_of godmode@ainb-toolkit version)"
+publish "$SRC/renamed" "renamed again"
 generate_script
 run_setup update-fails
 [ "$RC" != 0 ] || fail "failed update exited 0"
 grep -q 'did not update' "$SB/out.log" || fail "no update error message"
-[ "$(version_of godmode@ainb-toolkit)" = "$OLD_VER" ] || fail "failed update changed the version"
+grep -q 'claude plugin uninstall' "$SB/out.log" && fail "recovery advice still tells users to uninstall first"
+[ "$(field_of godmode@ainb-toolkit version)" = "$OLD" ] || fail "failed update changed the version"
 run_setup ok
 [ "$RC" = 0 ] || { cat "$SB/out.log"; fail "retry exited $RC"; }
-[ "$(version_of godmode@ainb-toolkit)" = "$NEW_VER" ] || fail "retry did not update godmode"
-echo "PASS: failure is reported (exit non-zero) and the rerun repairs it"
+[ "$(field_of godmode@ainb-toolkit version)" = 9.9.9 ] || fail "retry did not update godmode"
+echo "PASS: failure is reported (exit non-zero), the old copy is untouched, the rerun repairs it"
 
 echo "E2E legacy upgrade: all green"
