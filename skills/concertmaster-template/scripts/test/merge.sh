@@ -402,6 +402,7 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "bash $ROOT/bin/creds.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue[123]|pw0rd99|tail5ecret|tok9secret|'"$AWS_AK|$AWS_AS"'|abcdefghijklmnop0123' <<<"$OUT" && grep -q 'Bearer \*\*\*' <<<"$OUT" && grep -q 'bob:\*\*\*@' <<<"$OUT" \
+  && grep -q 'd AKIA\*\*\* e ' <<<"$OUT" && grep -q ' g ASIA\*\*\* h ' <<<"$OUT" \
   && pass "bearer headers in any case, a url password holding @, an x-access-token, a GH_TOKEN value, AWS key ids and a token split by an escape are masked" || fail "creds" "rc=$RC $OUT"
 READY_V="$TOK"; evout "$TOK"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
