@@ -17,3 +17,11 @@ ba450e28c910d13a6a99274645b43cc7da602e90:general-rules/postman-security-rule.md:
 ba450e28c910d13a6a99274645b43cc7da602e90:general-rules/postman-security-rule.md:generic-api-key:82
 ba450e28c910d13a6a99274645b43cc7da602e90:general-rules/postman-security-rule.md:generic-api-key:86
 aef85ec59be5113457ab663d7c246f05af4c9c14:skills/concertmaster-template/scripts/test/merge.sh:aws-access-token:386
+17ed9cfc63abb1d85a1e900d5177127f891d2609:skills/concertmaster-template/scripts/test/merge.sh:aws-access-token:327
+17ed9cfc63abb1d85a1e900d5177127f891d2609:skills/concertmaster-template/scripts/test/merge.sh:aws-access-token:333
+41c59c562874318896bab5549ccab54be9d6b274:skills/concertmaster-template/scripts/test/merge.sh:aws-access-token:351
+41c59c562874318896bab5549ccab54be9d6b274:skills/concertmaster-template/scripts/test/merge.sh:aws-access-token:357
+60cf14c4733ddf6769cda250aa595ddc1fcfa499:skills/concertmaster-template/scripts/test/lane-handover.sh:github-pat:71
+67396bef5f3097a7721466bf8548ab93fcd0566c:skills/concertmaster-template/scripts/test/merge.sh:aws-access-token:327
+67396bef5f3097a7721466bf8548ab93fcd0566c:skills/concertmaster-template/scripts/test/merge.sh:aws-access-token:333
+aef85ec59be5113457ab663d7c246f05af4c9c14:skills/concertmaster-template/scripts/test/merge.sh:aws-access-token:402
