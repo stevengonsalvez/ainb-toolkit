@@ -1,6 +1,6 @@
 # Antigravity Statusline
 
-Custom statusline script for Google Antigravity CLI (`agy`), designed for visual and functional parity with Claude Code statusline in `ainb-toolkit`.
+Custom statusline script for Google Antigravity CLI (`agy`), designed for visual and functional parity with Claude Code statusline in `plugly-toolkit`.
 
 ## Features
 

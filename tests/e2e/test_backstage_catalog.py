@@ -70,7 +70,7 @@ def agent_files() -> list[Path]:
 def source_location(entity: dict) -> tuple[str, str]:
     """Return (sha, repo path) from the backstage.io/source-location annotation."""
     value = entity["metadata"]["annotations"]["backstage.io/source-location"]
-    assert value.startswith("url:https://github.com/stevengonsalvez/ainb-toolkit/")
+    assert value.startswith("url:https://github.com/stevengonsalvez/plugly-toolkit/")
     parts = urlparse(value[len("url:"):]).path.strip("/").split("/")
     # /<owner>/<repo>/<tree|blob>/<sha>/<path...>
     assert parts[2] in ("tree", "blob")

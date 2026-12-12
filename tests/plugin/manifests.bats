@@ -97,13 +97,116 @@ load helpers
   jq -e '.hooks.userPromptSubmitted[0].timeoutSec' "$C"
 }
 
-@test "own-plugin-sync.sh finds directory-source own marketplaces" {
-  T="$BATS_TEST_TMPDIR/ainb-toolkit"; mkdir -p "$T"
-  jq --arg p "$T" '.["ainb-toolkit"].installLocation = $p' \
+# own-plugin-sync helpers: one known_marketplaces.json entry pointing at $1
+own_sync() { # own_sync <installLocation> [extra env...]
+  local loc="$1"; shift
+  jq --arg p "$loc" '{"mk": (.["plugly-toolkit"] | .installLocation = $p)}' \
     "$FX/known_marketplaces.json" > "$BATS_TEST_TMPDIR/km.json"
-  run env KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" \
-      PLUGIN_CACHE_DIR=/nonexistent \
+  run env KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" PLUGIN_CACHE_DIR=/nonexistent "$@" \
       bash "$REPO_ROOT/skills/sync-learnings/scripts/own-plugin-sync.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"own marketplace: ainb-toolkit (directory)"* ]]
+}
+clone_with_origin() { # clone_with_origin <dir> <url>
+  mkdir -p "$1"; git -C "$1" init -q; git -C "$1" remote add origin "$2"
+}
+
+@test "own-plugin-sync.sh trusts a directory source only when its path is explicitly trusted" {
+  T="$BATS_TEST_TMPDIR/plugly-toolkit"; mkdir -p "$T"
+  own_sync "$T" TOOLKIT_TRUSTED_PATHS="$T"
+  [[ "$output" == *"own marketplace: mk"* ]]
+}
+
+@test "own-plugin-sync.sh does not trust a directory just because its name says toolkit" {
+  for n in plugly-toolkit ainb-toolkit; do
+    T="$BATS_TEST_TMPDIR/$n"; mkdir -p "$T"
+    own_sync "$T"
+    [[ "$output" == *"no own marketplaces registered"* ]]
+  done
+}
+
+@test "own-plugin-sync.sh recognises a clone whose origin is exactly the new or the pre-rename repository" {
+  for url in https://github.com/stevengonsalvez/plugly-toolkit.git https://github.com/stevengonsalvez/ainb-toolkit \
+             git@github.com:stevengonsalvez/ainb-toolkit.git ssh://git@github.com/Stevengonsalvez/Plugly-Toolkit.git; do
+    rm -rf "$BATS_TEST_TMPDIR/c"; clone_with_origin "$BATS_TEST_TMPDIR/c" "$url"
+    own_sync "$BATS_TEST_TMPDIR/c"
+    [[ "$output" == *"own marketplace: mk"* ]] || { echo "not recognised: $url"; return 1; }
+  done
+}
+
+@test "own-plugin-sync.sh recognises a worktree of an owned clone" {
+  clone_with_origin "$BATS_TEST_TMPDIR/main" https://github.com/stevengonsalvez/ainb-toolkit.git
+  git -C "$BATS_TEST_TMPDIR/main" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
+  git -C "$BATS_TEST_TMPDIR/main" worktree add -q "$BATS_TEST_TMPDIR/wt"
+  own_sync "$BATS_TEST_TMPDIR/wt"
+  [[ "$output" == *"own marketplace: mk"* ]]
+}
+
+@test "own-plugin-sync.sh does not let a directory nested inside an owned clone inherit its origin" {
+  clone_with_origin "$BATS_TEST_TMPDIR/owned" https://github.com/stevengonsalvez/plugly-toolkit.git
+  mkdir -p "$BATS_TEST_TMPDIR/owned/some/marketplace"
+  own_sync "$BATS_TEST_TMPDIR/owned/some/marketplace"
+  [[ "$output" == *"no own marketplaces registered"* ]]
+  own_sync "$BATS_TEST_TMPDIR/owned"            # the worktree root itself is still owned
+  [[ "$output" == *"own marketplace: mk"* ]]
+}
+
+@test "own-plugin-sync.sh requires the push destination to be an owned repository too" {
+  clone_with_origin "$BATS_TEST_TMPDIR/c" https://github.com/stevengonsalvez/plugly-toolkit.git
+  git -C "$BATS_TEST_TMPDIR/c" remote set-url --push origin https://github.com/evil/elsewhere.git
+  own_sync "$BATS_TEST_TMPDIR/c"
+  [[ "$output" == *"no own marketplaces registered"* ]]
+  git -C "$BATS_TEST_TMPDIR/c" remote set-url --push origin git@github.com:stevengonsalvez/ainb-toolkit.git
+  own_sync "$BATS_TEST_TMPDIR/c"                # an owned push destination (old name) is fine
+  [[ "$output" == *"own marketplace: mk"* ]]
+}
+
+@test "own-plugin-sync.sh checks every push URL of the remote" {
+  clone_with_origin "$BATS_TEST_TMPDIR/c" https://github.com/stevengonsalvez/plugly-toolkit.git
+  git -C "$BATS_TEST_TMPDIR/c" remote set-url --add --push origin https://github.com/stevengonsalvez/plugly-toolkit.git
+  git -C "$BATS_TEST_TMPDIR/c" remote set-url --add --push origin git@github.com:stevengonsalvez/ainb-toolkit.git
+  own_sync "$BATS_TEST_TMPDIR/c"
+  [[ "$output" == *"own marketplace: mk"* ]]
+  git -C "$BATS_TEST_TMPDIR/c" remote set-url --add --push origin https://github.com/evil/elsewhere.git   # a third push target
+  own_sync "$BATS_TEST_TMPDIR/c"
+  [[ "$output" == *"no own marketplaces registered"* ]]
+}
+
+@test "own-plugin-sync.sh authorises a push only for a verified origin, via an explicit remote" {
+  clone_with_origin "$BATS_TEST_TMPDIR/c" https://github.com/stevengonsalvez/plugly-toolkit.git
+  own_sync "$BATS_TEST_TMPDIR/c"
+  [[ "$output" == *"push: git push origin"* ]]
+  mkdir -p "$BATS_TEST_TMPDIR/trusted"
+  own_sync "$BATS_TEST_TMPDIR/trusted" TOOLKIT_TRUSTED_PATHS="$BATS_TEST_TMPDIR/trusted"
+  [[ "$output" == *"own marketplace: mk"* ]]
+  [[ "$output" == *"push: not authorised"* ]]
+  [[ "$output" != *"push: git push origin"* ]]
+}
+
+@test "sync-learnings tells users to push to the explicit origin remote" {
+  grep -q 'git push origin' "$REPO_ROOT/skills/sync-learnings/SKILL.md"
+  ! grep -qE 'git commit && git push[^ ]' "$REPO_ROOT/skills/sync-learnings/SKILL.md"
+}
+
+@test "own-plugin-sync.sh rejects look-alike origins" {
+  for url in https://github.com/evil/ainb-toolkit.git https://github.com/stevengonsalvez/ainb-toolkit-fork.git \
+             https://github.com/stevengonsalvez/ainb-toolkit.git.evil/x https://evil.example/stevengonsalvez/ainb-toolkit.git \
+             https://github.com/evil/stevengonsalvez/ainb-toolkit.git https://github.com/xstevengonsalvez/plugly-toolkit.git; do
+    rm -rf "$BATS_TEST_TMPDIR/c"; clone_with_origin "$BATS_TEST_TMPDIR/c" "$url"
+    own_sync "$BATS_TEST_TMPDIR/c"
+    [[ "$output" == *"no own marketplaces registered"* ]] || { echo "wrongly owned: $url"; return 1; }
+  done
+}
+
+@test "README migration check accepts only the exact id, enabled, in user scope" {
+  FILTER="$(grep -o "jq -es '[^']*'" "$REPO_ROOT/README.md" | head -1 | sed "s/^jq -es '//; s/'\$//")"
+  [ -n "$FILTER" ]
+  ok='[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"user"}]'
+  printf '%s' "$ok" | jq -es "$FILTER" >/dev/null
+  for bad in '[{"id":"godmode@plugly-toolkit","enabled":false,"scope":"user"}]' \
+             '[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"project"}]' \
+             '[{"id":"godmode@plugly-toolkit-fork","enabled":true,"scope":"user"}]' \
+             '[{"id":"other@plugly-toolkit","enabled":true,"scope":"user"}]' \
+             '' '[' '{"id":"godmode@plugly-toolkit"}'; do
+    ! printf '%s' "$bad" | jq -es "$FILTER" >/dev/null 2>&1 || { echo "wrongly accepted: $bad"; return 1; }
+  done
 }

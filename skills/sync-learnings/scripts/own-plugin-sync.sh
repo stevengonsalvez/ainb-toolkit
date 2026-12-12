@@ -11,12 +11,31 @@
 #
 # env: KNOWN_MARKETPLACES_FILE (default ~/.claude/plugins/known_marketplaces.json)
 #      PLUGIN_CACHE_DIR        (default ~/.claude/plugins/cache)
-#      TOOLKIT_REMOTE_MATCH    (default stevengonsalvez/ainb-toolkit)
+#      TOOLKIT_REMOTE_MATCH    space-separated owner/repo names an origin must equal exactly
+#                              (default: stevengonsalvez/plugly-toolkit stevengonsalvez/ainb-toolkit,
+#                              the pre-rename name); host must be github.com
+#      TOOLKIT_TRUSTED_PATHS   colon-separated local paths trusted as the toolkit when they have
+#                              no verified origin (directory-source installs); default none
 set -euo pipefail
 
 KM="${KNOWN_MARKETPLACES_FILE:-$HOME/.claude/plugins/known_marketplaces.json}"
 CACHE="${PLUGIN_CACHE_DIR:-$HOME/.claude/plugins/cache}"
-MATCH="${TOOLKIT_REMOTE_MATCH:-stevengonsalvez/ainb-toolkit}"
+MATCHES="${TOOLKIT_REMOTE_MATCH:-stevengonsalvez/plugly-toolkit stevengonsalvez/ainb-toolkit}"
+TRUSTED="${TOOLKIT_TRUSTED_PATHS:-}"
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# owner/repo of a github.com remote, lower-cased; prints nothing for any other host or shape
+repo_slug() {
+  local u="${1%.git}"; u="${u%/}"
+  case "$u" in
+    https://github.com/*|http://github.com/*) u="${u#*://github.com/}" ;;
+    ssh://git@github.com/*) u="${u#ssh://git@github.com/}" ;;
+    git@github.com:*) u="${u#git@github.com:}" ;;
+    *) return 0 ;;
+  esac
+  case "$u" in */*/*|*/|/*|"") return 0 ;; */*) lower "$u" ;; esac
+}
 
 [ -f "$KM" ] || { echo "own-plugin-sync: no known_marketplaces.json at $KM"; exit 0; }
 command -v jq >/dev/null || { echo "own-plugin-sync: jq required" >&2; exit 1; }
@@ -24,16 +43,41 @@ command -v jq >/dev/null || { echo "own-plugin-sync: jq required" >&2; exit 1; }
 FOUND=0
 while IFS=$'\t' read -r NAME LOC SRC; do
   [ -n "$LOC" ] && [ -d "$LOC" ] || continue
-  OWN=0
-  if [ -d "$LOC/.git" ]; then
-    REMOTE="$(git -C "$LOC" remote get-url origin 2>/dev/null || true)"
-    case "$REMOTE" in *"$MATCH"*) OWN=1 ;; esac
+  OWN=0; PUSH_OK=0
+  # The marketplace path must BE the worktree root: git discovers parent
+  # repositories, so a directory nested in an owned clone would inherit its origin.
+  ROOT="$(git -C "$LOC" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -n "$ROOT" ] && [ "$(cd "$ROOT" && pwd -P)" = "$(cd "$LOC" && pwd -P)" ]; then
+    # EVERY fetch and push URL of origin must be an owned repository: the skill recommends
+    # an explicit `git push origin`, which sends to all of the remote's push URLs.
+    OWNED_URLS=1; SEEN=0
+    while IFS= read -r URL; do
+      [ -n "$URL" ] || continue
+      SEEN=1; SLUG="$(repo_slug "$URL")"; HIT=0
+      for MATCH in $MATCHES; do
+        [ -n "$SLUG" ] && [ "$SLUG" = "$(lower "$MATCH")" ] && HIT=1
+      done
+      [ "$HIT" = 1 ] || OWNED_URLS=0
+    done < <({ git -C "$LOC" remote get-url --all origin; git -C "$LOC" remote get-url --push --all origin; } 2>/dev/null)
+    [ "$SEEN" = 1 ] && [ "$OWNED_URLS" = 1 ] && { OWN=1; PUSH_OK=1; }
   fi
-  # directory-source installs may be the repo itself (or a worktree of it)
-  case "$LOC" in *ainb-toolkit*) OWN=1 ;; esac
+  # No verified origin: an explicitly trusted path is reported (read-only drift), never
+  # authorised to push; the directory name never counts.
+  if [ "$OWN" = 0 ] && [ -n "$TRUSTED" ]; then
+    REAL="$(cd "$LOC" && pwd -P)"
+    IFS=: read -ra TP <<<"$TRUSTED"
+    for T in "${TP[@]}"; do
+      [ -n "$T" ] && [ -d "$T" ] && [ "$REAL" = "$(cd "$T" && pwd -P)" ] && OWN=1
+    done
+  fi
   [ "$OWN" = 1 ] || continue
   FOUND=1
   echo "== own marketplace: $NAME ($SRC) at $LOC"
+  if [ "$PUSH_OK" = 1 ]; then
+    echo "  push: git push origin (every fetch and push URL is an owned repository)"
+  else
+    echo "  push: not authorised (no verified origin); open a PR from a verified clone instead"
+  fi
 
   # 1. clone drift vs origin
   if [ -d "$LOC/.git" ]; then
@@ -41,7 +85,7 @@ while IFS=$'\t' read -r NAME LOC SRC; do
     DIRTY="$(git -C "$LOC" status --porcelain -- plugins/ 2>/dev/null || true)"
     [ -n "$DIRTY" ] && { echo "  CANDIDATE (uncommitted clone edits under plugins/):"; echo "$DIRTY" | sed 's/^/    /'; }
     AHEAD="$(git -C "$LOC" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"
-    [ "$AHEAD" != "0" ] && echo "  CANDIDATE: $AHEAD unpushed commit(s) in the clone — push or PR them"
+    [ "$AHEAD" != "0" ] && if [ "$PUSH_OK" = 1 ]; then echo "  CANDIDATE: $AHEAD unpushed commit(s) in the clone — push them with \`git push origin\` or open a PR"; else echo "  CANDIDATE: $AHEAD unpushed commit(s) in the clone — not pushable from here (unverified origin); open a PR from a verified clone"; fi
   fi
 
   # 2. cache drift vs clone HEAD, per installed plugin version

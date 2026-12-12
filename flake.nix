@@ -1,15 +1,15 @@
-# flake.nix — expose ainb-toolkit skills + agents as Nix packages.
+# flake.nix — expose plugly-toolkit skills + agents as Nix packages.
 #
 # Usage in consuming flakes:
-#   inputs.ainb-toolkit.url = "github:stevengonsalvez/ainb-toolkit";
-#   skillsPkg = ainb-toolkit.packages.${system}.skills;
-#   agentsPkg = ainb-toolkit.packages.${system}.agents;
+#   inputs.plugly-toolkit.url = "github:stevengonsalvez/plugly-toolkit";
+#   skillsPkg = plugly-toolkit.packages.${system}.skills;
+#   agentsPkg = plugly-toolkit.packages.${system}.agents;
 #
 # The skills/agents live flattened at the repo root, so the derivations use
 # local `./skills` / `./agents` sources — no fetchFromGitHub hash needed.
 
 {
-  description = "ainb-toolkit — portable AI-agent skills & configs";
+  description = "plugly-toolkit — portable AI-agent skills & configs";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -22,7 +22,7 @@
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
           skills = pkgs.stdenvNoCC.mkDerivation {
-            pname = "ainb-toolkit-skills";
+            pname = "plugly-toolkit-skills";
             version = "1.6.1";
             src = ./skills;
             phases = [ "installPhase" ];
@@ -33,7 +33,7 @@
           };
 
           agents = pkgs.stdenvNoCC.mkDerivation {
-            pname = "ainb-toolkit-agents";
+            pname = "plugly-toolkit-agents";
             version = "1.6.1";
             src = ./agents;
             phases = [ "installPhase" ];

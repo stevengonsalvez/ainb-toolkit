@@ -39,7 +39,7 @@ The upstream skill's name depends on the harness you are running in:
 
 | Harness | Upstream skill | Install it if missing (pinned to `v0.3.0`) |
 |---|---|---|
-| Claude Code | `brag:brag` | `claude plugin install brag@ainb-toolkit`, then `/reload-plugins` |
+| Claude Code | `brag:brag` | `claude plugin install brag@plugly-toolkit`, then `/reload-plugins` |
 | Codex | `brag:brag` | `codex plugin marketplace add latent-spaces/brag --ref v0.3.0` then `codex plugin add brag@brag` |
 | Copilot CLI | `brag` | `git clone --branch v0.3.0 https://github.com/latent-spaces/brag` then `copilot plugin marketplace add ./brag` then `copilot plugin install brag@brag` |
 | Antigravity | `brag` | `git clone --branch v0.3.0 https://github.com/latent-spaces/brag` then `agy plugin install ./brag` |
@@ -78,7 +78,7 @@ Notes on the manual installs:
 ## Why it is wired this way
 
 `demo` declares `"dependencies": ["brag"]` in `.claude-plugin/plugin.json` only; the Codex
-and portable manifests leave it out, since those harnesses do not resolve it. The ainb-toolkit
+and portable manifests leave it out, since those harnesses do not resolve it. The plugly-toolkit
 marketplace lists `brag` with a github source pointing at `latent-spaces/brag`. On Claude
 Code, installing `demo` therefore installs brag too, and dependencies resolve inside one
 marketplace without a cross-marketplace allowlist.

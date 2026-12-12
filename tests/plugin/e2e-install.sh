@@ -14,14 +14,15 @@ command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not available"; exit 0; }
 SB="$(mktemp -d)"
 trap 'rm -rf "$SB"' EXIT
 export HOME="$SB"
+export CLAUDE_CONFIG_DIR="$SB/.claude"   # never the real config dir
 
 echo "== marketplace add (directory source) =="
-claude plugin marketplace add "$REPO_ROOT" || { echo "SKIP: marketplace add failed headless"; exit 0; }
+claude plugin marketplace add "$REPO_ROOT" || { echo "FAIL: marketplace add failed" >&2; exit 1; }
 echo "== plugin install =="
-claude plugin install godmode@ainb-toolkit || { echo "SKIP: plugin install failed headless"; exit 0; }
+claude plugin install godmode@plugly-toolkit || { echo "FAIL: plugin install failed" >&2; exit 1; }
 
 echo "== locate install =="
-INSTALL="$(find "$SB/.claude/plugins" -type f -name 'hooks.json' -path '*godmode*' | head -1)"
+INSTALL="$(find "$CLAUDE_CONFIG_DIR/plugins" -type f -name 'hooks.json' -path '*godmode*' | head -1)"
 [ -n "$INSTALL" ] || { echo "FAIL: installed hooks.json not found"; exit 1; }
 PLUGIN_DIR="$(dirname "$(dirname "$INSTALL")")"
 echo "installed at: $PLUGIN_DIR"

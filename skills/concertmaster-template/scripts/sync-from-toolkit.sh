@@ -8,7 +8,7 @@
 #   --source DIR         the toolkit's skills/concertmaster-template (default: the tree this
 #                        script sits in; also CM_TOOLKIT_SKILL)
 #   --fetch              shallow-clone the toolkit into a temp dir and use that instead
-#                        (CM_TOOLKIT_URL, default https://github.com/stevengonsalvez/ainb-toolkit)
+#                        (CM_TOOLKIT_URL, default https://github.com/stevengonsalvez/plugly-toolkit)
 #   --ref REF            branch or tag for --fetch (default main)
 #   --dry-run            print what would change, change nothing
 #   --prune              also remove engine files (under scripts/, references/, companions/)
@@ -34,7 +34,7 @@ usage() { sed -n '2,/^# Exit:/p' "$0"; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="${CM_TOOLKIT_SKILL:-$(cd "$HERE/.." && pwd)}"
-URL="${CM_TOOLKIT_URL:-https://github.com/stevengonsalvez/ainb-toolkit}"
+URL="${CM_TOOLKIT_URL:-https://github.com/stevengonsalvez/plugly-toolkit}"
 DRY=0; PRUNE=0; FETCH=0; REF=main; TARGET=""
 while [ $# -gt 0 ]; do
   case "$1" in
